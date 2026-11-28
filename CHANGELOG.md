@@ -37,6 +37,28 @@
 
 ### 修复
 
+- **补全/新增档打印不再输出《档案_变更告知书》（按分类与流程出文书）**：根因两层——
+  ① 模板 241 的 `categories` 挂了「新增」，而新增档分类集 = `[classification, 新增]`、
+  模板查询是 `categories && $1`（任一命中即入选）→ 借位混入；迁移 `010` 已移除该操作位
+  （停保档靠停保码、变动流程靠 `operationOverride`→`DocumentOperationCategories`、
+  补打中心靠 `GetReprintDomainCategories`，三条路径均不依赖「新增」；
+  桌面端 NewCosmosCode 同一套 `ArchiveCategoryResolver` + `categories && $1`，同步受益）。
+  ② Web 端**从未调用** `TemplateApplicability` / `ChangeDocumentApplicabilityService`
+  （类注释写着"本期不在此实现"，`using` 引入了却 0 调用），且清单硬编码 `DefaultSelected: true`、
+  任务创建直接吃前端 `templateIds` 零校验。现已接线：清单与任务创建共用两层过滤
+  （变动文书事实门 + 字段事实门），任一层查询失败即该层放行（宁多打不漏打），
+  任务创建侧**明确报错而非静默丢弃**，防经办人漏打文书。
+  新增回归锁 `ArchiveCategoryResolverTests`：新增档分类集与 241 的 categories 不得相交，
+  同时锁死停保 / 变动两条路径仍能命中。
+- **档案制作中心「返回」回不到保障对象动态管理**：原 `goBack()` 用 `window.history.length > 1`
+  判断（浏览器历史，含登录前/刷新/外链，判不准），且链路上没有任何一环携带来源信息——
+  即便 `back()` 成功也只退回补全表单，表单返回键又硬编码去业务申请工作流。
+  现由动态管理入口带 `returnTo` 逐级透传（动态管理 → 补全表单 → 档案制作中心），
+  `goBack()` 优先按 `returnTo` 跳、其次应用内回退、最后才兜底工作流；
+  `returnTo` 只接受站内绝对路径，防开放重定向。
+- **保障对象动态管理表格「操作」列按钮被裁**：9 列宽合计 1020px > 左栏约 960px，
+  而 `.list-card{overflow:hidden}` 直接把最后一列裁掉。列宽压到 810px，并给操作列加
+  `fixed="right"`，窄屏下列宽溢出时按钮钉在右侧始终可见。
 - 修复从 `C:\Projects` Junction 构建 Vue 时 Vite 报 `index.html` 绝对路径的问题。
 - 消除 NuGet 漏洞审计警告 NU1902/NU1903：显式 pin `System.Security.Cryptography.Pkcs` / `System.Security.Cryptography.Xml` 10.0.15、`Microsoft.Build.Tasks.Git` 10.0.404；移除 Agent 多余 PackageReference 消除 NU1510。
 - **修复发布脚本漏传静态文件**：原逻辑只把 `index.html` 发到 `.1`、只把 `assets/` 发到 `.2`，导致 `download.html`、`terminal/`、`images/`、`splash/` 线上 404 或被 `.1` 的 SPA 兜底吞成 `index.html`；现改为 `.1` 收根目录所有文件、`.2` 收所有静态资源目录，并逐文件 SHA256 校验。

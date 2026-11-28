@@ -112,7 +112,19 @@ async function load(): Promise<void> {
 
 /* ───────────────────────── 导航 ───────────────────────── */
 
+/**
+ * 返回：优先按来源页 returnTo（动态管理等入口逐级透传下来），
+ * 其次应用内回退；最后才兜底业务申请工作流。
+ * 原实现用 `window.history.length > 1` 判断——那是**浏览器**历史（含登录前、刷新、外链），
+ * 判不准且跳走后回不到来源页。
+ */
 function goBack(): void {
+  const returnTo = firstQuery('returnTo')
+  if (returnTo.startsWith('/')) {
+    void router.push(returnTo)
+    return
+  }
+
   if (window.history.length > 1) {
     router.back()
     return

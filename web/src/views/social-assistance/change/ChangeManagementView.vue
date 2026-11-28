@@ -235,7 +235,12 @@ async function handleMigrateImported(item: ImportedArchiveItem): Promise<void> {
       if (isNarrow.value) detailDrawerVisible.value = true
     } else {
       ElMessage.success('建档成功，请补全档案信息后办理变更')
-      void router.push({ path: `/applications/${result.applicationId}/edit` })
+      // 记录来源页：补全表单 → 档案制作中心 → 返回时可一路回到动态管理
+      //（否则「返回」只能退回补表单，表单返回键又硬编码去业务申请工作流，永远回不到本页）。
+      void router.push({
+        path: `/applications/${result.applicationId}/edit`,
+        query: { returnTo: '/social-assistance/change-management' },
+      })
     }
   } catch (error) {
     ElMessage.error(getErrorMessage(error, '建档失败'))
@@ -574,7 +579,9 @@ onMounted(() => {
               :row-class-name="rowClassName"
               @row-click="selectRow"
             >
-              <el-table-column label="户主" min-width="112">
+              <!-- 列宽合计 810px：1920 屏下左列约 960px 可完整放下；
+                   更窄的屏由 fixed="right" 保证「操作」列始终可见，不被 overflow:hidden 裁掉。 -->
+              <el-table-column label="户主" min-width="104">
                 <template #default="{ row }">
                   <div class="person-cell">
                     <strong>{{ row.applicantName || '—' }}</strong>
@@ -586,19 +593,19 @@ onMounted(() => {
                 </template>
               </el-table-column>
 
-              <el-table-column label="身份证（脱敏）" min-width="138">
+              <el-table-column label="身份证（脱敏）" min-width="126">
                 <template #default="{ row }">
                   <span class="mono">{{ row.applicantIdCardMasked || '—' }}</span>
                 </template>
               </el-table-column>
 
-              <el-table-column label="保障分类" min-width="150">
+              <el-table-column label="保障分类" min-width="132">
                 <template #default="{ row }">
                   <span class="classification">{{ row.classificationName || '—' }}</span>
                 </template>
               </el-table-column>
 
-              <el-table-column label="乡镇 / 村" min-width="132">
+              <el-table-column label="乡镇 / 村" min-width="120">
                 <template #default="{ row }">
                   <span
                     v-if="row.isImported"
@@ -617,11 +624,11 @@ onMounted(() => {
                 </template>
               </el-table-column>
 
-              <el-table-column label="人数" width="66" align="right">
+              <el-table-column label="人数" width="58" align="right">
                 <template #default="{ row }">{{ row.familySize || '—' }}</template>
               </el-table-column>
 
-              <el-table-column label="保障金（元/月）" width="118" align="right">
+              <el-table-column label="保障金（元/月）" width="106" align="right">
                 <template #default="{ row }">
                   <span class="mono">
                     {{ row.isImported
@@ -631,7 +638,7 @@ onMounted(() => {
                 </template>
               </el-table-column>
 
-              <el-table-column label="渐退期" width="112">
+              <el-table-column label="渐退期" width="92">
                 <template #default="{ row }">
                   <span
                     v-if="!row.isImported && row.gracePeriodEndDate"
@@ -644,7 +651,7 @@ onMounted(() => {
                 </template>
               </el-table-column>
 
-              <el-table-column label="状态" width="82">
+              <el-table-column label="状态" width="76">
                 <template #default="{ row }">
                   <span
                     class="status"
@@ -655,7 +662,8 @@ onMounted(() => {
                 </template>
               </el-table-column>
 
-              <el-table-column label="操作" width="110" align="right">
+              <!-- fixed="right"：窄屏下列宽合计超出左栏时，操作列钉在右侧不被裁掉 -->
+              <el-table-column label="操作" width="96" align="right" fixed="right">
                 <template #default="{ row }">
                   <el-button
                     v-if="row.isImported && !row.imported?.existingApplicationId"

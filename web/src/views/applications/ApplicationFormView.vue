@@ -68,6 +68,16 @@ const assetCheckId = computed(() => {
   return text.trim()
 })
 
+/**
+ * 来源页返回地址（如动态管理 `/social-assistance/change-management`）。
+ * 只接受站内绝对路径，避免被当成开放重定向；缺失或非法时回落业务申请工作流。
+ */
+const returnTo = computed(() => {
+  const value = route.query.returnTo
+  const text = Array.isArray(value) ? (value[0] ?? '') : (value ?? '')
+  return text.startsWith('/') ? text : ''
+})
+
 /** 动态管理/渐退期「经济复核」入口：Web 端 Review 模式尚未开放，页面显式提示，避免静默只读。 */
 const isReviewRequest = computed(() => {
   const value = route.query.mode
@@ -276,7 +286,11 @@ async function handleGoArchive(): Promise<void> {
     ElMessage.success('已保存，正在进入档案制作')
     await router.push({
       path: '/archives/production',
-      query: { applicationId: String(form.value.id) },
+      query: {
+        applicationId: String(form.value.id),
+        // 透传来源页，档案制作中心的「返回」才能一路回到动态管理
+        ...(returnTo.value ? { returnTo: returnTo.value } : {}),
+      },
     })
   } catch (error) {
     actionError.value = getErrorMessage(error, '保存申请失败')
@@ -315,7 +329,8 @@ async function handleDelete(): Promise<void> {
 }
 
 function backToWorkflow(): void {
-  void router.push('/applications')
+  // 从动态管理等入口进来时带 returnTo：优先回来源页，否则回落业务申请工作流。
+  void router.push(returnTo.value || '/applications')
 }
 
 /** 旧版 Head 返回键与底部“放弃申请”同义：确认后离开，未保存内容丢弃。 */
@@ -371,8 +386,8 @@ onMounted(() => {
           class="hero-back"
           :icon="ArrowLeft"
           circle
-          aria-label="返回工作流"
-          title="返回工作流"
+          :aria-label="returnTo ? '返回来源页' : '返回工作流'"
+          :title="returnTo ? '返回来源页' : '返回工作流'"
           @click="handleAbandon"
         />
         <el-icon class="hero-icon" :size="34"><Document /></el-icon>
