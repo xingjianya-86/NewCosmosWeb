@@ -144,6 +144,17 @@ public sealed class ApplicationFormService(
             RemoteAssistanceConstants.MarkerDisplay(app.RemoteMarker),
             IsCompletionMode(app));
 
+        // 补全模式：入户调查日期锁定为纳入时间（建档 created_at 当日），加载即覆写返回值——
+        // 与桌面 ApplicationFormViewModel.Initialization 的 IsSurveyDateLocked 同语义，
+        // 防止历史档调查日与纳入时间不一致时被经办人改动（影响批次锚点 / 公示窗口）。
+        if (IsCompletionMode(app))
+        {
+            dto = dto with
+            {
+                Survey = dto.Survey with { SurveyDate = FormatDate(app.CreatedAt.Date) },
+            };
+        }
+
         return Result.Success(dto);
     }
 
@@ -365,7 +376,9 @@ public sealed class ApplicationFormService(
                 return updateResult;
             }
 
-            return await SaveRelatedAsync(applicationId, request, familySize, operatorName, token);
+            return await SaveRelatedAsync(
+                applicationId, request, familySize, operatorName, token,
+                lockedSurveyDate: IsCompletionMode(application) ? application.CreatedAt.Date : null);
         }, ct);
 
         if (saveResult.IsFailure)
@@ -1165,7 +1178,8 @@ public sealed class ApplicationFormService(
         ApplicationFormSaveRequest request,
         int familySize,
         string operatorName,
-        CancellationToken ct)
+        CancellationToken ct,
+        DateTime? lockedSurveyDate = null)
     {
         var memberIdMap = new Dictionary<long, long>();
         if (request.Members is { } memberDtos)
@@ -1198,7 +1212,7 @@ public sealed class ApplicationFormService(
 
         if (request.Survey is { } surveyDto)
         {
-            var saveSurvey = await SaveSurveyAsync(applicationId, surveyDto, ct);
+            var saveSurvey = await SaveSurveyAsync(applicationId, surveyDto, ct, lockedSurveyDate);
             if (saveSurvey.IsFailure)
             {
                 return saveSurvey;
@@ -1913,7 +1927,8 @@ public sealed class ApplicationFormService(
     private async Task<Result> SaveSurveyAsync(
         long applicationId,
         ApplicationFormSurveyDto dto,
-        CancellationToken ct)
+        CancellationToken ct,
+        DateTime? lockedSurveyDate = null)
     {
         var existingResult = await householdSurveys.GetByApplicationIdAsync(applicationId, ct);
         if (existingResult.IsFailure)
@@ -1936,6 +1951,14 @@ public sealed class ApplicationFormService(
         if (!hasContent)
         {
             return Result.Success();
+        }
+
+        // 补全模式：调查日期锁定为纳入时间（桌面 IsSurveyDateLocked 同语义）。
+        // 放在 hasContent 之后——纯「日期被覆写」不会凭空造出一条调查记录，
+        // 只有本来就要落库的调查块才强制改日期（服务端强制，前端 disabled 只是提示）。
+        if (lockedSurveyDate is { } lockedDay)
+        {
+            surveyDate = lockedDay;
         }
 
         var existing = existingResult.Value;

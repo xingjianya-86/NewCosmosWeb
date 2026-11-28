@@ -4,9 +4,19 @@ import NcCard from '@/components/NcCard.vue'
 import { APPLICATION_REASON_OPTIONS } from './options'
 import type { ApplicationFormModel } from './types'
 
-const props = defineProps<{ form: ApplicationFormModel; busy?: boolean }>()
+const props = defineProps<{
+  form: ApplicationFormModel
+  busy?: boolean
+  /**
+   * 数据补全模式：调查日期锁定为纳入时间（对齐桌面 `IsSurveyDateLocked`），
+   * 只锁日期这一个控件，其余调查字段照常可填。
+   */
+  dateLocked?: boolean
+}>()
 
 const survey = computed(() => props.form.survey)
+
+const dateLocked = computed(() => Boolean(props.dateLocked))
 
 const reasonOptions = APPLICATION_REASON_OPTIONS
 
@@ -40,10 +50,11 @@ function setSurveyDate(value: string | number | Date | null): void {
             value-format="YYYY-MM-DD"
             placeholder="选择调查日期"
             :model-value="survey.surveyDate"
-            :disabled="busy"
+            :disabled="busy || dateLocked"
             aria-label="调查日期"
             @update:model-value="setSurveyDate"
           />
+          <span v-if="dateLocked" class="lock-hint">已锁定为纳入时间，不可修改</span>
         </div>
 
         <div class="field">
@@ -188,6 +199,13 @@ function setSurveyDate(value: string | number | Date | null): void {
   font-weight: 600;
   letter-spacing: 0.02em;
   line-height: 1.45;
+}
+
+/* 补全模式：调查日期锁定提示（桌面 IsSurveyDateLocked 同语义） */
+.lock-hint {
+  color: var(--nc-ink-3, #8a8f99);
+  font-size: var(--nc-text-xs, 12px);
+  line-height: 1.4;
 }
 
 .static-value {

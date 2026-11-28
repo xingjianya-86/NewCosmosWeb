@@ -226,6 +226,11 @@ async function loadForm(): Promise<void> {
     if (ticket !== loadTicket) return
     applyForm(data)
     if (!form.value.id) form.value.id = applicationId.value
+    // 补全模式：初始步骤直奔第 5 步分类认定（桌面 `CurrentStep = Completion ? 5`）——
+    // 补全的主要工作就是核对导入数据后确认分类，服务端已锁判定，这里只是省掉逐级点过去。
+    if (form.value.completionRequired && !isReviewRequest.value) {
+      form.value.currentStep = 5
+    }
     // 复核模式：表单加载成功即固化旧值快照（必须早于任何分类判定/经济覆写）
     if (isReviewRequest.value) void loadReviewSnapshot()
   } catch (error) {
@@ -694,6 +699,7 @@ onMounted(() => {
             v-else-if="currentStep === 4"
             :form="form"
             :busy="saving || classifying || submitting || isPlainReadonly"
+            :date-locked="completionRequired"
           />
           <Step5Classification
             v-else

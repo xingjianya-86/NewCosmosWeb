@@ -64,6 +64,14 @@
   现已在 `ClassifyAsync` 加同口径守卫（`source_type=ImportedArchive && data_completed_at IS NULL` → 拒绝），
   DTO 新增 `completionRequired`，前端据此禁用 Step5 判定与一事一议并给出提示；
   动态管理入口对未补全导入档改给明确文案「请先补全档案信息」（原为笼统的「仅已审批/已完成档案可办理」）。
+- **补全模式入户调查日期未锁定 + 初始步骤不跳第 5 步**：桌面 `ApplicationFormViewModel.Initialization` 在补全模式下把
+  调查日期覆写为纳入时间（`created_at` 当日）并置 `IsSurveyDateLocked`，保存时豁免公示窗口校验——因为补全档的调查日
+  本就是建档时的历史值，人工改动会挪动批次锚点与公示窗口。Web 端 Step4 日期控件只跟 `busy` 走，`hasContent` 判定
+  里日期非空即算有内容，改一次就落库。
+  现已三处对齐：① `GetAsync` 补全模式直接返回纳入时间（加载即覆写）；② `SaveSurveyAsync` 增 `lockedSurveyDate` 参数，
+  服务端强制覆写（放在 `hasContent` 之后——不会凭空造出调查记录，前端 `disabled` 只是提示）；③ Step4 日期控件
+  `dateLocked` 禁用 + 「已锁定为纳入时间」提示。同时补全模式加载后初始步骤直奔第 5 步
+  （桌面 `CurrentStep = Completion ? 5`）。
 - **档案制作中心「返回」回不到保障对象动态管理**：原 `goBack()` 用 `window.history.length > 1`
   判断（浏览器历史，含登录前/刷新/外链，判不准），且链路上没有任何一环携带来源信息——
   即便 `back()` 成功也只退回补全表单，表单返回键又硬编码去业务申请工作流。
