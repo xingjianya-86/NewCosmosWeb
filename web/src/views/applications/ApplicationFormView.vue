@@ -119,6 +119,24 @@ const isPlainReadonly = computed(() => isViewMode.value && !isReviewRequest.valu
 const completionRequired = computed(() => Boolean(form.value.completionRequired))
 
 /**
+ * 保存按钮文案 / 提示。
+ *
+ * 桌面 `IsSaveDraftVisible = !IsCompletionMode && …` 在补全模式下是**隐藏**该按钮的，
+ * Web 端不照抄：`nextStep()` 不自动保存，`persist()` 只有「保存草稿 / 分类判定 / 提交归档 /
+ * 提交复核」四个调用点，而补全模式的分类判定又被锁死 —— 隐藏后补全过程将**没有任何保存路径**，
+ * 刷新一次就丢进度。故改为降级文案：补全模式叫「保存」（补的是进度，不是草稿）。
+ */
+const saveButtonLabel = computed(() =>
+  isReviewRequest.value || completionRequired.value ? '保存' : '保存草稿',
+)
+
+const saveButtonTitle = computed(() => {
+  if (isReviewRequest.value) return '保存经济数据（提交复核前必须保存）'
+  if (completionRequired.value) return '保存补全进度'
+  return '保存草稿'
+})
+
+/**
  * 某一步在当前模式下是否只读 —— 对齐桌面 `ApplicationFormViewModel`：
  * - 经济复核（Review）：**锁 Step1 户主 / Step2 家庭成员**，放行 Step3 经济 / Step4 调查 / Step5 认定
  *   （`IsStep1Editable` / `IsStep2Editable`；`IsEconomyEditable` 含 Review）
@@ -281,9 +299,9 @@ async function saveDraft(): Promise<void> {
   actionError.value = ''
   try {
     await persist()
-    ElMessage.success('草稿已保存')
+    ElMessage.success(saveButtonLabel.value === '保存' ? '已保存' : '草稿已保存')
   } catch (error) {
-    actionError.value = getErrorMessage(error, '保存草稿失败')
+    actionError.value = getErrorMessage(error, `${saveButtonLabel.value}失败`)
     ElMessage.error(actionError.value)
   } finally {
     saving.value = false
@@ -735,10 +753,10 @@ onMounted(() => {
           v-if="!isReadonly || isReviewRequest"
           :loading="saving"
           :disabled="classifying || submitting || !formReady"
-          :title="isReviewRequest ? '保存经济数据（提交复核前必须保存）' : '保存草稿'"
+          :title="saveButtonTitle"
           @click="saveDraft"
         >
-          {{ isReviewRequest ? '保存' : '保存草稿' }}
+          {{ saveButtonLabel }}
         </el-button>
       </div>
       <div class="form-actions__cell">
