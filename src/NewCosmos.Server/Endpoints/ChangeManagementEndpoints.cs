@@ -33,6 +33,14 @@ public static class ChangeManagementEndpoints
         app.MapPost("/api/social-assistance/change-management/{applicationId:long}/household-death", HouseholdDeathAsync);
         app.MapPost("/api/social-assistance/change-management/{applicationId:long}/grace-confirm", GraceConfirmAsync);
         app.MapPost("/api/social-assistance/change-management/{applicationId:long}/verify-stop", VerifyStopAsync);
+        // 经济复核（Web Review 模式，停旧建新）：旧值快照在表单加载时刻固化，
+        // 提交时 New* 由服务端读档案现值，是否停旧建新交 Core ExecuteEconomicReviewAsync 判定。
+        app.MapGet(
+            "/api/social-assistance/change-management/{applicationId:long}/economic-review/snapshot",
+            GetEconomicReviewSnapshotAsync);
+        app.MapPost(
+            "/api/social-assistance/change-management/{applicationId:long}/economic-review",
+            EconomicReviewAsync);
         // 导入库待建档 → 建档迁移（双源搜索的写入口，对齐桌面版"点变更时自动建档"）。
         app.MapPost(
             "/api/social-assistance/change-management/imported/{sourceTable}/{sourceId:long}/migrate",
@@ -245,6 +253,82 @@ public static class ChangeManagementEndpoints
             applicationId,
             request,
             ct);
+
+        return result.IsFailure
+            ? MapResult(context, result)
+            : Results.Json(result.Value);
+    }
+
+    /// <summary>
+    /// GET …/economic-review/snapshot：进入 Review 模式时固化「覆写前旧值」。
+    /// 必须早于 Step5 分类判定落库（Web 的 classify 是独立端点且会先落库）。
+    /// </summary>
+    private static async Task<IResult> GetEconomicReviewSnapshotAsync(
+        long applicationId,
+        HttpContext context,
+        INewPermissionService permissions,
+        IDatabaseService database,
+        DataScopeFilterBuilder dataScope,
+        EconomicReviewSnapshotStore snapshots,
+        ILoggerService logger,
+        CancellationToken ct)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.CHANGE_MANAGE, ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        if (context.GetCurrentUser() is not { } user)
+        {
+            return Unauthorized(context);
+        }
+
+        var result = await ChangeManagementCommandService.GetEconomicReviewSnapshotAsync(
+            database, dataScope, snapshots, logger, user.Id, applicationId, ct);
+
+        return result.IsFailure
+            ? MapResult(context, result)
+            : Results.Json(result.Value);
+    }
+
+    /// <summary>
+    /// POST …/economic-review：提交经济复核。New* 服务端读档案现值，Old* 用加载时刻快照；
+    /// 分类/保障金/停保任一变化即停旧建新（ChainType=CategoryRebuild），返回新档案 ID。
+    /// </summary>
+    private static async Task<IResult> EconomicReviewAsync(
+        long applicationId,
+        EconomicReviewRequest? request,
+        HttpContext context,
+        INewPermissionService permissions,
+        IDatabaseService database,
+        DataScopeFilterBuilder dataScope,
+        IChangeService changes,
+        EconomicReviewSnapshotStore snapshots,
+        ILoggerService logger,
+        CancellationToken ct)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.CHANGE_MANAGE, ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        if (context.GetCurrentUser() is not { } user)
+        {
+            return Unauthorized(context);
+        }
+
+        if (request is null)
+        {
+            return InvalidRequest(context, "请求体不能为空");
+        }
+
+        var result = await ChangeManagementCommandService.EconomicReviewAsync(
+            database, dataScope, changes, snapshots, logger, user.Id, OperatorName(user),
+            applicationId, request, ct);
 
         return result.IsFailure
             ? MapResult(context, result)

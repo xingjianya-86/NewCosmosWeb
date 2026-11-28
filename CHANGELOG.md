@@ -15,6 +15,13 @@
 - 认证报表 PDF 支持内置中文字体（Noto Sans），不依赖服务器系统字体包。
 - 顶栏右上角新增「北斗终端」入口：点击用系统浏览器打开随包发布的终端序列页（`web/public/terminal/index.html`），覆盖浏览器桌面/移动、Windows 壳、Android 壳。
 - 新增**客户端下载页** `https://cosmos.sua17.cn/download.html`：网页端 / Windows 桌面壳 / 打印代理 / Android 移动壳 / 独立应用端 Windows 与 Android，**每个软件一个下载按钮**；版本与地址由发布脚本生成同源 `download-data.json`（`.2` 的 `/downloads/` 无 CORS，页面跨域读不到清单），并内置兜底数据。
+- **经济复核（Review 模式）Web 落地 · 停旧建新**：对齐桌面 `FormOperationMode.Review`——锁 Step1 户主 / Step2 家庭成员，放行 Step3 经济 / Step4 调查 / Step5 认定。
+  新增 `GET …/economic-review/snapshot`（固化「覆写前旧值」）与 `POST …/economic-review`（提交复核）；
+  `New*` 由服务端读档案现值、`Old*` **以服务端持久化快照为准**（前端回传仅兜底），分类/保障金/停保任一变化即由
+  Core `ExecuteEconomicReviewAsync` 判定停旧建新（`ChainType=CategoryRebuild`）。
+  快照落库 `nc_sys_economic_review_snapshots`（Schema `system_economic_review` + 迁移 011，已执行）——
+  只在页面里抓的话，刷新一次就重抓到覆写后值，`needRebuild` 恒判「无变化」，该停旧建新的不停。
+  页脚在复核模式下：隐藏「放弃申请」、保存改名「保存」、提交改为「提交经济复核」（快照未就绪时只显示提示）。
 
 ### 变更
 
@@ -50,6 +57,13 @@
   任务创建侧**明确报错而非静默丢弃**，防经办人漏打文书。
   新增回归锁 `ArchiveCategoryResolverTests`：新增档分类集与 241 的 categories 不得相交，
   同时锁死停保 / 变动两条路径仍能命中。
+- **数据补全模式金额锁定（Web 缺桌面 6 条守卫中最要命的一条）**：桌面 `ApplicationFormViewModel.IsCompletionMode`
+  在补全模式下禁止分类判定 / 重置分类 / 发起一事一议，保证「补全最终金额不因经济数据变动而改变」；
+  Web 端 `ClassifyAsync` 开头只有权限+加载、**零守卫**，而 Step5 判定按钮在 Draft 下可点 ——
+  导入建档的草稿（如 SA202605010003，保障金 539 来自导入、收入全 0）一旦点判定就会被按当前收入重算覆盖。
+  现已在 `ClassifyAsync` 加同口径守卫（`source_type=ImportedArchive && data_completed_at IS NULL` → 拒绝），
+  DTO 新增 `completionRequired`，前端据此禁用 Step5 判定与一事一议并给出提示；
+  动态管理入口对未补全导入档改给明确文案「请先补全档案信息」（原为笼统的「仅已审批/已完成档案可办理」）。
 - **档案制作中心「返回」回不到保障对象动态管理**：原 `goBack()` 用 `window.history.length > 1`
   判断（浏览器历史，含登录前/刷新/外链，判不准），且链路上没有任何一环携带来源信息——
   即便 `back()` 成功也只退回补全表单，表单返回键又硬编码去业务申请工作流。

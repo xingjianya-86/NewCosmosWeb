@@ -196,6 +196,11 @@ export interface ApplicationFormModel {
   remoteMarker?: string | null
   /** 异地协助标记显示名 */
   remoteMarkerText?: string | null
+  /**
+   * 数据补全模式（导入建档且 data_completed_at 为空）：分类与保障金是建档时带过来的
+   * 历史在享值，**不因经济数据变动而重算** → 前端禁用 Step5 分类认定并给出提示。
+   */
+  completionRequired?: boolean
   basic: ApplicationFormBasic
   members: ApplicationFormMember[]
   supporters: ApplicationFormSupporter[]
@@ -215,6 +220,7 @@ export function createEmptyForm(): ApplicationFormModel {
     statusText: '草稿',
     currentStep: 1,
     applicationType: 'LowIncome',
+    completionRequired: false,
     basic: {
       hukouType: 'Rural',
       applicantName: '',

@@ -240,6 +240,9 @@ builder.Services.AddScoped<ArchiveProductionDataService>();
 // 档案输出模板适用性（变动文书事实门）：档案制作/输出清单与任务创建共用，
 // 与 TemplateApplicability 一起补上 ArchiveProductionDataService 类注释里欠的那期。
 builder.Services.AddScoped<IChangeDocumentApplicabilityService, ChangeDocumentApplicabilityService>();
+// 经济复核「覆写前旧值」快照存储（nc_sys_economic_review_snapshots）：
+// Step5 分类判定会覆写分类与保障金，旧值必须持久化，刷新页面后仍能拿到覆写前的值。
+builder.Services.AddScoped<EconomicReviewSnapshotStore>();
 // 死亡情况说明：本村范围、身份八源、提醒、联动、申报台账。
 builder.Services.AddSingleton<DeathIdentityAggregator>();
 builder.Services.AddSingleton<IDeathStatementService, DeathStatementService>();

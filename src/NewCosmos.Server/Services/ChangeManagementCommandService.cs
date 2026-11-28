@@ -734,6 +734,17 @@ public static class ChangeManagementCommandService
         if (!string.Equals(status, ApplicationStatusCodes.APPROVED, StringComparison.OrdinalIgnoreCase)
             && !string.Equals(status, ApplicationStatusCodes.COMPLETED, StringComparison.OrdinalIgnoreCase))
         {
+            // 导入建档且未补全：给出与桌面 ResolveChangeEntryModeAsync 同语义的明确指引，
+            // 而不是笼统的「仅已审批/已完成」——经办人需要知道先去补全。
+            if (string.Equals(
+                    application.SourceType, ChainTypeConstants.IMPORTED_ARCHIVE, StringComparison.OrdinalIgnoreCase)
+                && application.DataCompletedAt is null)
+            {
+                return Result.Failure<Application>(
+                    ErrorCodes.INVALID_TRANSITION,
+                    "该档案为导入建档且尚未完成数据补全，请先补全档案信息后再办理动态管理业务");
+            }
+
             return Result.Failure<Application>(
                 ErrorCodes.INVALID_TRANSITION,
                 $"档案当前状态为{ApplicationQueryService.ToStatusText(status)}，仅已审批/已完成档案可办理动态管理业务");
@@ -971,6 +982,214 @@ public static class ChangeManagementCommandService
             "Head" or "户主" or "本人" or "本人/户主" => true,
             _ => false
         };
+
+    // ───────────────────────────── 经济复核（停旧建新） ─────────────────────────────
+
+    /// <summary>
+    /// 经济复核旧值快照：进入 Review 模式时按**表单加载时刻**固化，**落库持久化**。
+    /// <para>
+    /// 已固化过则原样返回、**不重新抓**——Step5 分类判定会覆写
+    /// <c>classification_result</c> / <c>total_guarantee_amount</c>，重抓会把覆写后的值
+    /// 当成旧值 → <c>needRebuild</c> 恒判「无变化」→ 该停旧建新的不停。
+    /// </para>
+    /// </summary>
+    public static async Task<Result<EconomicReviewSnapshotDto>> GetEconomicReviewSnapshotAsync(
+        IDatabaseService database,
+        DataScopeFilterBuilder dataScope,
+        EconomicReviewSnapshotStore snapshots,
+        ILoggerService logger,
+        int userId,
+        long applicationId,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            var scopeFailure = await EnsureInScopeAsync(
+                database, dataScope, logger, userId, applicationId, ct);
+            if (scopeFailure is not null)
+            {
+                return Result.Failure<EconomicReviewSnapshotDto>(
+                    scopeFailure.ErrorCode!, scopeFailure.Message!);
+            }
+
+            var existingResult = await snapshots.FindAsync(applicationId, ct);
+            if (existingResult.IsFailure)
+            {
+                return Result.Failure<EconomicReviewSnapshotDto>(
+                    existingResult.ErrorCode!,
+                    existingResult.Message ?? "经济复核旧值快照无法读取（表可能未迁移，请先执行 Migrations/011）");
+            }
+
+            if (existingResult.Value is { } existing)
+            {
+                return Result.Success(existing);
+            }
+
+            var appResult = await LoadChangeableApplicationAsync(database, applicationId, ct);
+            if (appResult.IsFailure)
+            {
+                return Result.Failure<EconomicReviewSnapshotDto>(
+                    appResult.ErrorCode!, appResult.Message!);
+            }
+
+            var snapshot = ToSnapshot(appResult.Value!);
+            var saveResult = await snapshots.SaveAsync(applicationId, snapshot, ct);
+            if (saveResult.IsFailure)
+            {
+                return Result.Failure<EconomicReviewSnapshotDto>(
+                    saveResult.ErrorCode!,
+                    saveResult.Message ?? "经济复核旧值快照无法固化（表可能未迁移，请先执行 Migrations/011）");
+            }
+
+            return Result.Success(snapshot);
+        }
+        catch (Exception ex)
+        {
+            logger.Error($"经济复核快照异常: ApplicationId={applicationId}, {ex.Message}");
+            return Result.Failure<EconomicReviewSnapshotDto>(ErrorCodes.DB_QUERY_ERROR, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// 提交经济复核：<c>New*</c> 从档案现值读（Step3 经济 / Step5 分类已由表单落库），
+    /// <c>Old*</c> 以服务端持久化快照为准（前端回传的仅作快照缺失兜底）——
+    /// 分类 / 保障金 / 停保任一变化即由 Core 判定停旧建新（<c>ChainType=CategoryRebuild</c>），
+    /// 与桌面端同口径；提交成功后清除快照，下次复核重新固化。
+    /// </summary>
+    public static async Task<Result<ChangeOperationResultDto>> EconomicReviewAsync(
+        IDatabaseService database,
+        DataScopeFilterBuilder dataScope,
+        IChangeService changes,
+        EconomicReviewSnapshotStore snapshots,
+        ILoggerService logger,
+        int userId,
+        string operatorName,
+        long applicationId,
+        EconomicReviewRequest request,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            var scopeFailure = await EnsureInScopeAsync(
+                database, dataScope, logger, userId, applicationId, ct);
+            if (scopeFailure is not null)
+            {
+                return Result.Failure<ChangeOperationResultDto>(
+                    scopeFailure.ErrorCode!, scopeFailure.Message!);
+            }
+
+            // 旧值以服务端持久化快照为准（防篡改、防刷新后重抓到覆写后值）；
+            // 快照缺失时才退回前端回传值（兼容快照表迁移前发起的复核）。
+            var persistedResult = await snapshots.FindAsync(applicationId, ct);
+            if (persistedResult.IsFailure)
+            {
+                return Result.Failure<ChangeOperationResultDto>(
+                    persistedResult.ErrorCode!,
+                    persistedResult.Message ?? "经济复核旧值快照无法读取（表可能未迁移，请先执行 Migrations/011）");
+            }
+
+            var old = persistedResult.Value ?? request.Old;
+            if (old is null || old.Income is null)
+            {
+                return Result.Failure<ChangeOperationResultDto>(
+                    ErrorCodes.VALIDATION_FAILED,
+                    "缺少经济复核旧值快照，请刷新页面后重新进入复核");
+            }
+
+            var appResult = await LoadChangeableApplicationAsync(database, applicationId, ct);
+            if (appResult.IsFailure)
+            {
+                return Result.Failure<ChangeOperationResultDto>(
+                    appResult.ErrorCode!, appResult.Message!);
+            }
+
+            var app = appResult.Value!;
+
+            var result = await changes.ExecuteEconomicReviewAsync(new EconomicReviewContext
+            {
+                ApplicationId = applicationId,
+
+                // New*：档案现值（Step3 经济 / Step5 分类已落库），不由前端传，防口径漂移
+                NewTotalFamilyIncome = app.TotalFamilyIncome,
+                NewPerCapitaIncome = app.PerCapitaIncome,
+                NewTotalAnnualIncome = app.TotalAnnualIncome,
+                NewPerCapitaAnnualIncome = app.PerCapitaAnnualIncome,
+                NewRigidExpenditure = app.RigidExpenditure,
+                NewFamilySize = app.FamilySize,
+
+                ReviewReason = string.IsNullOrWhiteSpace(request.ReviewReason)
+                    ? "经济复核"
+                    : request.ReviewReason.Trim(),
+                OperatorName = operatorName,
+                IsFamilyCorrection = request.IsFamilyCorrection,
+
+                // Old*：进入复核模式时固化的加载时刻快照
+                OldFamilySize = old.FamilySize,
+                OldTotalFamilyIncome = old.TotalFamilyIncome,
+                OldTotalAnnualIncome = old.TotalAnnualIncome,
+                OldPerCapitaIncome = old.PerCapitaIncome,
+                OldPerCapitaAnnualIncome = old.PerCapitaAnnualIncome,
+                OldRigidExpenditure = old.RigidExpenditure,
+                OldClassification = old.Classification,
+                OldGuaranteeAmount = old.TotalGuaranteeAmount,
+                OldHouseholdMonthlyGuaranteeAmount = old.HouseholdMonthlyGuaranteeAmount,
+                OldClassifiedSubsidyAmount = old.ClassifiedSubsidyAmount,
+                OldCaregiverSubsidyAmount = old.CaregiverSubsidyAmount,
+                OldIsEligible = old.IsEligible,
+                OldComponents = new IncomeComponentValues
+                {
+                    WorkIncomeTotal = old.Income.WorkIncomeTotal,
+                    BusinessIncomeTotal = old.Income.BusinessIncomeTotal,
+                    PropertyIncomeTotal = old.Income.PropertyIncomeTotal,
+                    TransferIncomeTotal = old.Income.TransferIncomeTotal,
+                    OtherIncomeTotal = old.Income.OtherIncomeTotal,
+                    RigidExpenditure = old.Income.RigidExpenditure,
+                    AlimonyIncome = old.Income.AlimonyIncome,
+                    LandIncomeTotal = old.Income.LandIncomeTotal,
+                    SubsidyTotal = old.Income.SubsidyTotal
+                }
+            }, ct);
+
+            var mapped = MapChangeResult(result, "经济复核失败");
+            if (mapped.IsSuccess)
+            {
+                // 复核完成 → 清除旧值快照，下次进入复核时重新固化
+                await snapshots.ClearAsync(applicationId, ct);
+            }
+
+            return mapped;
+        }
+        catch (Exception ex)
+        {
+            logger.Error($"经济复核异常: ApplicationId={applicationId}, {ex.Message}");
+            return Result.Failure<ChangeOperationResultDto>(ErrorCodes.DB_QUERY_ERROR, ex.Message);
+        }
+    }
+
+    /// <summary>按表单加载时刻固化旧值快照（收入分项取主表口径：前六项月值、后三项年值）。</summary>
+    private static EconomicReviewSnapshotDto ToSnapshot(Application app) => new(
+        app.FamilySize,
+        app.TotalFamilyIncome,
+        app.PerCapitaIncome,
+        app.TotalAnnualIncome,
+        app.PerCapitaAnnualIncome,
+        app.RigidExpenditure,
+        app.TotalGuaranteeAmount,
+        app.HouseholdMonthlyGuaranteeAmount,
+        app.ClassifiedSubsidyAmount,
+        app.CaregiverSubsidyAmount,
+        app.ClassificationResult ?? string.Empty,
+        app.IsEligible,
+        new EconomicReviewIncomeSnapshot(
+            app.WorkIncomeTotal,
+            app.BusinessIncomeTotal,
+            app.PropertyIncomeTotal,
+            app.TransferIncomeTotal,
+            app.OtherIncomeTotal,
+            app.RigidExpenditure,
+            app.AlimonyIncome,
+            app.LandIncomeTotal,
+            app.SubsidyTotal));
 
     private static Result<ChangeOperationResultDto> MapChangeResult(
         Result<ChangeResult> result,

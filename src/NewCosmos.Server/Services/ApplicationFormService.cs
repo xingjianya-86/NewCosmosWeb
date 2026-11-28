@@ -141,10 +141,21 @@ public sealed class ApplicationFormService(
             visitsResult.Value ?? [],
             app.ApplicationType,
             app.RemoteMarker,
-            RemoteAssistanceConstants.MarkerDisplay(app.RemoteMarker));
+            RemoteAssistanceConstants.MarkerDisplay(app.RemoteMarker),
+            IsCompletionMode(app));
 
         return Result.Success(dto);
     }
+
+    /// <summary>
+    /// 数据补全模式判定：导入建档（source_type=ImportedArchive）且尚未补全（data_completed_at 为空）。
+    /// 与桌面 <c>ChangeViewModel.NeedsCompletionAsync</c> 逐字同口径。
+    /// 此模式下分类与保障金是建档时带过来的历史在享值，**不因经济数据变动而重算**。
+    /// </summary>
+    private static bool IsCompletionMode(Application app)
+        => string.Equals(
+               app.SourceType, ChainTypeConstants.IMPORTED_ARCHIVE, StringComparison.OrdinalIgnoreCase)
+           && app.DataCompletedAt is null;
 
     // ───────────────────────────── 新建草稿 ─────────────────────────────
 
@@ -392,6 +403,17 @@ public sealed class ApplicationFormService(
         {
             return Result.Failure<ApplicationFormDto>(
                 ErrorCodes.VALIDATION_FAILED, "异地协助不走分类认定流程");
+        }
+
+        // 补全模式（导入建档且 data_completed_at 为空）：分类与保障金是建档时从导入库带过来的
+        // 历史在享值，按当前经济重算会覆盖它。与桌面 ApplicationFormViewModel.IsCompletionMode
+        // 的守卫同口径（DetermineClassificationAsync 直接 return + 弹「补全模式下禁止修改分类认定结果」）。
+        // 用户口径：补全模式最终金额不因经济数据变动而改变。
+        if (IsCompletionMode(application))
+        {
+            return Result.Failure<ApplicationFormDto>(
+                ErrorCodes.VALIDATION_FAILED,
+                "数据补全模式下禁止修改分类认定结果，请完成数据补全后再认定");
         }
 
         // 重新加载成员/赡养人，避免使用前端缓存的旧快照参与判定。

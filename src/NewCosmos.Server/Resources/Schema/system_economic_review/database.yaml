@@ -1,0 +1,37 @@
+# 经济复核「覆写前旧值」快照库
+# 进入 Review 模式（?mode=review）时由服务端按**表单加载时刻**固化，复核提交成功后清除。
+#
+# 为什么必须持久化：Step5 分类判定会覆写 classification_result / total_guarantee_amount，
+# 而 needRebuild 要拿「覆写前」的值做比较。只在内存/页面里抓快照的话，用户刷新一次页面
+# 就会重抓到「覆写后」的值 → needRebuild 恒判「无变化」→ 该停旧建新的不停
+# （与桌面端 _entryApplicationSnapshot 同语义，桌面是向导入口一次性固化）。
+#
+# 生命周期：snapshot 建立 → 用户改经济/跑分类判定 → 提交复核 → Core ExecuteEconomicReviewAsync
+# 比较完成 → 清除该行（下次复核重新固化）。行存在 = 本档案有一笔进行中的复核。
+database: 经济复核旧值快照库
+version: 1.0
+description: 经济复核覆写前旧值快照（每档案至多一行，复核完成后清除）
+
+tables:
+  - name: nc_sys_economic_review_snapshots
+    comment: "[系统] 经济复核旧值快照 - application_id 一行；进入 Review 模式时固化，提交复核后删除"
+    columns:
+      - name: application_id
+        type: bigint
+        nullable: false
+        primaryKey: true
+        comment: 档案 ID（nc_biz_applications.id）
+      - name: snapshot
+        type: jsonb
+        nullable: false
+        comment: EconomicReviewSnapshotDto 序列化（Old* 旧值 + 收入分项），提交复核时原样回传 Core
+      - name: created_at
+        type: timestamp with time zone
+        nullable: false
+        defaultValue: NOW()
+        comment: 首次进入复核模式的时间
+      - name: updated_at
+        type: timestamp with time zone
+        nullable: false
+        defaultValue: NOW()
+        comment: 最近一次固化时间（同档案重复进入复核时覆盖）

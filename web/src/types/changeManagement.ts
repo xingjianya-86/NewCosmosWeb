@@ -224,6 +224,47 @@ export interface VerifyStopRequest {
   stopDate?: string | null
 }
 
+/** 经济复核「覆写前收入分项」快照（主表口径：前六项月值、后三项年值）。 */
+export interface EconomicReviewIncomeSnapshot {
+  workIncomeTotal: number
+  businessIncomeTotal: number
+  propertyIncomeTotal: number
+  transferIncomeTotal: number
+  otherIncomeTotal: number
+  rigidExpenditure: number
+  alimonyIncome: number
+  landIncomeTotal: number
+  subsidyTotal: number
+}
+
+/**
+ * 经济复核「覆写前旧值」快照：进入 Review 模式时由服务端按**表单加载时刻**固化。
+ * 必须在 Step5 分类判定落库之前取，否则 needRebuild 恒判「无变化」、
+ * change_records.old_* 记假旧值——因此只能由服务端在加载时返回，不能提交时再读库。
+ */
+export interface EconomicReviewSnapshot {
+  familySize: number
+  totalFamilyIncome: number
+  perCapitaIncome: number
+  totalAnnualIncome: number
+  perCapitaAnnualIncome: number
+  rigidExpenditure: number
+  totalGuaranteeAmount: number
+  householdMonthlyGuaranteeAmount: number
+  classifiedSubsidyAmount: number
+  caregiverSubsidyAmount: number
+  classification: string
+  isEligible: boolean
+  income: EconomicReviewIncomeSnapshot
+}
+
+/** 提交经济复核：New* 由服务端读档案现值；old 仅作服务端快照缺失时的兜底（服务端优先）。 */
+export interface EconomicReviewRequest {
+  reviewReason?: string | null
+  isFamilyCorrection?: boolean
+  old?: EconomicReviewSnapshot
+}
+
 export interface MemberAddRequest {
   name: string
   idCard: string

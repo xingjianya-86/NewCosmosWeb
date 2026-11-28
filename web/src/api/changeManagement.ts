@@ -4,6 +4,8 @@ import type {
   ChangeManagementFilters,
   ChangeManagementListResponse,
   ChangeOperationResult,
+  EconomicReviewRequest,
+  EconomicReviewSnapshot,
   GraceConfirmRequest,
   GraceConfirmResult,
   HeadChangeRequest,
@@ -143,6 +145,36 @@ export function submitVerifyStop(
   return apiHttp
     .post<ChangeOperationResult>(
       `${BASE}/${encodeURIComponent(String(applicationId))}/verify-stop`,
+      request,
+    )
+    .then((response) => response.data)
+}
+
+/**
+ * 经济复核「覆写前旧值」快照：进入 Review 模式（`?mode=review`）时调用一次并缓存在页面内。
+ * 必须早于 Step5 分类判定落库，否则 needRebuild 恒判「无变化」——见 EconomicReviewSnapshot 注释。
+ */
+export function getEconomicReviewSnapshot(
+  applicationId: number | string,
+): Promise<EconomicReviewSnapshot> {
+  return apiHttp
+    .get<EconomicReviewSnapshot>(
+      `${BASE}/${encodeURIComponent(String(applicationId))}/economic-review/snapshot`,
+    )
+    .then((response) => response.data)
+}
+
+/**
+ * 提交经济复核（停旧建新）：New* 由服务端读档案现值，客户端只回传加载时刻的旧值快照。
+ * 分类 / 保障金 / 停保任一变化即生成新档案（rebuilt=true + newApplicationId）。
+ */
+export function submitEconomicReview(
+  applicationId: number | string,
+  request: EconomicReviewRequest,
+): Promise<ChangeOperationResult> {
+  return apiHttp
+    .post<ChangeOperationResult>(
+      `${BASE}/${encodeURIComponent(String(applicationId))}/economic-review`,
       request,
     )
     .then((response) => response.data)

@@ -12,6 +12,11 @@ import {
   updateApplicationForm,
 } from '@/api/applicationForm'
 import { getErrorMessage } from '@/api/http'
+import {
+  getEconomicReviewSnapshot,
+  submitEconomicReview as submitEconomicReviewApi,
+} from '@/api/changeManagement'
+import type { EconomicReviewSnapshot } from '@/types/changeManagement'
 import SourceFieldPanel from './form/SourceFieldPanel.vue'
 import Step1Basic from './form/Step1Basic.vue'
 import Step2Members from './form/Step2Members.vue'
@@ -97,9 +102,67 @@ const formReady = computed(
 const isViewMode = computed(
   () => !isNew.value && !!form.value.status && form.value.status !== 'Draft',
 )
-/** 查看/复核模式整表只读：非草稿或带 mode=review 入口时，步骤内输入与补录动作全部禁用。 */
+/**
+ * 骨架只读（顶栏按钮、来源面板、放弃/提交等）：非草稿或复核入口。
+ * ⚠️ 经济复核的档案本身就是「已审批」→ isViewMode 恒为 true，
+ * 因此**不能**用本值一刀切判步骤只读，步骤必须走 isStepReadonly 按步豁免。
+ */
 const isReadonly = computed(() => isViewMode.value || isReviewRequest.value)
-const modeLabel = computed(() => (isReadonly.value ? '查看' : '编辑'))
+
+/** 非复核的只读：查看模式才禁用可编辑步骤（复核模式放行 Step3/Step5）。 */
+const isPlainReadonly = computed(() => isViewMode.value && !isReviewRequest.value)
+
+/**
+ * 数据补全模式（导入建档且未补全）：分类与保障金是建档时带过来的历史在享值，
+ * **不因经济数据变动而重算**。服务端 ClassifyAsync 也会拒一次，前端只负责禁用与提示。
+ */
+const completionRequired = computed(() => Boolean(form.value.completionRequired))
+
+/**
+ * 某一步在当前模式下是否只读 —— 对齐桌面 `ApplicationFormViewModel`：
+ * - 经济复核（Review）：**锁 Step1 户主 / Step2 家庭成员**，放行 Step3 经济 / Step4 调查 / Step5 认定
+ *   （`IsStep1Editable` / `IsStep2Editable`；`IsEconomyEditable` 含 Review）
+ * - 其余：查看模式整表只读，草稿可编辑。
+ *
+ * ⚠️ Step5 在复核中可判定，会覆写 classification_result + total_guarantee_amount；
+ * 因此「覆写前旧值」必须在服务端持久化（见 economic-review/snapshot），否则刷新页面后
+ * 重抓到的已是覆写后值，needRebuild 恒判「无变化」→ 该停旧建新的不停。
+ */
+function isStepReadonly(step: number): boolean {
+  if (isReviewRequest.value) return step <= 2
+  return isViewMode.value
+}
+
+/** 复核横幅状态（el-alert 的 description 会被 #default 覆盖，故统一走 computed）。 */
+const reviewNoticeType = computed<'warning' | 'error'>(() =>
+  reviewSnapshot.value || reviewLoading.value ? 'warning' : 'error',
+)
+
+const reviewNoticeTitle = computed(() =>
+  reviewLoading.value
+    ? '经济复核：正在固化覆写前旧值快照…'
+    : reviewSnapshot.value
+      ? '经济复核（停旧建新）'
+      : '经济复核旧值快照加载失败',
+)
+
+const reviewNoticeText = computed(() => {
+  if (reviewLoading.value) {
+    return '快照必须在分类判定落库之前取，加载完成前请勿操作。'
+  }
+  if (!reviewSnapshot.value) {
+    return '无法取得覆写前旧值，继续操作会导致复核误判「无变化」。请刷新重试。'
+  }
+  return (
+    '第 1/2 步（户主、家庭成员）只读；第 3 经济、第 4 调查、第 5 认定可编辑——与 PC 端一致。' +
+    '分类在提交时由服务端统一重算：分类、保障金或停保任一变化即停旧建新生成新档案。'
+  )
+})
+
+const modeLabel = computed(() => {
+  if (isReviewRequest.value) return '经济复核'
+  return isReadonly.value ? '查看' : '编辑'
+})
 const statusLabel = computed(() => {
   if (form.value.statusText) return form.value.statusText
   if (!form.value.status || form.value.status === 'Draft') return '草稿'
@@ -163,6 +226,8 @@ async function loadForm(): Promise<void> {
     if (ticket !== loadTicket) return
     applyForm(data)
     if (!form.value.id) form.value.id = applicationId.value
+    // 复核模式：表单加载成功即固化旧值快照（必须早于任何分类判定/经济覆写）
+    if (isReviewRequest.value) void loadReviewSnapshot()
   } catch (error) {
     if (ticket !== loadTicket) return
     loadError.value = getErrorMessage(error, '表单加载失败')
@@ -246,6 +311,8 @@ function nextStep(): void {
 
 /** 先保存再分类认定，兼容接口返回完整表单或仅 classification。 */
 async function handleClassify(): Promise<void> {
+  // 复核模式 Step5 为只读（分类改由提交复核时 Core 统一重算，避免把旧值快照冲掉），
+  // 因此这里仍按 isReadonly 闸门；查看模式同样禁用。
   if (isReadonly.value || classifying.value || submitting.value) return
   classifying.value = true
   actionError.value = ''
@@ -360,6 +427,80 @@ function reload(): void {
   void loadForm()
 }
 
+/* ───────────────── 经济复核（Review 模式 · 停旧建新） ───────────────── */
+
+/**
+ * 加载时刻固化的「覆写前旧值」快照。
+ * 必须在任何分类判定/经济覆写之前取——Web 的 classify 是独立端点且会先落库，
+ * 提交时再读库拿到的「旧值」已是覆写后值（见 EconomicReviewContext.Old* 注释）。
+ */
+const reviewSnapshot = ref<EconomicReviewSnapshot | null>(null)
+const reviewLoading = ref(false)
+/** 复核事由（写入 change_records.change_reason）。 */
+const reviewReason = ref('')
+/** 家庭信息修正模式：Core 会额外校验档案属于当前经济复核周期。 */
+const isFamilyCorrection = ref(false)
+
+async function loadReviewSnapshot(): Promise<void> {
+  if (!applicationId.value || !isReviewRequest.value) return
+  reviewLoading.value = true
+  try {
+    reviewSnapshot.value = await getEconomicReviewSnapshot(applicationId.value)
+  } catch (error) {
+    actionError.value = getErrorMessage(error, '经济复核旧值快照加载失败')
+    ElMessage.error(actionError.value)
+  } finally {
+    reviewLoading.value = false
+  }
+}
+
+/**
+ * 提交经济复核：先把 Step3 经济写回档案（服务端 New* 读的是档案现值），
+ * 再回传加载时刻的旧值快照，由 Core 判定分类/保障金/停保是否变化 → 停旧建新。
+ */
+async function submitEconomicReview(): Promise<void> {
+  if (submitting.value || saving.value || classifying.value) return
+
+  if (!reviewSnapshot.value) {
+    ElMessage.warning('复核旧值快照尚未加载，请刷新页面后重试')
+    return
+  }
+  if (!formReady.value) {
+    ElMessage.warning('表单尚未加载完成，请刷新后重试')
+    return
+  }
+
+  submitting.value = true
+  actionError.value = ''
+  try {
+    // 先把当前经济数据写回档案——服务端 New* 从档案现值读，不由前端传
+    await persist({ updateRoute: false })
+
+    const result = await submitEconomicReviewApi(form.value.id, {
+      reviewReason: reviewReason.value.trim() || null,
+      isFamilyCorrection: isFamilyCorrection.value,
+      old: reviewSnapshot.value,
+    })
+
+    if (result.rebuilt && result.newApplicationId > 0) {
+      ElMessage.success(
+        `经济复核完成：${result.oldClassificationName} → ${result.newClassificationName}，已停旧建新生成新档案`,
+      )
+      // 路由参数变化会触发 loadForm，自动载入新档案
+      await router.replace(`/applications/${result.newApplicationId}/edit`)
+      return
+    }
+
+    ElMessage.success('经济复核完成：分类与保障金无变化，结果留在原档')
+    await loadForm()
+  } catch (error) {
+    actionError.value = getErrorMessage(error, '经济复核失败')
+    ElMessage.error(actionError.value)
+  } finally {
+    submitting.value = false
+  }
+}
+
 watch(
   () => route.params.id,
   (value, previous) => {
@@ -426,11 +567,38 @@ onMounted(() => {
     <el-alert
       v-if="isReviewRequest"
       class="review-notice"
-      type="warning"
+      :type="reviewNoticeType"
       :closable="false"
       show-icon
-      title="经济复核（Review 模式）尚未在 Web 端开放"
-      description="当前页面仅展示档案信息，已审批档案不能在此保存。请在 PC 端完成经济复核后刷新档案。"
+      :title="reviewNoticeTitle"
+    >
+      <!-- 注意：el-alert 的 #default 会覆盖 description，状态文案必须放在插槽里 -->
+      <template #default>
+        <p class="review-desc">{{ reviewNoticeText }}</p>
+        <div v-if="reviewSnapshot && !reviewLoading" class="review-actions">
+          <el-input
+            v-model="reviewReason"
+            class="review-reason"
+            maxlength="100"
+            placeholder="复核事由（可空，默认：经济复核）"
+            clearable
+          />
+          <el-checkbox v-model="isFamilyCorrection">
+            家庭信息修正模式（须在当前复核周期内）
+          </el-checkbox>
+        </div>
+      </template>
+    </el-alert>
+
+    <!-- 数据补全模式：分类与保障金是建档时的历史在享值，不因经济数据变动而重算 -->
+    <el-alert
+      v-if="completionRequired && !isReviewRequest"
+      class="review-notice"
+      type="info"
+      :closable="false"
+      show-icon
+      title="数据补全模式"
+      description="本档案由导入库建档，分类与保障金为建档时的历史在享值，不因经济数据变动而重算；第 5 步分类认定与一事一议已锁定。完成数据补全后方可重新认定。"
     />
 
     <!-- 步骤卡片条：旧版横向 5 卡 + 连接线 -->
@@ -510,23 +678,29 @@ onMounted(() => {
         </div>
 
         <template v-else>
-          <Step1Basic v-if="currentStep === 1" :form="form" :readonly="isReadonly" @reload="reload" />
-          <Step2Members v-else-if="currentStep === 2" :form="form" :readonly="isReadonly" />
+          <Step1Basic
+            v-if="currentStep === 1"
+            :form="form"
+            :readonly="isStepReadonly(1)"
+            @reload="reload"
+          />
+          <Step2Members v-else-if="currentStep === 2" :form="form" :readonly="isStepReadonly(2)" />
           <Step3Economy
             v-else-if="currentStep === 3"
             :form="form"
-            :busy="saving || classifying || submitting || isReadonly"
+            :busy="saving || classifying || submitting || isPlainReadonly"
           />
           <Step4Survey
             v-else-if="currentStep === 4"
             :form="form"
-            :busy="saving || classifying || submitting || isReadonly"
+            :busy="saving || classifying || submitting || isPlainReadonly"
           />
           <Step5Classification
             v-else
             :form="form"
             :busy="saving || classifying || submitting"
-            :readonly="isReadonly"
+            :readonly="isStepReadonly(5)"
+            :classify-locked="completionRequired"
             @classify="handleClassify"
           />
         </template>
@@ -540,7 +714,9 @@ onMounted(() => {
       />
     </div>
 
-    <!-- 底部按钮栏：放弃申请 / 保存草稿 / 上一步 / 下一步 / 提交 -->
+    <!-- 底部按钮栏：放弃申请 / 保存 / 上一步 / 下一步 / 提交
+         复核模式（mode=review）：隐藏放弃、保存改为「保存」、提交改为「提交经济复核」
+         （对齐桌面 FormOperationMode.Review：锁 Step1/2，放行 Step3/4/5） -->
     <footer class="form-actions">
       <div class="form-actions__cell">
         <el-button v-if="!isReadonly" class="action-abandon" plain @click="handleAbandon">
@@ -548,13 +724,15 @@ onMounted(() => {
         </el-button>
       </div>
       <div class="form-actions__cell">
+        <!-- 复核模式必须能保存：提交复核前要把 Step3 经济写回档案（服务端 New* 读档案现值） -->
         <el-button
-          v-if="!isReadonly"
+          v-if="!isReadonly || isReviewRequest"
           :loading="saving"
           :disabled="classifying || submitting || !formReady"
+          :title="isReviewRequest ? '保存经济数据（提交复核前必须保存）' : '保存草稿'"
           @click="saveDraft"
         >
-          保存草稿
+          {{ isReviewRequest ? '保存' : '保存草稿' }}
         </el-button>
       </div>
       <div class="form-actions__cell">
@@ -577,22 +755,40 @@ onMounted(() => {
         </el-button>
       </div>
       <div class="form-actions__cell form-actions__cell--submit">
-        <span
-          v-if="currentStep >= 5 && !isReadonly && !hasClassification"
-          class="submit-hint"
-        >
-          请先完成分类判定
-        </span>
-        <el-button
-          v-if="currentStep >= 5 && !isReadonly"
-          class="action-submit"
-          :loading="submitting"
-          :disabled="saving || classifying || !formReady || !hasClassification"
-          :title="hasClassification ? '保存并进入档案制作' : '请先完成分类判定'"
-          @click="handleGoArchive"
-        >
-          提交
-        </el-button>
+        <!-- 经济复核：提交给 Core 判定是否停旧建新；与普通「提交 → 档案制作」互斥 -->
+        <template v-if="isReviewRequest">
+          <span v-if="!reviewSnapshot" class="submit-hint">
+            {{ reviewLoading ? '正在固化复核旧值快照…' : '复核旧值快照未就绪，请刷新页面' }}
+          </span>
+          <el-button
+            v-else
+            class="action-submit"
+            :loading="submitting"
+            :disabled="saving || classifying || !formReady"
+            title="保存经济数据并提交复核：分类 / 保障金 / 停保任一变化即停旧建新"
+            @click="submitEconomicReview"
+          >
+            提交经济复核
+          </el-button>
+        </template>
+        <template v-else>
+          <span
+            v-if="currentStep >= 5 && !isReadonly && !hasClassification"
+            class="submit-hint"
+          >
+            请先完成分类判定
+          </span>
+          <el-button
+            v-if="currentStep >= 5 && !isReadonly"
+            class="action-submit"
+            :loading="submitting"
+            :disabled="saving || classifying || !formReady || !hasClassification"
+            :title="hasClassification ? '保存并进入档案制作' : '请先完成分类判定'"
+            @click="handleGoArchive"
+          >
+            提交
+          </el-button>
+        </template>
       </div>
     </footer>
   </div>
@@ -730,6 +926,37 @@ onMounted(() => {
 /* ── 步骤卡片条 ───────────────────────────────────────────────── */
 .review-notice {
   margin: 10px 20px 0;
+}
+
+/* 经济复核横幅：状态文案 + 事由/周期开关操作区 */
+.review-desc {
+  margin: 0;
+  color: var(--nc-ink);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(23, 19, 16, 0.16);
+}
+
+.review-actions :deep(.review-reason) {
+  flex: 1 1 260px;
+  min-width: 200px;
+  max-width: 420px;
+}
+
+.review-actions :deep(.el-checkbox) {
+  margin-right: 0;
+  color: var(--nc-ink);
+  font-size: 13px;
+  white-space: nowrap;
 }
 
 .form-steps {

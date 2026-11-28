@@ -17,6 +17,12 @@ const props = defineProps<{
   busy?: boolean
   /** 查看/复核模式：禁用判定与供养方式编辑。 */
   readonly?: boolean
+  /**
+   * 数据补全模式（导入建档且未补全）：**只锁分类认定与一事一议**，供养方式/照料人等
+   * 补录字段照常可编辑——对齐桌面 `IsClassificationLocked` / `IsCompletionMode` 守卫
+   * （分类是建档时带过来的历史在享值，不因经济数据变动而重算）。
+   */
+  classifyLocked?: boolean
 }>()
 
 const emit = defineEmits<{ (e: 'classify'): void }>()
@@ -28,7 +34,14 @@ const classification = computed(() => props.form.classification)
 /** 忙碌或查看/复核模式都不允许修改判定输入。 */
 const locked = computed(() => Boolean(props.busy) || Boolean(props.readonly))
 
+/** 分类认定与一事一议的独立锁（补全模式）。 */
+const classifyLocked = computed(() => Boolean(props.classifyLocked))
+
 function goSpecialApproval(): void {
+  if (classifyLocked.value) {
+    ElMessage.warning('数据补全模式下不可发起一事一议，请完成数据补全后再办理')
+    return
+  }
   if (props.form.id <= 0) {
     ElMessage.warning('请先保存草稿生成申请编号，再发起一事一议')
     return
@@ -371,7 +384,7 @@ async function saveSupportMode(): Promise<void> {
         <el-button
           v-if="hasResult"
           :loading="busy"
-          :disabled="locked"
+          :disabled="locked || classifyLocked"
           @click="emit('classify')"
         >
           重新判定
@@ -380,12 +393,20 @@ async function saveSupportMode(): Promise<void> {
           v-else
           type="primary"
           :loading="busy"
-          :disabled="locked"
+          :disabled="locked || classifyLocked"
           @click="emit('classify')"
         >
           执行判定
         </el-button>
       </template>
+      <el-alert
+        v-if="classifyLocked"
+        type="info"
+        :closable="false"
+        show-icon
+        title="数据补全模式：分类与保障金保持建档时的原值"
+        description="导入建档的档案是已在享对象，分类与保障金为历史值，不因经济数据变动而重算。完成数据补全后方可重新认定。"
+      />
     </NcCard>
 
     <!-- 卡2：特困供养信息（仅特困分类显示） -->

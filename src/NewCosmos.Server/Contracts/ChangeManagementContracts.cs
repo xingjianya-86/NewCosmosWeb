@@ -302,4 +302,51 @@ public sealed record GraceConfirmResultDto(
     DateTime? StartDate,
     DateTime? EndDate);
 
+/// <summary>
+/// 经济复核「覆写前收入分项」快照（主表口径：前六项月值、后三项年值）。
+/// </summary>
+public sealed record EconomicReviewIncomeSnapshot(
+    decimal WorkIncomeTotal,
+    decimal BusinessIncomeTotal,
+    decimal PropertyIncomeTotal,
+    decimal TransferIncomeTotal,
+    decimal OtherIncomeTotal,
+    decimal RigidExpenditure,
+    decimal AlimonyIncome,
+    decimal LandIncomeTotal,
+    decimal SubsidyTotal);
+
+/// <summary>
+/// 经济复核「覆写前旧值」快照：进入 Review 模式时由服务端按**表单加载时刻**固化。
+/// <para>
+/// 必须在 Step5 分类判定落库**之前**取，否则 needRebuild 的分类/金额比较恒判「无变化」、
+/// <c>nc_biz_change_records.old_*</c> 记假旧值——与桌面端 <c>_entryApplicationSnapshot</c> 同口径
+/// （见 <c>EconomicReviewContext.Old*</c> 注释）。Web 的 classify 是独立端点且会先落库，
+/// 因此快照只能在加载时刻由服务端固化并随接口返回，不能提交时再读库。
+/// </para>
+/// </summary>
+public sealed record EconomicReviewSnapshotDto(
+    int FamilySize,
+    decimal TotalFamilyIncome,
+    decimal PerCapitaIncome,
+    decimal TotalAnnualIncome,
+    decimal PerCapitaAnnualIncome,
+    decimal RigidExpenditure,
+    decimal TotalGuaranteeAmount,
+    decimal HouseholdMonthlyGuaranteeAmount,
+    decimal ClassifiedSubsidyAmount,
+    decimal CaregiverSubsidyAmount,
+    string Classification,
+    bool IsEligible,
+    EconomicReviewIncomeSnapshot Income);
+
+/// <summary>
+/// 提交经济复核：<c>New*</c> 由服务端从档案现值读取（Step3 经济、Step5 分类已落库），
+/// 旧值**以服务端持久化快照为准**（防前端篡改/过期），<c>Old</c> 仅作快照缺失时的兜底。
+/// </summary>
+public sealed record EconomicReviewRequest(
+    string? ReviewReason,
+    bool IsFamilyCorrection,
+    EconomicReviewSnapshotDto? Old = null);
+
 #endregion

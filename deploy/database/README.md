@@ -33,6 +33,7 @@
 | 008 | `008_relationship_cleanup.sql` | 家庭关系列统一：历史中文关系值 → `FamilyRelationships.item_key`（幂等 UPDATE） |
 | 009 | `009_other_difficulty_relationship_cleanup.sql` | 其他困难台账人员表关系列统一 → `FamilyRelationships.item_key`（幂等 UPDATE） |
 | 010 | `010_template_change_notice_categories.sql` | 模板 241《档案_变更告知书》移除「新增」操作位，防新增档混入变动文书（幂等 UPDATE） |
+| 011 | `011_economic_review_snapshots.sql` | 经济复核「覆写前旧值」快照表（幂等 CREATE，Review 模式固化/复核后清除） |
 
 首次部署沿用 `NC_AUTO_MIGRATE=true` 跑完上述迁移后改回 `false`
 （见仓库根 `deploy/README.md` 第 5 节第 3 步）。

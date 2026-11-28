@@ -450,7 +450,11 @@ public sealed record ApplicationFormDto(
     List<VisitRecord> VisitRecords,
     string? ApplicationType = null,
     string? RemoteMarker = null,
-    string? RemoteMarkerText = null);
+    string? RemoteMarkerText = null,
+    // 数据补全模式（导入建档且 data_completed_at 为空）：分类与保障金是建档时从导入库带过来的
+    // 历史在享值，**不因经济数据变动而重算**。前端据此禁用 Step5 分类认定
+    //（服务端 ClassifyAsync 也会再拒一次，前端只是提示）。
+    bool CompletionRequired = false);
 
 /// <summary>
 /// 表单保存请求。与响应用同一结构；保存端读取 basic/members/supporters/economy/survey/
