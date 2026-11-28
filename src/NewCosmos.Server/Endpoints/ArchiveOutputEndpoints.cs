@@ -76,7 +76,8 @@ public static class ArchiveOutputEndpoints
 
     /// <summary>
     /// GET /api/archives/output/templates?businessType=&amp;businessId=&amp;classification=&amp;operationOverride=
-    /// 分类命中模板（封面 → 目录 → 其他 sort_order → 名称），全部默认勾选。
+    /// 分类命中模板（封面 → 目录 → 其他 sort_order → 名称），再过两层适用性
+    /// （变动文书事实门 + 字段事实门），**只返回适用模板**，全部默认勾选。
     /// </summary>
     private static async Task<IResult> GetOutputTemplatesAsync(
         HttpContext context,
@@ -100,8 +101,13 @@ public static class ArchiveOutputEndpoints
             return InvalidRequest(context, "businessType 不能为空");
         }
 
+        if (context.GetCurrentUser() is not { } user)
+        {
+            return Unauthorized(context);
+        }
+
         var result = await production.GetOutputTemplatesAsync(
-            businessType.Trim(), businessId, classification, operationOverride, ct);
+            businessType.Trim(), businessId, classification, operationOverride, user, ct);
 
         return result.IsFailure
             ? MapResult(context, result)

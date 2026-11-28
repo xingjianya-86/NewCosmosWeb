@@ -766,7 +766,7 @@ public sealed class ArchivePrintQueueService(IDatabaseService database, ILoggerS
         string[]? categories,
         CancellationToken ct = default)
     {
-        var sql = @"SELECT id, name, doc_type, file_type, sort_order
+        var sql = @"SELECT id, name, doc_type, file_type, sort_order, categories
                     FROM nc_biz_templates";
         object?[] parameters;
         if (categories is { Length: > 0 })
@@ -810,6 +810,13 @@ public sealed class PrintTemplateMetaRow
     public string DocType { get; set; } = string.Empty;
     public string FileType { get; set; } = string.Empty;
     public int SortOrder { get; set; }
+
+    /// <summary>
+    /// 模板分类集（nc_biz_templates.categories）。变动文书适用性
+    /// <c>ChangeDocumentApplicabilityService.IsTemplateApplicable</c> 按此判定；
+    /// 未查此列的旧查询会得到空数组 = 不参与过滤（放行），与「宁多打不漏打」一致。
+    /// </summary>
+    public string[] Categories { get; set; } = [];
 
     /// <summary>模板配置 JSON（仅按 ID 装配输出任务时读取；列表接口不查此列）。</summary>
     public string? ConfigJson { get; set; }

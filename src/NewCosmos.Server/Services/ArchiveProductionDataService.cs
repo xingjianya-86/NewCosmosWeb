@@ -26,8 +26,12 @@ namespace NewCosmos.Server.Services;
 /// </para>
 /// <para>
 /// 本服务不重算收入/分类/保障金公式，不生成 PDF，只做“取数 → 装配 → 入队”。
-/// 模板适用性（土地/赡养/近亲属/变动事实）本期不在此实现；后续由 TemplateApplicability
-/// 与 ChangeDocumentApplicabilityService 补入，当前返回分类命中集合。
+/// 模板适用性分两层，均在此接线（2026-11-28 补齐，原为 TODO）：
+///   ① 变动文书事实门 <see cref="IChangeDocumentApplicabilityService"/>——按档案事实判定
+///      告知书/增减员表/渐退审批/定期复核等变动文书出不出；
+///   ② 字段事实门 <see cref="TemplateApplicability"/>——按打印字段快照判定
+///      无土地证明/村级土地说明/一事一议三表/近亲属两表出不出。
+/// 两层任一查询失败即**降级放行**（宁多打不漏打，DB 抖动不得误杀适用文书）。
 /// </para>
 /// </summary>
 public sealed partial class ArchiveProductionDataService(
@@ -42,6 +46,7 @@ public sealed partial class ArchiveProductionDataService(
     IBusinessTimelineService timeline,
     IHouseholdSurveyService householdSurveys,
     IChangeService changes,
+    IChangeDocumentApplicabilityService changeDocs,
     ILoggerService logger,
     ArchivePrintQueueService queue,
     PrinterBindingService printers,
@@ -429,6 +434,7 @@ public sealed partial class ArchiveProductionDataService(
         long? businessId,
         string? classification,
         string? operationOverride,
+        UserDto user,
         CancellationToken ct = default)
     {
         var normalized = NormalizeBusinessType(businessType);
@@ -449,8 +455,8 @@ public sealed partial class ArchiveProductionDataService(
         var categories = ArchiveCategoryResolver.GetRecordCategories(
             normalized, resolvedClassification, operationOverride);
 
-        // 注意：本期只做分类命中集合；土地二选一/赡养人/近亲属/变动事实等适用性
-        // 后续由 TemplateApplicability + ChangeDocumentApplicabilityService 补入。
+        // 分类命中集合 → 再过两层适用性（变动文书事实门 + 字段事实门）。
+        // 任一层查询失败即该层降级放行，宁多打不漏打。
         var templatesResult = await queue.ListTemplatesAsync(categories, ct);
         if (templatesResult.IsFailure)
         {
@@ -459,17 +465,96 @@ public sealed partial class ArchiveProductionDataService(
                 templatesResult.Message ?? "加载模板失败");
         }
 
-        var templates = SortTemplates(templatesResult.Value ?? [])
+        var applicable = await FilterApplicableTemplatesAsync(
+            normalized, businessId, resolvedClassification, operationOverride, user,
+            templatesResult.Value ?? [], ct);
+
+        var templates = SortTemplates(applicable)
             .Select(template => new ArchiveOutputTemplateResponse(
                 template.Id,
                 template.Name,
                 NormalizeFileType(template.FileType),
                 template.DocType ?? string.Empty,
                 template.SortOrder,
+                // 清单里只剩适用模板，全选即「按分类与流程该打的都打」。
                 DefaultSelected: true))
             .ToList();
 
         return Result.Success(templates);
+    }
+
+    /// <summary>
+    /// ① 变动文书事实门 <see cref="IChangeDocumentApplicabilityService.IsTemplateApplicable"/>：
+    /// 按档案事实判定告知书/增减员表/渐退审批/定期复核等变动文书出不出。
+    /// 降级：无业务主键、非 FamilyApplication、或事实查询失败 → **放行**（宁多打不漏打）。
+    /// </summary>
+    private async Task<List<PrintTemplateMetaRow>> FilterByChangeFactsAsync(
+        string businessType,
+        long? businessId,
+        string? classification,
+        IReadOnlyCollection<PrintTemplateMetaRow> templates,
+        CancellationToken ct)
+    {
+        if (templates.Count == 0
+            || businessId is not > 0
+            || businessType != PrintBusinessTypes.FamilyApplication)
+        {
+            return templates.ToList();
+        }
+
+        var factsResult = await changeDocs.GetFactsAsync(businessId.Value, classification, ct);
+        if (factsResult.IsFailure)
+        {
+            logger.Warn($"变动文书事实查询失败，清单不做过滤: Id={businessId}, {factsResult.Message}");
+            return templates.ToList();
+        }
+
+        var facts = factsResult.Value;
+        return templates
+            .Where(template => changeDocs.IsTemplateApplicable(template.Categories, facts))
+            .ToList();
+    }
+
+    /// <summary>
+    /// ② 字段事实门 <see cref="TemplateApplicability.IsApplicable"/>：
+    /// 按打印字段快照判定无土地证明/村级土地说明/一事一议三表/近亲属两表出不出（纯函数）。
+    /// </summary>
+    private static List<PrintTemplateMetaRow> FilterByFieldFacts(
+        IReadOnlyCollection<PrintTemplateMetaRow> templates,
+        Dictionary<string, string>? fieldData)
+        => templates
+            .Where(template => TemplateApplicability.IsApplicable(template.DocType, fieldData))
+            .ToList();
+
+    /// <summary>
+    /// 两层适用性过滤（清单接口用：内部自行装配字段快照）。
+    /// 字段快照装配失败 → 跳过 ② 层放行，不拿 null 冒充「无土地」把村级说明过滤掉。
+    /// </summary>
+    private async Task<List<PrintTemplateMetaRow>> FilterApplicableTemplatesAsync(
+        string businessType,
+        long? businessId,
+        string? classification,
+        string? operationOverride,
+        UserDto user,
+        IReadOnlyCollection<PrintTemplateMetaRow> templates,
+        CancellationToken ct)
+    {
+        var list = await FilterByChangeFactsAsync(
+            businessType, businessId, classification, templates, ct);
+        if (list.Count == 0 || businessId is not > 0)
+        {
+            return list;
+        }
+
+        var contextResult = await BuildOutputContextAsync(
+            businessType, businessId.Value, classification, operationOverride, user, ct);
+        if (contextResult.IsFailure || contextResult.Value is null)
+        {
+            logger.Warn($"打印字段快照装配失败，字段事实门放行: Id={businessId}, {contextResult.Message}");
+            return list;
+        }
+
+        return FilterByFieldFacts(list, contextResult.Value.Fields);
     }
 
     // ───────────────────────────── 3. 生成输出任务 ─────────────────────────────
@@ -529,6 +614,30 @@ public sealed partial class ArchiveProductionDataService(
             return Result.Failure<ArchiveOutputJobResponse>(
                 contextResult.ErrorCode ?? ErrorCodes.VALIDATION_FAILED,
                 contextResult.Message ?? "业务数据装配失败");
+        }
+
+        // 服务端二次适用性校验：不信任前端传来的 templateIds（页面停留过久或被改包时
+        // 可能带上清单里已被过滤掉的变动文书/土地文书），与清单接口同一套两层口径。
+        // 明确报错而非静默丢弃——静默丢弃会让经办人漏打文书而无从发现。
+        var applicable = await FilterByChangeFactsAsync(
+            normalized,
+            request.BusinessId,
+            FirstNonEmpty(request.Classification, contextResult.Value.Classification),
+            templatesResult.Value,
+            ct);
+        applicable = FilterByFieldFacts(applicable, contextResult.Value.Fields);
+
+        var applicableIds = applicable.Select(t => t.Id).ToHashSet();
+        var rejected = templatesResult.Value.Where(t => !applicableIds.Contains(t.Id)).ToList();
+        if (rejected.Count > 0)
+        {
+            logger.Warn(
+                $"输出任务被适用性校验拒绝: Business={normalized}/{request.BusinessId}, " +
+                $"拒绝模板={string.Join(",", rejected.Select(t => t.Name))}");
+
+            return Result.Failure<ArchiveOutputJobResponse>(
+                ErrorCodes.VALIDATION_FAILED,
+                $"以下模板不适用于当前档案的分类与流程，请刷新页面后重新选择：{string.Join("、", rejected.Select(t => t.Name))}");
         }
 
         // 目标打印机：优先前端选择的绑定，其次默认绑定；与证明打印一致，任务必须固化目标。
@@ -667,7 +776,7 @@ public sealed partial class ArchiveProductionDataService(
     {
         var ids = templateIds.Distinct().ToArray();
         var result = await database.QueryAsync<PrintTemplateMetaRow>(
-            @"SELECT id, name, doc_type, file_type, sort_order, config_json
+            @"SELECT id, name, doc_type, file_type, sort_order, config_json, categories
               FROM nc_biz_templates
               WHERE id = ANY($1::bigint[])",
             ct,

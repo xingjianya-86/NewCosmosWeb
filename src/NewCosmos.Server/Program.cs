@@ -237,6 +237,9 @@ builder.Services.AddSingleton<ILotteryDataService, LotteryDataService>();
 builder.Services.AddSingleton<ILotteryPurchaseService, LotteryPurchaseService>();
 builder.Services.AddSingleton<LotteryWorkerClient>();
 builder.Services.AddScoped<ArchiveProductionDataService>();
+// 档案输出模板适用性（变动文书事实门）：档案制作/输出清单与任务创建共用，
+// 与 TemplateApplicability 一起补上 ArchiveProductionDataService 类注释里欠的那期。
+builder.Services.AddScoped<IChangeDocumentApplicabilityService, ChangeDocumentApplicabilityService>();
 // 死亡情况说明：本村范围、身份八源、提醒、联动、申报台账。
 builder.Services.AddSingleton<DeathIdentityAggregator>();
 builder.Services.AddSingleton<IDeathStatementService, DeathStatementService>();
