@@ -455,6 +455,57 @@ public sealed class ApplicationFormService(
                 ErrorCodes.VALIDATION_FAILED, "仅草稿状态的申请可以保存");
         }
 
+        // ── 名册结构变化守卫（防绕过前端确认，把结构增减原地写进在保档案） ──
+        // 桌面 TryTakeOverMemberChangeAsync（ApplicationFormViewModel.ValidationAndSubmit.cs:1057）
+        // 在普通保存前按身份证集合比对加载快照，检出增员/减员即自动接管为家庭成员变更
+        // （停旧建新 + 变更记录），绝不在保档案原地改名册。Web 的接管链放在前端确认后走既有
+        // POST …/change-management/{id}/member-change（CHANGE_MANAGE 权限、数据范围、事务、
+        // 停旧建新全在那条链上），接管成功后的表单余量写入新档案（Draft，即本守卫的放行区）。
+        // 因此这里必须兜底：非草稿、非补全档案的普通保存一旦检出名册结构变化即拒绝——
+        // 绕过前端（curl/脚本直调 PUT /form）也无法把增减员静默写进在保档案且不留变更记录。
+        // 不拦的情形（与前端接管链同一口径，两侧检测逻辑必须同步修改）：
+        //  · 草稿（含异地协助办理中）：成员增减本就是普通编辑路径；member-change 端点只放行
+        //    已审批/已完成档案，状态机也禁止 Draft→Stopped，草稿上不存在接管可走。
+        //  · 数据补全模式：桌面接管链的跳过条件之一（IsCompletionMode），补全不接管。
+        //  · 请求未携带 members 块：本次保存不改名册（SaveRelatedAsync 跳过成员保存）。
+        //  · 赡养人（Support 行）增减：既有成员变更端点明确拒绝赡养行（"请在赡养人维护中处理"），
+        //    无法接管，按普通保存原地写入（与赡养人属性修改同路径）——已知差异，见交付报告。
+        if (request.Members is { } rosterMembers
+            && !IsDraft(application.Status)
+            && !IsCompletionMode(application))
+        {
+            var rosterChange = await DetectRosterStructuralChangeAsync(
+                applicationId, rosterMembers, request.Supporters, ct);
+            if (rosterChange.IsFailure)
+            {
+                return Result.Failure<ApplicationFormSaveResult>(
+                    rosterChange.ErrorCode!, rosterChange.Message!);
+            }
+
+            if (rosterChange.Value is { } structural)
+            {
+                logger.Warn(
+                    $"低收入表单保存被名册结构守卫拒绝: ApplicationId={applicationId}, " +
+                    $"Added={structural.AddedCount}, Removed={structural.RemovedCount}, " +
+                    $"CategoryChanged={structural.CategoryChangedCount}, " +
+                    $"Operator={operatorName}, Mode={mode ?? string.Empty}");
+
+                var guardParts = new List<string>(3);
+                if (structural.AddedCount > 0) guardParts.Add($"新增 {structural.AddedCount} 人");
+                if (structural.RemovedCount > 0) guardParts.Add($"减少 {structural.RemovedCount} 人");
+                if (structural.CategoryChangedCount > 0)
+                {
+                    guardParts.Add($"身份类型变更 {structural.CategoryChangedCount} 人");
+                }
+
+                return Result.Failure<ApplicationFormSaveResult>(
+                    ErrorCodes.VALIDATION_FAILED,
+                    $"检测到家庭成员变化（{string.Join("、", guardParts)}）。在保档案不可通过普通保存直接增减家庭成员：" +
+                    "请刷新表单后重试，保存时按提示确认「家庭成员变更」（停止旧档案并建立新档案），" +
+                    "或到动态管理的「家庭成员变更」办理。");
+            }
+        }
+
         if (request.Basic is { } basic)
         {
             ApplyBasic(application, basic);
@@ -595,6 +646,118 @@ public sealed class ApplicationFormService(
 
         return Result.Success(new ApplicationFormSaveResult(
             applicationId, application.ApplicationNo ?? string.Empty, completionMode));
+    }
+
+    // ───────────────────────────── 名册结构变化检测 ─────────────────────────────
+
+    /// <summary>名册结构变化检测结果（任一计数 &gt;0 即触发上方保存守卫）。</summary>
+    private sealed record RosterStructuralChange(
+        int AddedCount,
+        int RemovedCount,
+        int CategoryChangedCount);
+
+    /// <summary>
+    /// 检测「库内名册 vs 本次请求名册」的结构变化，口径与桌面
+    /// <c>TryTakeOverMemberChangeAsync</c>（ApplicationFormViewModel.ValidationAndSubmit.cs:1057）
+    /// 同源：按身份证集合比对，只判名册增减与身份类型变更（跨块移动），
+    /// 不比既有成员的属性修改（婚姻/健康状况等），否则任何小改动都会拦住普通保存。
+    /// <list type="bullet">
+    /// <item>增员 = 请求共同生活名册里、库内两条名册都没有的身份证。库内仍在赡养名册的
+    ///（赡养→共同生活跨块移动）不算：成员变更端点的增员校验会因身份证仍存在而拒绝，
+    /// 普通保存也要先删赡养行再保存（两步办理），此处放行走普通保存原路径。</item>
+    /// <item>减员 = 库内共同生活名册里、请求没有的身份证（户主行除外）。</item>
+    /// <item>身份类型变更 = 减员中身份证仍在请求赡养名册里的（共同生活→赡养跨块移动，
+    /// 接管时按"减员"登记，前端弹窗按桌面文案单列一类）。</item>
+    /// <item>两端都跳过户主/申请人行（户主由第 1 步主表单向维护）与身份证为空的行
+    ///（历史空行若不跳过会被永远判成"减员"，保存被卡死）。</item>
+    /// <item>无加载基准（库内名册为空）不检测——与桌面 <c>_loadedMemberEntities.Count == 0</c>
+    /// 跳过接管同口径：没有比对基准时放行会把全部成员误判成增员。</item>
+    /// </list>
+    /// 与前端 ApplicationFormView 的同名检测必须保持一致（两侧须同步修改）。
+    /// </summary>
+    private async Task<Result<RosterStructuralChange?>> DetectRosterStructuralChangeAsync(
+        long applicationId,
+        IReadOnlyList<ApplicationFormMemberDto> requestMembers,
+        IReadOnlyList<ApplicationFormSupporterDto>? requestSupporters,
+        CancellationToken ct)
+    {
+        var storedResult = await familyMembers.GetByApplicationIdAsync(applicationId, ct);
+        if (storedResult.IsFailure)
+        {
+            return Result.Failure<RosterStructuralChange?>(
+                storedResult.ErrorCode!, storedResult.Message!);
+        }
+
+        var storedShared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var storedSupport = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in storedResult.Value ?? [])
+        {
+            var idCard = (row.IdCard ?? string.Empty).Trim();
+            if (idCard.Length == 0)
+            {
+                continue;
+            }
+
+            var category = MemberCategoryHelper.Normalize(
+                row.MemberCategory, row.IsApplicant, row.RelationshipToHead);
+            if (string.Equals(
+                    category, MemberCategoryConstants.HOUSEHOLD_HEAD, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            (string.Equals(category, MemberCategoryConstants.SUPPORT, StringComparison.OrdinalIgnoreCase)
+                ? storedSupport
+                : storedShared).Add(idCard);
+        }
+
+        var currentShared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var currentSupport = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var member in requestMembers)
+        {
+            var idCard = (member.IdCard ?? string.Empty).Trim();
+            if (idCard.Length == 0)
+            {
+                continue;
+            }
+
+            var category = MemberCategoryHelper.Normalize(
+                member.MemberCategory, member.IsApplicant, member.Relation);
+            if (string.Equals(
+                    category, MemberCategoryConstants.HOUSEHOLD_HEAD, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            (string.Equals(category, MemberCategoryConstants.SUPPORT, StringComparison.OrdinalIgnoreCase)
+                ? currentSupport
+                : currentShared).Add(idCard);
+        }
+
+        foreach (var supporter in requestSupporters ?? [])
+        {
+            var idCard = (supporter.IdCard ?? string.Empty).Trim();
+            if (idCard.Length > 0)
+            {
+                currentSupport.Add(idCard);
+            }
+        }
+
+        if (storedShared.Count == 0 && storedSupport.Count == 0)
+        {
+            return Result.Success<RosterStructuralChange?>(null);
+        }
+
+        var addedCount = currentShared.Count(
+            id => !storedShared.Contains(id) && !storedSupport.Contains(id));
+        var removedShared = storedShared.Where(id => !currentShared.Contains(id)).ToList();
+        var categoryChangedCount = removedShared.Count(id => currentSupport.Contains(id));
+        var removedCount = removedShared.Count - categoryChangedCount;
+
+        return Result.Success<RosterStructuralChange?>(
+            addedCount == 0 && removedCount == 0 && categoryChangedCount == 0
+                ? null
+                : new RosterStructuralChange(addedCount, removedCount, categoryChangedCount));
     }
 
     // ───────────────────────────── 分类判定 ─────────────────────────────

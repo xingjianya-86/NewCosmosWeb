@@ -42,15 +42,6 @@ const props = defineProps<{
    * 但桌面 `IsStep2Editable` 对这两个模式放行整步编辑——此时「非草稿」不再是禁用理由。
    */
   nonDraftEditable?: boolean
-  /**
-   * 禁用「成员 / 赡养人增减」这两个结构操作（属性修改不受影响）。
-   *
-   * 桌面在这两个模式里增删成员会被 `TryTakeOverMemberChangeAsync` 自动接管成
-   * **家庭成员变更**（停旧建新 + 写变更记录），绝不会把结构变更原地写进在保档案；
-   * Web 表单没有这条接管链，放行会静默改原档且不留痕。故改为禁用并引导到
-   * 动态管理的「家庭成员变更」入口（该流程 Web 已实现）。
-   */
-  memberChangeLocked?: boolean
 }>()
 
 /**
@@ -289,14 +280,36 @@ const isReadonly = computed(
   () => (props.form.status !== 'Draft' && !props.nonDraftEditable) || Boolean(props.readonly),
 )
 
-/** 成员 / 赡养人增减（结构操作）：只读态或变更入口模式下禁用，属性修改不受影响。 */
-const structuralLocked = computed(() => isReadonly.value || Boolean(props.memberChangeLocked))
-
-/** 结构操作被禁时的悬浮提示。 */
-const structuralLockedTitle = computed(() =>
-  props.memberChangeLocked
-    ? '成员增减请在动态管理「家庭成员变更」办理（停旧建新并留变更记录）'
+/**
+ * 结构操作（成员 / 赡养人增减）的悬浮提示：只读态无提示（禁用由 `isReadonly` 承担）；
+ * 变更入口模式下按钮已放行，保存时由 ApplicationFormView 的接管链处理——检出增减即弹
+ * 「家庭成员变更」确认并停旧建新、写变更记录（桌面 TryTakeOverMemberChangeAsync 同款语义）。
+ */
+const structuralHintTitle = computed(() =>
+  props.nonDraftEditable
+    ? '在保档案：保存时检测到成员增减将确认转入家庭成员变更（停止旧档案并建立新档案）'
     : undefined,
+)
+
+/**
+ * 赡养抚养扶养人的**增减**：变更入口模式下仍然禁用（与共同生活成员不同）。
+ *
+ * 共同生活成员的增减已有接管链 —— 保存时检出即弹「家庭成员变更」确认并停旧建新、写变更记录。
+ * 但赡养行走不通这条链：
+ *   · `POST …/change-management/{id}/member-change` 明确拒绝赡养行（"请在赡养人维护中处理"）；
+ *   · 它的增员又固定落 `SharedLiving`，无法表达「新增赡养义务人」。
+ * 放行 = 把结构变更原地写进在保档案且不留变更记录 —— 正是本次接管链要堵的同一个洞。
+ * 要放开需先扩展 `MemberChangeRequest` / `ChangeManagementCommandService.MemberChangeAsync`
+ * 支持 Support 行（增/减两向 + 逐人理由），属独立一批。
+ */
+const supporterStructuralLocked = computed(
+  () => isReadonly.value || Boolean(props.nonDraftEditable),
+)
+
+const supporterStructuralTitle = computed(() =>
+  props.nonDraftEditable
+    ? '在保档案的赡养人增减暂不能在此办理：请在普通编辑（草稿）中维护，或到动态管理的「家庭成员变更」办理'
+    : structuralHintTitle.value,
 )
 
 // ── 身体状况即时派生（残疾证号 / 疾病分类 / 重病勾选 / 年龄）────────
@@ -686,11 +699,11 @@ onMounted(() => {
   <div class="step-members">
     <NcCard title="共同生活成员">
       <template #actions>
-        <el-button type="primary" :icon="Plus" :disabled="structuralLocked" :title="structuralLockedTitle" @click="addMember">新增人员</el-button>
+        <el-button type="primary" :icon="Plus" :disabled="isReadonly" :title="structuralHintTitle" @click="addMember">新增人员</el-button>
       </template>
 
       <el-empty v-if="visibleMembers.length === 0" description="暂无共同生活成员，点击右上角“新增人员”添加">
-        <el-button type="primary" :icon="Plus" :disabled="structuralLocked" :title="structuralLockedTitle" @click="addMember">新增人员</el-button>
+        <el-button type="primary" :icon="Plus" :disabled="isReadonly" :title="structuralHintTitle" @click="addMember">新增人员</el-button>
       </el-empty>
 
       <div v-else class="member-list">
@@ -713,8 +726,8 @@ onMounted(() => {
                 text
                 type="danger"
                 :icon="Delete"
-                :disabled="structuralLocked"
-                :title="structuralLockedTitle"
+                :disabled="isReadonly"
+                :title="structuralHintTitle"
                 @click="removeMember(member)"
               >
                 删除
@@ -1158,11 +1171,11 @@ onMounted(() => {
 
     <NcCard title="赡养抚养扶养">
       <template #actions>
-        <el-button type="primary" :icon="Plus" :disabled="structuralLocked" :title="structuralLockedTitle" @click="addSupporter">新增人员</el-button>
+        <el-button type="primary" :icon="Plus" :disabled="supporterStructuralLocked" :title="supporterStructuralTitle" @click="addSupporter">新增人员</el-button>
       </template>
 
       <el-empty v-if="supporters.length === 0" description="暂无赡养抚养扶养人员，点击右上角“新增人员”添加">
-        <el-button type="primary" :icon="Plus" :disabled="structuralLocked" :title="structuralLockedTitle" @click="addSupporter">新增人员</el-button>
+        <el-button type="primary" :icon="Plus" :disabled="supporterStructuralLocked" :title="supporterStructuralTitle" @click="addSupporter">新增人员</el-button>
       </el-empty>
 
       <div v-else class="supporter-list">
@@ -1183,8 +1196,8 @@ onMounted(() => {
               text
               type="danger"
               :icon="Delete"
-              :disabled="structuralLocked"
-              :title="structuralLockedTitle"
+              :disabled="supporterStructuralLocked"
+              :title="supporterStructuralTitle"
               @click="removeSupporter(supporter)"
             >
               删除

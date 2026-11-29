@@ -16,8 +16,14 @@ import { getErrorMessage } from '@/api/http'
 import {
   getEconomicReviewSnapshot,
   submitEconomicReview as submitEconomicReviewApi,
+  submitMemberChange,
 } from '@/api/changeManagement'
-import type { EconomicReviewSnapshot } from '@/types/changeManagement'
+import type {
+  EconomicReviewSnapshot,
+  MemberAddRequest,
+  MemberChangeRequest,
+  MemberRemoveRequest,
+} from '@/types/changeManagement'
 import SourceFieldPanel from './form/SourceFieldPanel.vue'
 import Step1Basic from './form/Step1Basic.vue'
 import Step2Members from './form/Step2Members.vue'
@@ -26,8 +32,12 @@ import Step4Survey from './form/Step4Survey.vue'
 import Step5Classification from './form/Step5Classification.vue'
 import VisitRecords from './form/VisitRecords.vue'
 import { cloneForm, createHeadMember, normalizeForm } from './form/formModel'
-import { createEmptyForm, type ApplicationFormModel } from './form/types'
-import { validateBasic } from './form/validation'
+import {
+  createEmptyForm,
+  type ApplicationFormMember,
+  type ApplicationFormModel,
+} from './form/types'
+import { normalizeIdCard, validateBasic } from './form/validation'
 
 interface FormStep {
   value: number
@@ -57,6 +67,13 @@ const submitting = ref(false)
  */
 const completionCompleted = ref(false)
 const actionError = ref('')
+
+/**
+ * 名册加载快照（按身份证，共同生活块与赡养块分开）——桌面 `_loadedMemberEntities` 同口径。
+ * 变更入口模式保存前用它检出增员/减员/身份类型变更，决定是否接管为家庭成员变更；
+ * 每次加载表单与每次保存成功后刷新（保存后表单即库内状态）。
+ */
+const rosterSnapshot = ref<RosterSnapshot>({ shared: new Map(), support: new Map() })
 
 let loadTicket = 0
 /** 新建保存后跳编辑地址时，跳过路由监听触发的一次重新加载，避免覆盖后续分类结果。 */
@@ -297,6 +314,8 @@ function applyForm(data: ApplicationFormModel): void {
     normalized.applicationNo = form.value.applicationNo
   }
   form.value = normalized
+  // 加载/分类回填即刷新名册快照：接管链的增减检测必须以最新库内状态为基准。
+  refreshRosterSnapshot()
 }
 
 async function loadForm(): Promise<void> {
@@ -308,6 +327,8 @@ async function loadForm(): Promise<void> {
     const empty = createEmptyForm()
     empty.members = [createHeadMember(empty.basic)]
     form.value = empty
+    // 新建页清空名册基准：残留上一份档案的快照会在后续保存里误判增减。
+    refreshRosterSnapshot()
     loading.value = false
     return
   }
@@ -353,8 +374,14 @@ function moveToEditRoute(id: number): void {
   void router.replace(`/applications/${id}/edit`)
 }
 
-/** 保存草稿，返回最新表单 id；updateRoute=false 时由调用方接管跳转。 */
-async function persist(options: { updateRoute?: boolean } = {}): Promise<number> {
+/** 保存结果：memberChangeTakeover=true 表示本次已转入成员变更接管链（提示与收尾导航在其内部完成）。 */
+interface PersistResult {
+  id: number
+  memberChangeTakeover: boolean
+}
+
+/** 保存草稿，返回结果对象；updateRoute=false 时由调用方接管跳转。 */
+async function persist(options: { updateRoute?: boolean } = {}): Promise<PersistResult> {
   if (!formReady.value) {
     throw new Error('表单尚未加载完成，请刷新后重试')
   }
@@ -367,6 +394,17 @@ async function persist(options: { updateRoute?: boolean } = {}): Promise<number>
   // current_step 是归档口径列（5=待归档 / 6=已归档），桌面「数据库 current_step 保持原值由保存时写回」
   // ——省略该字段即不写这一列，避免把已审批档案的步骤进度改写成 1。
   if (isChangeEntryRequest.value) Reflect.deleteProperty(payload, 'currentStep')
+
+  // 变更入口模式：名册结构变化 → 接管为家庭成员变更（对齐桌面 TryTakeOverMemberChangeAsync，
+  // 桌面在 ExecuteSaveAsync L503 于普通保存前调用）。二次确认/调用/新档落单/导航全在此完成；
+  // 用户取消则抛 MemberChangeCancelledError 中止本次保存（不写任何数据）。
+  if (isChangeEntryRequest.value && !creating) {
+    const structural = detectRosterStructuralChange(payload)
+    if (structural) {
+      await executeMemberChangeTakeover(structural)
+      return { id: form.value.id, memberChangeTakeover: true }
+    }
+  }
 
   const result = creating
     ? await createApplicationForm(payload)
@@ -383,7 +421,9 @@ async function persist(options: { updateRoute?: boolean } = {}): Promise<number>
   }
 
   if (creating && options.updateRoute !== false) moveToEditRoute(form.value.id)
-  return form.value.id
+  // 保存成功 = 表单已与库内一致：刷新名册快照（含"只增减赡养人"这类不接管的结构变化）。
+  refreshRosterSnapshot()
+  return { id: form.value.id, memberChangeTakeover: false }
 }
 
 /**
@@ -401,7 +441,8 @@ async function saveDraft(): Promise<void> {
   saving.value = true
   actionError.value = ''
   try {
-    await persist()
+    const saved = await persist()
+    if (saved.memberChangeTakeover) return
     if (completionCompleted.value) {
       ElMessage.success('数据补全完成：档案已转为在保，纳入时间保持原值，导入库数据已清理')
       await backAfterCompletion()
@@ -409,6 +450,10 @@ async function saveDraft(): Promise<void> {
     }
     ElMessage.success(saveButtonLabel.value === '保存' ? '已保存' : '草稿已保存')
   } catch (error) {
+    if (error instanceof MemberChangeCancelledError) {
+      ElMessage.warning(error.message)
+      return
+    }
     actionError.value = getErrorMessage(error, `${saveButtonLabel.value}失败`)
     ElMessage.error(actionError.value)
   } finally {
@@ -448,7 +493,8 @@ async function handleClassify(): Promise<void> {
   classifying.value = true
   actionError.value = ''
   try {
-    await persist()
+    const saved = await persist()
+    if (saved.memberChangeTakeover) return
     if (form.value.id <= 0) throw new Error('保存后未取得申请编号，无法分类认定')
 
     const result = await classifyApplication(form.value.id, cloneForm(form.value), requestMode.value)
@@ -460,6 +506,10 @@ async function handleClassify(): Promise<void> {
     form.value.currentStep = 5
     ElMessage.success('分类认定已完成')
   } catch (error) {
+    if (error instanceof MemberChangeCancelledError) {
+      ElMessage.warning(error.message)
+      return
+    }
     actionError.value = getErrorMessage(error, '分类认定失败')
     ElMessage.error(actionError.value)
   } finally {
@@ -479,7 +529,8 @@ async function handleGoArchive(): Promise<void> {
   submitting.value = true
   actionError.value = ''
   try {
-    await persist({ updateRoute: false })
+    const saved = await persist({ updateRoute: false })
+    if (saved.memberChangeTakeover) return
     if (completionCompleted.value) {
       // 补全完成：回动态管理，不进档案制作（桌面补全分支同款，ValidationAndSubmit.cs:545-564）
       ElMessage.success('数据补全完成：档案已转为在保，纳入时间保持原值，导入库数据已清理')
@@ -497,6 +548,10 @@ async function handleGoArchive(): Promise<void> {
       },
     })
   } catch (error) {
+    if (error instanceof MemberChangeCancelledError) {
+      ElMessage.warning(error.message)
+      return
+    }
     actionError.value = getErrorMessage(error, '保存申请失败')
     ElMessage.error(actionError.value)
   } finally {
@@ -638,6 +693,284 @@ async function submitEconomicReview(): Promise<void> {
   }
 }
 
+/* ───────────── 成员增减接管（对齐桌面 TryTakeOverMemberChangeAsync） ───────────── */
+
+/** 名册快照行引用（以身份证为键的比对基准）。 */
+interface RosterRowRef {
+  id: number
+  name: string
+}
+
+interface RosterSnapshot {
+  shared: Map<string, RosterRowRef>
+  support: Map<string, RosterRowRef>
+}
+
+/**
+ * 结构变化检测结果：只含名册增减与身份类型变更——既有成员的属性修改（婚姻/健康状况等）
+ * 不接管，否则任何小改动都会造出新档案（桌面同口径注释见 TryTakeOverMemberChangeAsync）。
+ */
+interface RosterStructuralChange {
+  /** 新增共同生活成员（身份证不在加载快照内；不含"赡养→共同生活"跨块移动）。 */
+  added: ApplicationFormMember[]
+  /** 纯减员（不含"共同生活→赡养"跨块移动）。 */
+  removed: RosterRowRef[]
+  /** 身份类型变更：共同生活→赡养（接管时按减员登记，弹窗按桌面文案单列一类）。 */
+  categoryOut: RosterRowRef[]
+  /** 赡养→共同生活跨块移动：单次保存无法完成（库内赡养行未删，增员校验判重），须两步办理。 */
+  crossIn: RosterRowRef[]
+}
+
+/** 用户在接管确认框点「取消」：中止本次保存且不写任何数据（桌面返回"已取消：普通档案未保存"）。 */
+class MemberChangeCancelledError extends Error {
+  constructor() {
+    super('已取消：普通档案未保存')
+  }
+}
+
+/** 建立加载快照：身份证统一大写作键；户主行与空身份证行不参与比对（与服务端守卫同口径）。 */
+function buildRosterSnapshot(source: ApplicationFormModel): RosterSnapshot {
+  const shared = new Map<string, RosterRowRef>()
+  const support = new Map<string, RosterRowRef>()
+  for (const member of source.members) {
+    const idCard = (member.idCard ?? '').trim()
+    if (!idCard || member.isHouseholdHead || member.isApplicant) continue
+    const key = idCard.toUpperCase()
+    if (!shared.has(key)) shared.set(key, { id: member.id, name: member.name })
+  }
+  for (const supporter of source.supporters) {
+    const idCard = (supporter.idCard ?? '').trim()
+    if (!idCard) continue
+    const key = idCard.toUpperCase()
+    if (!support.has(key)) support.set(key, { id: supporter.id, name: supporter.name })
+  }
+  return { shared, support }
+}
+
+function refreshRosterSnapshot(): void {
+  rosterSnapshot.value = buildRosterSnapshot(form.value)
+}
+
+/**
+ * 按加载快照检出本次保存的名册结构变化。
+ * 口径与桌面 TryTakeOverMemberChangeAsync（ValidationAndSubmit.cs:1057）及服务端
+ * UpdateAsync 的名册守卫一致——三侧必须同步修改：身份证集合比对、只判增减与
+ * 身份类型变更（跨块移动），不比属性修改；无加载基准（快照为空）不接管。
+ */
+function detectRosterStructuralChange(payload: ApplicationFormModel): RosterStructuralChange | null {
+  const loaded = rosterSnapshot.value
+  const added: ApplicationFormMember[] = []
+  const currentShared = new Map<string, ApplicationFormMember>()
+  for (const member of payload.members) {
+    if (member.isHouseholdHead || member.isApplicant) continue
+    const idCard = (member.idCard ?? '').trim()
+    if (!idCard) {
+      // 新增且未填身份证：计入增员，交由接管链的必填校验拦截——否则保存会静默跳过该行、增员丢失。
+      // 既有空身份证行（id>0）两端都不参与比对，避免历史空行永远判成"减员"卡死保存。
+      if (member.id <= 0) added.push(member)
+      continue
+    }
+    const key = idCard.toUpperCase()
+    if (!currentShared.has(key)) currentShared.set(key, member)
+  }
+  const currentSupport = new Map<string, RosterRowRef>()
+  for (const supporter of payload.supporters) {
+    const idCard = (supporter.idCard ?? '').trim()
+    if (!idCard) continue
+    const key = idCard.toUpperCase()
+    if (!currentSupport.has(key)) currentSupport.set(key, { id: supporter.id, name: supporter.name })
+  }
+
+  if (loaded.shared.size === 0 && loaded.support.size === 0) return null
+
+  for (const [key, member] of currentShared) {
+    if (!loaded.shared.has(key) && !loaded.support.has(key)) added.push(member)
+  }
+
+  const removed: RosterRowRef[] = []
+  const categoryOut: RosterRowRef[] = []
+  for (const [key, ref] of loaded.shared) {
+    if (currentShared.has(key)) continue
+    const moved = currentSupport.get(key)
+    if (moved) categoryOut.push({ id: ref.id, name: moved.name })
+    else removed.push(ref)
+  }
+
+  const crossIn: RosterRowRef[] = []
+  for (const [key, member] of currentShared) {
+    if (!loaded.shared.has(key) && loaded.support.has(key)) {
+      crossIn.push({ id: member.id, name: member.name })
+    }
+  }
+
+  if (
+    added.length === 0 &&
+    removed.length === 0 &&
+    categoryOut.length === 0 &&
+    crossIn.length === 0
+  ) {
+    return null
+  }
+  return { added, removed, categoryOut, crossIn }
+}
+
+/** 弹窗正文：逐字对齐桌面 TryTakeOverMemberChangeAsync L1125-1127（只报有变化的项）。 */
+function buildMemberChangeConfirmText(change: RosterStructuralChange): string {
+  const parts: string[] = []
+  if (change.added.length > 0) parts.push(`新增 ${change.added.length} 人`)
+  if (change.removed.length > 0) parts.push(`减少 ${change.removed.length} 人`)
+  if (change.categoryOut.length > 0) {
+    const transitions = change.categoryOut.map(
+      (item) => `${item.name || '未命名'}（共同生活成员→赡养抚养扶养）`,
+    )
+    parts.push(`身份类型变更 ${change.categoryOut.length} 人：${transitions.join('、')}`)
+  }
+  return (
+    `检测到家庭成员变化（${parts.join('、')}）。` +
+    '\n该操作将停止旧档案并建立新档案，是否继续？'
+  )
+}
+
+/** HTML 转义（确认框走 HTML 渲染换行，姓名等用户数据必须转义，防注入）。 */
+function escapeHtml(text: string): string {
+  return text.replace(
+    /[&<>"']/g,
+    (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] ?? ch,
+  )
+}
+
+/** 自动接管的合成理由（桌面同款 AUTO/家庭成员变更；Remark 标注来源供审计区分人工登记）。 */
+const AUTO_REASON_CODE = 'AUTO'
+const AUTO_REASON_NAME = '家庭成员变更'
+const AUTO_REASON_REMARK = '普通保存检测到家庭成员增减，系统自动转入成员变更流程'
+
+function todayString(): string {
+  const now = new Date()
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+
+/**
+ * 成员增减接管执行（桌面 ExecuteMemberChangeSaveAsync 的 Web 对应）：
+ * 二次确认 → 调既有成员变更端点（CHANGE_MANAGE 权限/数据范围/事务/停旧建新+变更记录都在那条链上）
+ * → 整单表单落进新档案（桌面同事务落成员+经济+调查）→ 按新经济刷新分类 → 进入档案制作
+ * （桌面 ValidationAndSubmit.cs:1421-1431 的去向，照做）。
+ * 取消确认抛 MemberChangeCancelledError 中止保存；失败文案都指明可重试路径。
+ */
+async function executeMemberChangeTakeover(change: RosterStructuralChange): Promise<void> {
+  // 赡养→共同生活跨块移动：库内赡养行未删除前，增员校验判重，单次保存无法完成——先引导两步办理，
+  // 否则接管已提交（旧档已停）而新档落单失败，会留下半成品状态。
+  if (change.crossIn.length > 0) {
+    const names = change.crossIn.map((item) => item.name || '未命名').join('、')
+    throw new Error(
+      `「${names}」当前登记为赡养抚养扶养人：请先在赡养抚养扶养区块删除该成员并保存，再新增为共同生活成员。`,
+    )
+  }
+
+  // 新增行必须填全姓名/身份证号：否则服务端会静默跳过，增员登记与人数都会丢（桌面同款兜底）。
+  const blankAdded = change.added.filter(
+    (member) => !member.name.trim() || !normalizeIdCard(member.idCard),
+  )
+  if (blankAdded.length > 0) {
+    throw new Error(`有 ${blankAdded.length} 名新增成员未填写姓名或身份证号，请补全后再提交`)
+  }
+
+  // 二次确认：文案逐字对齐桌面 L1125-1127；取消 → 中止本次保存（不写任何数据）。
+  try {
+    await ElMessageBox.confirm(
+      escapeHtml(buildMemberChangeConfirmText(change)).replace(/\n/g, '<br/>'),
+      '家庭成员变更',
+      {
+        type: 'warning',
+        dangerouslyUseHTMLString: true,
+        confirmButtonText: '继续',
+        cancelButtonText: '取消',
+      },
+    )
+  } catch {
+    throw new MemberChangeCancelledError()
+  }
+
+  const removals: MemberRemoveRequest[] = [...change.removed, ...change.categoryOut].map(
+    (item) => ({
+      memberId: item.id,
+      reasonCode: AUTO_REASON_CODE,
+      reasonName: AUTO_REASON_NAME,
+      eventDate: todayString(),
+      eventTime: null,
+      remark: AUTO_REASON_REMARK,
+    }),
+  )
+  const additions: MemberAddRequest[] = change.added.map((member) => ({
+    name: member.name.trim(),
+    idCard: normalizeIdCard(member.idCard),
+    relationshipToHead: member.relation,
+    gender: member.gender || null,
+    age: member.age ?? null,
+    birthDate: member.birthDate || null,
+    healthStatus: member.healthStatus || null,
+    phone: member.phone || null,
+    reasonCode: AUTO_REASON_CODE,
+    reasonName: AUTO_REASON_NAME,
+    eventDate: todayString(),
+    remark: AUTO_REASON_REMARK,
+  }))
+
+  // 变更原因：复用表单「原因详情」（桌面 ApplicationReasonDetail = Step4 入户调查），
+  // 为空时给桌面同款默认值。
+  const changeReason =
+    form.value.survey.applicationReasonDetail.trim() ||
+    form.value.basic.applicationReasonDetail.trim() ||
+    '家庭成员变更'
+
+  const request: MemberChangeRequest = { changeReason, additions, removals, modifications: [] }
+  const oldId = form.value.id
+  const result = await submitMemberChange(oldId, request)
+  if (!result.rebuilt || !(result.newApplicationId > 0)) {
+    throw new Error('家庭成员变更未生成新档案，请稍后重试，或到动态管理的「家庭成员变更」办理')
+  }
+  const newId = result.newApplicationId
+
+  // 新档承载整单表单：先把本地表单切到新档，再以普通保存写入
+  //（不带 mode——新档是草稿，change-entry 准入只放行在保档案；current_step 由停旧建新置 5，不覆盖）。
+  form.value.id = newId
+  form.value.status = 'Draft'
+  form.value.statusText = '草稿'
+  refreshRosterSnapshot()
+  const followPayload = cloneForm(form.value)
+  Reflect.deleteProperty(followPayload, 'currentStep')
+  try {
+    await updateApplicationForm(newId, followPayload)
+  } catch (error) {
+    // 接管已提交（旧档已停、新档已建）：路由切到新档并跳过重新加载，保留本地录入供重试。
+    skipNextRouteLoad = true
+    void router.replace(`/applications/${newId}/edit`)
+    throw new Error(
+      `家庭成员变更已完成（旧档案已停止，新档案 #${newId}），但表单其余数据保存失败：` +
+        `${getErrorMessage(error, '保存失败')}。请再次点击保存重试。`,
+    )
+  }
+
+  // 按新经济刷新分类：服务端接管时按旧档经济判定，桌面则在接管事务内以表单现值重新判定。
+  try {
+    const classified = await classifyApplication(newId, followPayload)
+    if (isFullApplicationForm(classified)) applyForm(classified)
+  } catch (error) {
+    ElMessage.warning(
+      `分类认定刷新失败：${getErrorMessage(error, '判定失败')}，新档案沿用成员变更时的判定结果，请核对后再归档`,
+    )
+  }
+
+  ElMessage.success(`家庭成员变更已完成：旧档案已停止，新档案 #${newId} 已建立，正在进入档案制作`)
+  await router.push({
+    path: '/archives/production',
+    query: {
+      applicationId: String(newId),
+      ...(returnTo.value ? { returnTo: returnTo.value } : {}),
+    },
+  })
+}
+
 watch(
   () => route.params.id,
   (value, previous) => {
@@ -750,7 +1083,8 @@ onMounted(() => {
       <template #default>
         <p class="review-desc">
           {{ changeEntryNoticeText }}。五步全部可编辑，第 5 步可重新认定；保存不会把档案降级为草稿，
-          也不会新建档案（直接更新原档）。成员 / 赠养人增减不在本表单办理，请走动态管理的「家庭成员变更」。
+          也不会新建档案（直接更新原档）。检测到共同生活成员增减（含身份类型变更）时，保存会弹出
+          「家庭成员变更」确认：继续即停止旧档案并建立新档案（与桌面同款接管）；赡养人增减按普通保存直接更新原档。
         </p>
       </template>
     </el-alert>
@@ -845,7 +1179,6 @@ onMounted(() => {
             :form="form"
             :readonly="isStepReadonly(2)"
             :non-draft-editable="isChangeEntryRequest"
-            :member-change-locked="isChangeEntryRequest"
           />
           <Step3Economy
             v-else-if="currentStep === 3"
