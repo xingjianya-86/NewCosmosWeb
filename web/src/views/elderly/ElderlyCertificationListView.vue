@@ -525,22 +525,26 @@ onBeforeUnmount(() => {
           <el-button :icon="Upload" :disabled="!hasCampaign" @click="goImport">
             批量导入
           </el-button>
-          <el-button :disabled="!hasCampaign" @click="goStopPreview">停发预览</el-button>
-          <el-button :icon="Document" :disabled="!hasCampaign" @click="goReports">
-            报表
-          </el-button>
-          <el-button :icon="Edit" @click="goInfoChanges">变更审批</el-button>
         </div>
       </div>
 
-      <div v-if="selectedCampaign" class="campaign-meta">
-        <span>
-          认证期间：{{ formatDate(selectedCampaign.periodStart) }} 至
-          {{ formatDate(selectedCampaign.periodEnd) }}
-        </span>
-        <span>有效期至：{{ formatDate(selectedCampaign.validUntil) }}</span>
-        <span>名单生成：{{ formatDate(selectedCampaign.rosterGeneratedAt) }}</span>
-        <span>凭证要求：{{ selectedCampaign.requireEvidence ? '必须上传' : '非必须' }}</span>
+      <div class="campaign-meta">
+        <div v-if="selectedCampaign" class="campaign-meta__facts">
+          <span>
+            认证期间：{{ formatDate(selectedCampaign.periodStart) }} 至
+            {{ formatDate(selectedCampaign.periodEnd) }}
+          </span>
+          <span>有效期至：{{ formatDate(selectedCampaign.validUntil) }}</span>
+          <span>名单生成：{{ formatDate(selectedCampaign.rosterGeneratedAt) }}</span>
+          <span>凭证要求：{{ selectedCampaign.requireEvidence ? '必须上传' : '非必须' }}</span>
+        </div>
+        <div class="campaign-meta__links">
+          <el-button link :disabled="!hasCampaign" @click="goStopPreview">停发预览</el-button>
+          <el-button link :icon="Document" :disabled="!hasCampaign" @click="goReports">
+            报表
+          </el-button>
+          <el-button link :icon="Edit" @click="goInfoChanges">变更审批</el-button>
+        </div>
       </div>
     </NcCard>
 
@@ -1031,6 +1035,8 @@ onBeforeUnmount(() => {
 .campaign-meta {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: 6px 22px;
   margin-top: 12px;
   padding-top: 12px;
@@ -1039,9 +1045,22 @@ onBeforeUnmount(() => {
   font-size: var(--nc-text-sm);
 }
 
+.campaign-meta__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+  min-width: 0;
+}
+
+.campaign-meta__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 10px;
 }
 
