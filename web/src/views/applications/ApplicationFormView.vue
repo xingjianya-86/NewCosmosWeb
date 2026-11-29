@@ -385,6 +385,34 @@ interface PersistResult {
   memberChangeTakeover: boolean
 }
 
+/**
+ * 补全模式的关键字段未补全提醒 —— 桌面 `BuildCompletionReminder` 同款
+ * （`ValidationAndSubmit.cs:841-862`）：只看「值为空」，**导入库已带出的默认值不算缺失**。
+ * 返回 null 表示已补全、不弹。
+ */
+function buildCompletionReminder(): string | null {
+  const missing: string[] = []
+  const basic = form.value.basic
+  if (!String(basic.ethnicity ?? '').trim()) missing.push('民族')
+  if (!String(basic.healthStatus ?? '').trim()) missing.push('健康状况')
+
+  const economy = form.value.economy
+  const hasIncome = [
+    economy.workIncome,
+    economy.businessIncome,
+    economy.transferIncome,
+    economy.otherIncome,
+  ].some((value) => Number(value ?? 0) > 0)
+  if (!hasIncome) missing.push('经济分项收入')
+
+  if (!String(basic.town ?? '').trim() || !String(basic.village ?? '').trim()) {
+    missing.push('地区（乡镇/村）')
+  }
+
+  if (missing.length === 0) return null
+  return `以下关键信息尚未补全：${missing.join('、')}。\n\n可点击「返回补全」继续完善，或「继续保存」暂时保留当前数据。`
+}
+
 /** 保存草稿，返回结果对象；updateRoute=false 时由调用方接管跳转。 */
 async function persist(options: { updateRoute?: boolean } = {}): Promise<PersistResult> {
   if (!formReady.value) {
@@ -394,6 +422,25 @@ async function persist(options: { updateRoute?: boolean } = {}): Promise<Persist
   completionCompleted.value = false
 
   const creating = form.value.id <= 0
+
+  // 补全模式：保存**前**提醒仍未补全的关键字段 —— 桌面 ValidationAndSubmit.cs:478-488
+  // 「不阻断，仅提醒」：点「继续保存」照常保存，点「返回补全」中止且**不写任何数据**。
+  // 放在 persist 单一收口点，保存草稿 / 分类判定 / 提交 / 提交复核四条路径都覆盖。
+  if (completionRequired.value && !creating) {
+    const reminder = buildCompletionReminder()
+    if (reminder) {
+      try {
+        await ElMessageBox.confirm(reminder, '数据补全提醒', {
+          confirmButtonText: '继续保存',
+          cancelButtonText: '返回补全',
+          type: 'warning',
+        })
+      } catch {
+        throw new CompletionReminderCancelledError()
+      }
+    }
+  }
+
   const payload = cloneForm(form.value)
   // 变更入口模式：第 1 步的 UI 归位只是导航（桌面 Initialization 同款），
   // current_step 是归档口径列（5=待归档 / 6=已归档），桌面「数据库 current_step 保持原值由保存时写回」
@@ -456,7 +503,7 @@ async function saveDraft(): Promise<void> {
     }
     ElMessage.success(saveButtonLabel.value === '保存' ? '已保存' : '草稿已保存')
   } catch (error) {
-    if (error instanceof MemberChangeCancelledError) {
+    if (error instanceof MemberChangeCancelledError || error instanceof CompletionReminderCancelledError) {
       ElMessage.warning(error.message)
       return
     }
@@ -512,7 +559,7 @@ async function handleClassify(): Promise<void> {
     form.value.currentStep = 5
     ElMessage.success('分类认定已完成')
   } catch (error) {
-    if (error instanceof MemberChangeCancelledError) {
+    if (error instanceof MemberChangeCancelledError || error instanceof CompletionReminderCancelledError) {
       ElMessage.warning(error.message)
       return
     }
@@ -554,7 +601,7 @@ async function handleGoArchive(): Promise<void> {
       },
     })
   } catch (error) {
-    if (error instanceof MemberChangeCancelledError) {
+    if (error instanceof MemberChangeCancelledError || error instanceof CompletionReminderCancelledError) {
       ElMessage.warning(error.message)
       return
     }
@@ -757,6 +804,13 @@ interface RosterStructuralChange {
 class MemberChangeCancelledError extends Error {
   constructor() {
     super('已取消：普通档案未保存')
+  }
+}
+
+/** 用户在补全提醒框点「返回补全」：中止本次保存且不写任何数据（桌面返回"用户取消保存，返回继续补全"）。 */
+class CompletionReminderCancelledError extends Error {
+  constructor() {
+    super('已取消保存，返回继续补全')
   }
 }
 

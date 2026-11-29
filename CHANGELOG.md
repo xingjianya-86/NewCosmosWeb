@@ -53,6 +53,20 @@
   - **Core 一行未改**：`ExecuteMemberChangeAsync` 对 Support 行天然中立（`MemberChangeEntry.MemberCategory`
     早已存在），且 `nc_biz_supporters` 表已废弃、赡养数据就在 `nc_biz_family_members`
     （`member_category='Support'`）。
+- **补全收尾 CT 对齐桌面 + 补全未完成字段提醒**（审计 P2-4 两条）：
+  - **CT 豁免**：原实现把 `MarkDataCompletedAsync` + `DeleteImportedFamilyByApplicationAsync`
+    放在**保存同一事务**里 —— HTTP 请求一取消（用户关页/切路由）整单回滚，**连保存本身一起丢**。
+    桌面 `ValidationAndSubmit.cs:547-558` 明确标了 `[CT 豁免]`：这两步用 `CancellationToken.None`
+    跑、**失败只记日志不阻断**，理由是「补全标记落库必须完成，不响应页面离开」
+    「删除导入库数据必须完成，中断会重新出现重复建档」。现改为**保存事务提交后**再跑收尾、
+    CT=None、两步失败各自 `Error` 日志（后果写明「下次进入仍会重复提示补全」/「存在重复建档风险」），
+    异常整体吞掉 —— 保存已落库，下次进入仍是补全模式、再存一次即可。
+  - **字段提醒**：补全模式保存**前**弹「数据补全提醒」，列未补全的 民族 / 健康状况 /
+    经济分项收入 / 地区（乡镇·村）四项，按钮「继续保存 / 返回补全」——点后者中止且**不写任何数据**
+    （桌面 `BuildCompletionReminder` `ValidationAndSubmit.cs:841-862` 逐字同款）。
+    检查放在 `persist()` 单一收口点，保存草稿 / 分类判定 / 提交 / 提交复核四条路径全覆盖；
+    取消走新哨兵 `CompletionReminderCancelledError`，与既有的 `MemberChangeCancelledError`
+    在三处 catch 里并列处理。只看「值为空」，导入库已带出的默认值不算缺失。
 - **家庭信息修正 / 编辑家庭信息：成员增减接管链**（放开 Step2 增删成员的前置）：
   桌面 `TryTakeOverMemberChangeAsync`（`ValidationAndSubmit.cs:1057-1138`）在普通保存前按**身份证集合**
   比对名册，检出增员/减员/身份类型变更就弹确认、改走 `ExecuteMemberChangeSaveAsync`（停旧建新 + 写变更记录），

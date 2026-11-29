@@ -589,40 +589,6 @@ public sealed class ApplicationFormService(
                 return related;
             }
 
-            // 补全收尾（与保存同事务，原子）——对齐桌面
-            // ApplicationFormViewModel.ValidationAndSubmit.cs:549/556：
-            //   ① MarkDataCompletedAsync：status=Approved + current_step=6(ARCHIVED)
-            //      + first_approved_at=COALESCE(created_at) → 补全后就是「过去的在保档案」，
-            //      纳入时间保持建档时写的导入库纳入月份，不被 NOW() 覆盖（否则月报
-            //      「新增救助」会把存量导入户计成当期新增）。
-            //   ② DeleteImportedFamilyByApplicationAsync：删导入库家庭+人员行。
-            //      不删则源行一直在，配合幂等查重 `AND deleted_at IS NULL`（软删不算）
-            //      → 每点一次「建档并办理」就新建一条草稿（实测源行 2642 已产生 4 条）。
-            // 失败即整体回滚：宁可这次保存失败重试，也不留半成品状态。
-            if (completionMode)
-            {
-                var markResult = await applications.MarkDataCompletedAsync(applicationId, token);
-                if (markResult.IsFailure)
-                {
-                    logger.Error($"标记数据补全完成失败（已回滚本次保存）: ApplicationId={applicationId}, " +
-                                 $"{markResult.ErrorCode} {markResult.Message}");
-                    return Result.Failure(
-                        markResult.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
-                        markResult.Message ?? "标记数据补全完成失败");
-                }
-
-                var deleteResult = await importedArchives.DeleteImportedFamilyByApplicationAsync(
-                    applicationId, token);
-                if (deleteResult.IsFailure)
-                {
-                    logger.Error($"删除导入库家庭失败（已回滚本次保存，否则存在重复建档风险）: " +
-                                 $"ApplicationId={applicationId}, {deleteResult.ErrorCode} {deleteResult.Message}");
-                    return Result.Failure(
-                        deleteResult.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
-                        deleteResult.Message ?? "删除导入库家庭失败");
-                }
-            }
-
             return Result.Success();
         }, ct);
 
@@ -634,11 +600,17 @@ public sealed class ApplicationFormService(
             return Result.Failure<ApplicationFormSaveResult>(saveResult.ErrorCode, saveResult.Message);
         }
 
+        // 补全收尾**在保存事务提交之后**跑，且用 CancellationToken.None —— 对齐桌面
+        // ApplicationFormViewModel.ValidationAndSubmit.cs:547-558 的 [CT 豁免] 注释：
+        // 「补全标记落库必须完成，不响应页面离开」「删除导入库数据必须完成，中断会重新出现重复建档」。
+        //
+        // 为什么不能放在事务里（原实现）：HTTP 请求一取消（用户关页/切路由）整个事务回滚，
+        // **连保存本身一起丢**；桌面的取舍是保存先落库、收尾用 CT.None 兜住，
+        // 失败后果只是「下次进入仍会重复提示补全」——再存一次即可，可恢复。
+        // 两步失败一律只记日志、不回滚已提交的保存（与桌面同）。
         if (completionMode)
         {
-            logger.LogBusiness(
-                "数据补全完成（状态推进为已审批在保 + 删除导入库源行）",
-                ("ApplicationId", applicationId), ("Operator", operatorName));
+            await FinishCompletionAsync(applicationId, operatorName, CancellationToken.None);
         }
 
         logger.LogBusiness(
@@ -647,6 +619,53 @@ public sealed class ApplicationFormService(
 
         return Result.Success(new ApplicationFormSaveResult(
             applicationId, application.ApplicationNo ?? string.Empty, completionMode));
+    }
+
+    /// <summary>
+    /// 数据补全收尾（**保存事务提交后**执行，CT=None）：
+    /// ① <see cref="IApplicationService.MarkDataCompletedAsync"/>：status=Approved +
+    ///    current_step=6(ARCHIVED) + first_approved_at=COALESCE(created_at) → 补全后就是
+    ///    「过去的在保档案」，纳入时间保持建档时写的导入库纳入月份，不被 NOW() 覆盖
+    ///    （否则月报「新增救助」会把存量导入户计成当期新增）；
+    /// ② <see cref="IImportedArchiveService.DeleteImportedFamilyByApplicationAsync"/>：
+    ///    删导入库家庭+人员行 —— 不删则源行一直在，配合幂等查重 `AND deleted_at IS NULL`
+    ///    （软删不算）→ 每点一次「建档并办理」就新建一条草稿（实测源行 2642 曾产生 4 条）。
+    /// <para>两步失败**只记日志、不阻断保存**（桌面同款）：保存已落库，下次进入仍是补全模式、
+    /// 再存一次即可；异常也整体吞掉，不让收尾把已成功的保存拖失败。</para>
+    /// </summary>
+    private async Task FinishCompletionAsync(
+        long applicationId, string operatorName, CancellationToken ct)
+    {
+        try
+        {
+            var markResult = await applications.MarkDataCompletedAsync(applicationId, ct);
+            if (markResult.IsFailure)
+            {
+                logger.Error(
+                    $"标记数据补全完成失败（下次进入仍会重复提示补全）: ApplicationId={applicationId}, " +
+                    $"{markResult.ErrorCode} {markResult.Message}");
+            }
+
+            var deleteResult = await importedArchives.DeleteImportedFamilyByApplicationAsync(
+                applicationId, ct);
+            if (deleteResult.IsFailure)
+            {
+                logger.Error(
+                    $"删除导入库家庭失败（存在重复建档风险）: ApplicationId={applicationId}, " +
+                    $"{deleteResult.ErrorCode} {deleteResult.Message}");
+            }
+
+            if (markResult.IsSuccess && deleteResult.IsSuccess)
+            {
+                logger.LogBusiness(
+                    "数据补全完成（状态推进为已审批在保 + 删除导入库源行）",
+                    ("ApplicationId", applicationId), ("Operator", operatorName));
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.Error($"数据补全收尾异常: ApplicationId={applicationId}, {ex.Message}");
+        }
     }
 
     // ───────────────────────────── 名册结构变化检测 ─────────────────────────────
