@@ -1,3 +1,4 @@
+using NewCosmos.Constants;
 using NewCosmos.Models.Entities;
 using Xunit;
 
@@ -20,11 +21,25 @@ public class PrintJobConstantsTests
     [InlineData(PrintJobConstants.JobKindPreview, "预览")]
     [InlineData(PrintJobConstants.JobKindTemplateBatch, "批量文书")]
     [InlineData(PrintJobConstants.JobKindTemplate, "模板文书")]
+    [InlineData(PrintJobConstants.JobKindRelayRender, "中继渲染")]
+    [InlineData(PrintJobConstants.JobKindRelayPrint, "中继送印")]
+    [InlineData(PrintJobConstants.JobKindRelayPdf, "中继PDF")]
     [InlineData("Unknown", "模板文书")]
     [InlineData(null, "模板文书")]
     public void GetJobKindName_KnownKinds_ReturnsDisplayName(string? jobKind, string expected)
     {
         Assert.Equal(expected, PrintJobConstants.GetJobKindName(jobKind));
+    }
+
+    /// <summary>
+    /// 打印中继（Rust 期存量）必须有具名常量：权限侧靠它**显式拒绝**，
+    /// 否则会落到「未登记类型退化为任一打印权限」的放宽路径。
+    /// </summary>
+    [Fact]
+    public void PrintRelay_IsNamedAndNotFamilyApplication()
+    {
+        Assert.Equal("PrintRelay", PrintBusinessTypes.PrintRelay);
+        Assert.NotEqual(PrintBusinessTypes.FamilyApplication, PrintBusinessTypes.PrintRelay);
     }
 
     [Fact]

@@ -1385,6 +1385,14 @@ public static class PrintJobEndpoints
         string? businessType,
         CancellationToken ct)
     {
+        // 打印中继存量任务（Rust 期写入，生产库 2 条 Completed）：**不走**「未登记类型退化为
+        // 任一打印权限」那条路径 —— 退化即权限放宽。这类任务 Web 既不再生产、也无法有意义地
+        // 重试/管理，直接具名拒绝，比落到宽口径更安全。
+        if (string.Equals(businessType?.Trim(), PrintBusinessTypes.PrintRelay, StringComparison.OrdinalIgnoreCase))
+        {
+            return Forbidden(context, "该任务来自已废弃的打印中继，不支持在本端重试或管理");
+        }
+
         var permissionCode = ResolveJobPermission(businessType);
         return permissionCode is not null
             ? await EndpointSecurity.RequirePermissionAsync(context, permissions, permissionCode, ct)

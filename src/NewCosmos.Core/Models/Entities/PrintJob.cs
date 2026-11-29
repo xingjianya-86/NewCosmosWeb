@@ -179,6 +179,21 @@ public static class PrintJobConstants
     /// </summary>
     public const string JobKindLocalOp = "LocalOp";
 
+    /// <summary>
+    /// 中继任务类型（Rust 期打印中继写入，`business_type='PrintRelay'`）。
+    /// **Rust 项目已废弃、C# 为唯一权威**，Web 不再生产这类任务；生产库仅存量 2 条
+    /// （`relay_render`，均 Completed，最后一条 2026-11-24）。
+    /// 补常量是为了让这批历史行有**正确的显示名**——原先 `GetJobKindName` 落到默认分支
+    /// 会把它们标成「模板文书」，语义错；同时给权限侧一个具名常量可用（拒绝而不是退化）。
+    /// </summary>
+    public const string JobKindRelayRender = "relay_render";
+
+    /// <summary>中继任务类型：送印（同上，存量 0 条，与 Rust 侧枚举对齐预留）。</summary>
+    public const string JobKindRelayPrint = "relay_print";
+
+    /// <summary>中继任务类型：出 PDF（同上，存量 0 条）。</summary>
+    public const string JobKindRelayPdf = "relay_pdf";
+
     public static string GetStatusName(string? status) => status switch
     {
         StatusPending => "待打印",
@@ -195,6 +210,9 @@ public static class PrintJobConstants
         JobKindPreview => "预览",
         JobKindTemplateBatch => "批量文书",
         JobKindLocalOp => "本机操作",
+        JobKindRelayRender => "中继渲染",
+        JobKindRelayPrint => "中继送印",
+        JobKindRelayPdf => "中继PDF",
         _ => "模板文书",
     };
 }

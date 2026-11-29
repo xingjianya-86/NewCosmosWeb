@@ -31,6 +31,7 @@ import {
   landUnitPrice,
   mergeLandConfirmationImports,
   mergeSubsidyImports,
+  normalizeLandUsage,
   type EditableLedgerKey,
   type LandConfirmationGroupRow,
   type LandConfirmationPersonRow,
@@ -585,7 +586,7 @@ async function importLandConfirmation(): Promise<void> {
                       <em class="land-field__unit">亩</em>
                     </label>
                     <el-select
-                      :model-value="record.landUsage"
+                      :model-value="normalizeLandUsage(record.landUsage)"
                       class="land-field__select"
                       size="small"
                       :disabled="busy"

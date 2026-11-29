@@ -10,6 +10,30 @@
 
 ### 新增
 
+- **TODO #4 `PrintRelay` 中继任务收口**：生产库有 2 条 Rust 期打印中继（`business_type='PrintRelay'`、
+  `job_kind='relay_render'`，均 Completed，最后一条 2026-11-24），Web 全仓 0 处识别。
+  - `PrintJobConstants` 补 `JobKindRelayRender/Print/Pdf` + `GetJobKindName` →「中继渲染/送印/中继PDF」——
+    原先落到默认分支会把它们标成「模板文书」，语义错。
+  - `PrintBusinessTypes.PrintRelay` 具名常量（Web 不生产这类任务，登记只为有名字可指）。
+  - `PrintJobEndpoints.RequireJobPermissionAsync` **显式拒绝**：原先未登记类型会退化成
+    「任一打印权限」（`RequireAnyPermissionAsync`），那是**权限放宽**；这类任务 Web 既不再生产、
+    也无法有意义地重试，具名拒绝比落到宽口径安全。创建侧本来就对未登记类型返回 400，无需改。
+  - 复核结论：`businessType`/`jobKind` 在 Web UI **均未渲染**，故无英文泄漏；这是权限与语义收口。
+- **TODO #5 土地字典标准/别名归一（读取侧，不改历史值）**：
+  `land_usage` 列实测 **4 种写法** —— `转包他人`203 / `自行种植`20 / **`自行耕种`14** / `承包土地`2，
+  而各处 switch 只认 `DictionaryConstants.LandUsage` 的 3 个常量**且没有 default 分支**
+  → 「自行耕种」（Rust 侧 `LandUseTypes` 的标准显示值）**面积被静默丢弃、不计入自营/转包/承包任一桶**
+  （Web `ApplicationFormService` 家庭份额、Core `ChangeService.DeathAndQueries` 户主死亡面积汇总均受影响）。
+  - Core 新增 `DictionaryConstants.LandUsage.Normalize()`：**读取侧**把 4 种历史写法（含别名
+    自耕/自种/转包经营/承包/承包经营）归一到 3 个代码常量；未识别值原样返回交 default。
+    **不改历史值**（`SCHEMA_RECONCILIATION` 6.5「禁止批量改历史值」）。
+  - 两处 switch 改为归一后比对；前端 `economy.ts.normalizeLandUsage` 同口径，
+    `Step3Economy` 下拉的 `model-value` 归一 —— 否则那 14 行在下拉里显示空白。
+    用户改过该行会写回标准值（既有自愈路径）。
+  - **遗留待确认**：两套标准打架 —— 代码 `承包土地` vs 字典 `LandUseTypes`「承包经营」；
+    `LandUsage`（地类：耕地/园地/林地/草地/其他）与 `LandUseTypes`（经营方式）同名不同义。
+    文档建议改名 `LandOperationTypes` + 别名补 `承包土地`，**需人工确认后再动**，
+    归一目标先取代码常量（switch 比对的就是它），定了标准只改 `Normalize` 一处。
 - **批次C：英文裸字典 key 系统性清理**（审计表 A 逐条复核后修，含 3 处审计没发现的）：
   - **大学生可关联成员**：`EligibleCollegeMemberDto` 补 `MemberCategoryText`（Core `MemberCategoryHelper.ToDisplay`）；
     顺带修 `genderAgeDisplay` 由裸 `member.Gender` 拼出 `Male 20岁` 的问题（过 `DictValueMapper.ToFormGender`）。

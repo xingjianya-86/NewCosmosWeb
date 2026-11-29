@@ -502,6 +502,29 @@ export function landUsageText(value: unknown): string {
   return LAND_USAGE_LABELS[raw.toUpperCase()] ?? raw
 }
 
+/**
+ * 中文历史写法 → 标准值，与 Core `DictionaryConstants.LandUsage.Normalize` **同口径**。
+ * `land_usage` 列实测 4 种写法（转包他人 203 / 自行种植 20 / 自行耕种 14 / 承包土地 2），
+ * 而 `LAND_USAGE_OPTIONS` 只有 3 个标准值 —— 不归一的话「自行耕种」那 14 行在下拉里显示空白。
+ * **只在读取/展示侧归一，不改历史值**（SCHEMA_RECONCILIATION 6.5「禁止批量改历史值」）；
+ * 用户改过该行后 `changeLandUsage` 会写回标准值，属既有自愈路径。
+ */
+const LAND_USAGE_ALIASES: Record<string, string> = {
+  自行耕种: '自行种植',
+  自耕: '自行种植',
+  自种: '自行种植',
+  转包经营: '转包他人',
+  转包: '转包他人',
+  承包经营: '承包土地',
+  承包: '承包土地',
+}
+
+export function normalizeLandUsage(value: unknown): string {
+  const raw = typeof value === 'string' ? value.trim() : ''
+  if (!raw) return ''
+  return LAND_USAGE_ALIASES[raw] ?? raw
+}
+
 export const LAND_REGISTRATION_LEDGER: LedgerConfig = {
   key: 'landRegistrations',
   title: '土地登记补充台账',

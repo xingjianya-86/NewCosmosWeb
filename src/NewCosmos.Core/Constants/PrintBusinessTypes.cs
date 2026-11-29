@@ -50,4 +50,13 @@ public static class PrintBusinessTypes
 
     /// <summary>政务值班表（值班管理导出/打印留痕）</summary>
     public const string Duty = "Duty";
+
+    /// <summary>
+    /// 打印中继（Rust 期写入，`job_kind in relay_render/relay_print/relay_pdf`）。
+    /// <para>**Rust 项目已废弃、C# 为唯一权威**，Web 不生产这类任务，生产库仅存量 2 条
+    /// （均 Completed，最后一条 2026-11-24）。登记此常量的目的是让历史行有具名可指 ——
+    /// 权限侧据此**显式拒绝**，而不是落到「未登记类型退化为任一打印权限」的放宽路径
+    ///（见 <c>PrintJobEndpoints.RequireJobPermissionAsync</c>）。</para>
+    /// </summary>
+    public const string PrintRelay = "PrintRelay";
 }
