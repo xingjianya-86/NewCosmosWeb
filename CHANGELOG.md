@@ -22,6 +22,27 @@
   快照落库 `nc_sys_economic_review_snapshots`（Schema `system_economic_review` + 迁移 011，已执行）——
   只在页面里抓的话，刷新一次就重抓到覆写后值，`needRebuild` 恒判「无变化」，该停旧建新的不停。
   页脚在复核模式下：隐藏「放弃申请」、保存改名「保存」、提交改为「提交经济复核」（快照未就绪时只显示提示）。
+- **恢复保障（核验停止的逆操作）**：`POST …/change-management/{id}/resume` → Core `IApplicationStatusService.ResumeAsync`
+  （Stopped→Approved，清 `stop_reason`/`stop_date`，审计留痕，联动撤回其他困难人员台账）。Web 此前点了「核验停止」
+  档案就**再也回不来**，必须回桌面；现详情面板在已停保时显示「恢复保障」（此时其它办理入口本就全为 false，它是唯一入口）。
+- **死亡变更联动任务接线**：动态管理页新增「死亡变更（N 项）」任务卡（`户主→死亡变更；成员→本页减员`）+「去处理」，
+  首页新增死亡联动待办横幅。服务端 `GET /death-statements/linkage-tasks` / `linkage-count` 早已上线，
+  但 Web 侧 `listDeathLinkageTasks()` **零调用方**——顺带修掉 `DeathStatementLinkageTask` 类型与服务端完全对不上的 bug
+  （缺 `refApplicationId`/`permissionCode`/`isDone`，多出服务端根本不返回的 `personName`/`navKey`，因零调用方 `vue-tsc` 从未抓到）。
+- **家庭信息修正 / 编辑家庭信息两个表单模式**（对齐桌面 `ReviewWithFamilyCorrection` / `EditFamilyInfo`）：
+  `?mode=family-correction` / `?mode=edit-family-info`；Step1–5 全可编辑、**仅申请人姓名与身份证锁定**、分类解锁；
+  服务端加 `mode` 白名单 + 入口准入（状态闸 + 家庭信息修正的「当前经济复核周期」校验），文案逐字对齐桌面。
+  保存走普通路径（原档、状态不变、不写 `current_step`），不生成新档——与桌面 `ValidationAndSubmit.cs:491-493` 一致。
+
+### 变更
+
+- **迁移登记分表 + Schema 漂移归零**：新增 Web 侧登记表 `nc_sys_web_migrations`（迁移 013，回填 001~013）——
+  桌面 `check_migrations.ps1` 会把「登记表有、`docs/migrations` 没有」当孤儿报出，Web 迁移塞进 `nc_sys_migrations`
+  只会造假警报，且 `002/003/005/006` 与桌面 `20261126_*`/`20261127_*` 是同一件事的两份拷贝。
+  迁移 012 把 `nc_biz_change_records.change_category` 的 2 行空串脏值归一为 NULL（备份表 `nc_sys_change_catfix_bak_20261129`）。
+  `printing/database.yaml` 补齐 7 列 + 1 索引（`target_user_id/target_device_id/target_printer/retry_count/images_json/
+  batch_json/batch_no` + `idx_print_jobs_target_pending`，DB 早已存在、YAML 落后）；桌面侧 3 处 `health_status`
+  `VARCHAR(20)`→`VARCHAR(50)` 已同步（见 NewCosmos 仓库 `7cfd765`）。改后两边同名 Schema **SHA256 完全一致**。
 
 ### 变更
 
