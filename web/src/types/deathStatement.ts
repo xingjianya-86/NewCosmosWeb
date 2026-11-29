@@ -201,18 +201,47 @@ export interface DeathStatementDeclareResult {
   status: string
 }
 
-/** 联动待办任务（GET /api/death-statements/linkage-tasks）。 */
+/**
+ * 联动待办任务（GET /api/death-statements/linkage-tasks?domains=ElderlyStop,College）。
+ *
+ * 字段以服务端为准：Core `DeathLinkageTaskItem`
+ * （src/NewCosmos.Core/Models/DeathStatement/DeathStatementModels.cs），
+ * 经 `DeathLinkageTasksResponse { items }` 包装、camelCase 序列化。
+ * ⚠️ 2026-11 修正：旧类型里的 personName/idCard/status/statusDisplay/navKey
+ * 服务端根本不返回（那是联动卡 DeathLinkAction 的字段），跳转必需的
+ * refApplicationId/permissionCode 反而缺失，已按真实契约重写。
+ */
 export interface DeathStatementLinkageTask {
+  /** 任务行主键（nc_biz_death_linkage_tasks.id）。 */
   id: number
+  /** 来源申报台账 id（nc_biz_death_declarations.id）。 */
   declarationId: number
-  personName: string
-  idCard: string
+  /** 死者姓名（服务端字段 deceasedName）。 */
+  deceasedName: string
+  /** 死者身份证（服务端字段 deceasedIdCard，全量值，勿直接打日志）。 */
+  deceasedIdCard: string
+  /** 任务域：ElderlyStop / ArchiveHead / ArchiveMember / College / Recovery。 */
   domain: string
+  /** 任务域中文名（服务端只读计算属性 taskDomainName）。 */
   domainLabel: string
-  status: string
-  statusDisplay: string
-  navKey: string
-  createdAt: string
+  /** 承接所需权限码（服务端 permissionCode；承接面按当前用户权限过滤后才展示）。 */
+  permissionCode: string
+  /** 关联低收入档案 ID（ArchiveHead / ArchiveMember 跳转预填；其余域为 null）。 */
+  refApplicationId: number | null
+  /** 关联高龄档案 ID（ElderlyStop 跳转预填）。 */
+  refElderlyId: number | null
+  /** 死亡日期（yyyy-MM-dd，办理页预填）。 */
+  deathDateText: string
+  /** 死亡时刻（HH:mm，办理页预填）。 */
+  deathTimeText: string
+  /** 死亡原因（办理页预填）。 */
+  deathReason: string
+  /** 死亡证明编号（办理页预填）。 */
+  deathCertNo: string
+  /** 目标域实时办结判定；服务端已把已办行自愈剔除，正常返回恒为 false。 */
+  isDone: boolean
+  /** 任务生成时间（ISO 字符串）。 */
+  createdAt: string | null
 }
 
 export type DeathStatementJobMode = 'preview' | 'print' | 'save'

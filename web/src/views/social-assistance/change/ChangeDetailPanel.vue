@@ -22,6 +22,7 @@ const emit = defineEmits<{
   'household-death': []
   'grace-confirm': []
   'verify-stop': []
+  'resume-guarantee': []
   close: []
 }>()
 
@@ -192,6 +193,19 @@ function memberMeta(member: ChangeMember): string {
         <span class="block-hint">按旧版显示条件；写操作服务端再次校验 CHANGE_MANAGE</span>
       </div>
       <div class="action-grid">
+        <!-- 已停保档案：其余 6 个入口均被 can* 门控隐藏（服务端 active=false），此处是唯一操作入口；
+             对应桌面 ChangeViewModel「停保后本卡片隐藏、切换为恢复保障」。 -->
+        <el-button
+          v-if="detail.isStopped"
+          class="action"
+          type="success"
+          plain
+          :disabled="!detail.canManage || Boolean(busy)"
+          :loading="Boolean(busy)"
+          @click="emit('resume-guarantee')"
+        >
+          恢复保障
+        </el-button>
         <el-button
           class="action"
           type="primary"

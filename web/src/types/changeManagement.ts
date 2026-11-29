@@ -332,3 +332,13 @@ export interface GraceConfirmResult {
   startDate: string | null
   endDate: string | null
 }
+
+/**
+ * 恢复保障结果（POST …/{id}/resume）：已停保档案 → 在保。
+ * 状态机校验、stop_reason/stop_date 清空、审计与联动撤回全在 Core
+ * `IApplicationStatusService.ResumeAsync`，前端只展示提示。
+ */
+export interface ResumeGuaranteeResponse {
+  success: boolean
+  applicationId: number
+}

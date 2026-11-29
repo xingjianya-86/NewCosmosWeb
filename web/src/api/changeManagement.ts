@@ -13,6 +13,7 @@ import type {
   ImportedArchiveSearchResponse,
   MemberChangeRequest,
   MigrateImportedArchiveResponse,
+  ResumeGuaranteeResponse,
   VerifyStopRequest,
 } from '@/types/changeManagement'
 import { apiHttp } from './http'
@@ -146,6 +147,17 @@ export function submitVerifyStop(
     .post<ChangeOperationResult>(
       `${BASE}/${encodeURIComponent(String(applicationId))}/verify-stop`,
       request,
+    )
+    .then((response) => response.data)
+}
+
+/** 恢复保障（核验停止的逆操作）：已停保档案 → 在保，Core 校验状态机与停旧建新链守卫。 */
+export function submitResumeGuarantee(
+  applicationId: number | string,
+): Promise<ResumeGuaranteeResponse> {
+  return apiHttp
+    .post<ResumeGuaranteeResponse>(
+      `${BASE}/${encodeURIComponent(String(applicationId))}/resume`,
     )
     .then((response) => response.data)
 }

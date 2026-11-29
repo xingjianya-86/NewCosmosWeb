@@ -303,6 +303,13 @@ public sealed record GraceConfirmResultDto(
     DateTime? EndDate);
 
 /// <summary>
+/// 恢复保障结果（已停保档案 → 在保）。状态机校验、stop_reason/stop_date 清空、审计留痕、
+/// 业务日志与「其他困难人员台账」撤回全部由 Core <c>IApplicationStatusService.ResumeAsync</c> 完成，
+/// Server 只做权限 + 数据范围 + 调用。
+/// </summary>
+public sealed record ResumeGuaranteeResponse(bool Success, long ApplicationId);
+
+/// <summary>
 /// 经济复核「覆写前收入分项」快照（主表口径：前六项月值、后三项年值）。
 /// </summary>
 public sealed record EconomicReviewIncomeSnapshot(

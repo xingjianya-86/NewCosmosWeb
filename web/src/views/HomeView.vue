@@ -23,6 +23,7 @@ import {
   Warning,
 } from '@element-plus/icons-vue'
 import { getDashboardSummary } from '@/api/dashboard'
+import { getDeathLinkageCount } from '@/api/deathStatement'
 import { getErrorMessage } from '@/api/http'
 import type { DashboardSummary } from '@/types/dashboard'
 
@@ -97,13 +98,30 @@ async function loadDashboard(): Promise<void> {
   }
 }
 
+/* ═══════════════════════════════════════════════════════════════════
+   死亡联动待办计数：GET /api/death-statements/linkage-count → { count }。
+   覆盖全部任务域（高龄停发 / 户主死亡变更 / 成员减员 / 大学生退出 / 追缴结案）。
+   失败按 0 不显示（与服务端口径一致），静默降级不弹错误。
+   ═══════════════════════════════════════════════════════════════════ */
+const deathLinkageCount = ref(0)
+
+async function loadDeathLinkageCount(): Promise<void> {
+  try {
+    deathLinkageCount.value = await getDeathLinkageCount()
+  } catch {
+    deathLinkageCount.value = 0
+  }
+}
+
 onMounted(() => {
   void loadDashboard()
+  void loadDeathLinkageCount()
 })
 
 /* ═══════════════════════════════════════════════════════════════════
    警告横幅区（旧版 MainPage.row1）
-   渐退期 / 普惠高龄 / 大学生毕业接真实计数；死亡申报联动域未迁入 Core，保持隐藏。
+   渐退期 / 普惠高龄 / 大学生毕业接 dashboard 真实计数；
+   死亡联动待办接 linkage-count（Core 已迁入，2026-11 起接线）。
    ═══════════════════════════════════════════════════════════════════ */
 const warnings = computed<WarningBanner[]>(() => {
   const items: WarningBanner[] = []
@@ -141,6 +159,16 @@ const warnings = computed<WarningBanner[]>(() => {
       text: `有 ${collegeGraduating} 位大学生今年6月毕业，毕业后最长择业期半年，请及时前往「低收入人口救助帮扶」更新毕业状态并核查是否需退出最低生活保障`,
       icon: UserFilled,
       to: '/social-assistance',
+    })
+  }
+
+  const deathLinkage = deathLinkageCount.value
+  if (deathLinkage > 0) {
+    items.push({
+      key: 'death-linkage',
+      text: `有 ${deathLinkage} 项死亡联动待办待承接（高龄停发、户主死亡变更、成员减员、大学生退出、追缴结案），请前往「死亡情况说明」处理`,
+      icon: Warning,
+      to: '/archives/death-statements',
     })
   }
 
@@ -385,7 +413,7 @@ function openWarning(banner: WarningBanner): void {
 <template>
   <div class="home">
     <div class="home-main">
-      <!-- 警告横幅区（渐退期 / 高龄待办 / 大学生毕业，计数为 0 时不显示） -->
+      <!-- 警告横幅区（渐退期 / 高龄待办 / 大学生毕业 / 死亡联动待办，计数为 0 时不显示） -->
       <div v-if="warnings.length" class="warnings">
         <button
           v-for="banner in warnings"

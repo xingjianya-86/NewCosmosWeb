@@ -428,6 +428,13 @@ export async function archiveDeathStatement(id: number | string): Promise<void> 
 
 /* ───────────────────────── 联动待办 ───────────────────────── */
 
+/**
+ * 归一化联动待办行。服务端契约（DeathStatementEndpoints.GetLinkageTasksAsync →
+ * Core `DeathLinkageTaskItem`）字段：id / declarationId / deceasedIdCard / deceasedName /
+ * taskDomain / taskDomainName / permissionCode / refApplicationId / refElderlyId /
+ * created_at / death_date_text / death_time_text / death_reason / death_cert_no / is_done。
+ * 别名仅作旧字段兜底，不改变主字段名。
+ */
 function normalizeLinkageTask(value: unknown): DeathStatementLinkageTask | null {
   const raw = asRecord(value)
   if (!raw) return null
@@ -435,30 +442,65 @@ function normalizeLinkageTask(value: unknown): DeathStatementLinkageTask | null 
   const id = toNullableNumber(raw.id)
   if (id === null) return null
 
-  const domain = toText(pick(raw.domain, raw.taskDomain))
+  const domain = toText(pick(raw.taskDomain, raw.domain))
+  const createdAt = pick(raw.createdAt, raw.created_at)
   return {
     id,
-    declarationId: toNumber(raw.declarationId),
-    personName: toText(pick(raw.personName, raw.deceasedName)),
-    idCard: toText(pick(raw.idCard, raw.deceasedIdCard)),
+    declarationId: toNumber(pick(raw.declarationId, raw.declaration_id)),
+    deceasedName: toText(pick(raw.deceasedName, raw.deceased_name, raw.personName)),
+    deceasedIdCard: toText(pick(raw.deceasedIdCard, raw.deceased_id_card, raw.idCard)),
     domain,
-    domainLabel: toText(pick(raw.domainLabel, raw.taskDomainName, domain)),
-    status: toText(pick(raw.status, raw.state)),
-    statusDisplay: toText(pick(raw.statusDisplay, raw.stateText, raw.statusText)),
-    navKey: toText(pick(raw.navKey, raw.navigationKey)) || 'None',
-    createdAt: toText(pick(raw.createdAt, raw.createdAtDisplay)),
+    domainLabel:
+      toText(pick(raw.taskDomainName, raw.task_domain_name, raw.domainLabel, domain)) || domain,
+    permissionCode: toText(pick(raw.permissionCode, raw.permission_code)),
+    refApplicationId: toNullableNumber(
+      pick(raw.refApplicationId, raw.ref_application_id, raw.applicationId),
+    ),
+    refElderlyId: toNullableNumber(pick(raw.refElderlyId, raw.ref_elderly_id)),
+    deathDateText: toText(pick(raw.deathDateText, raw.death_date_text)),
+    deathTimeText: toText(pick(raw.deathTimeText, raw.death_time_text)),
+    deathReason: toText(pick(raw.deathReason, raw.death_reason)),
+    deathCertNo: toText(pick(raw.deathCertNo, raw.death_cert_no, raw.deathCertificateNo)),
+    isDone: toBool(pick(raw.isDone, raw.is_done)),
+    createdAt:
+      createdAt === null || createdAt === undefined || createdAt === '' ? null : toText(createdAt),
   }
 }
 
-/** 当前账号可承接的死亡联动待办（只读列表）。 */
-export async function listDeathLinkageTasks(): Promise<DeathStatementLinkageTask[]> {
+/**
+ * 当前账号可承接的死亡联动待办（只读列表）。
+ *
+ * @param domains 任务域过滤（如 `['ArchiveHead','ArchiveMember']`）；缺省 = 全部域。
+ *                服务端按 `domains=A,B` 逗号串解析，空值即不过滤。
+ */
+export async function listDeathLinkageTasks(
+  domains?: readonly string[],
+): Promise<DeathStatementLinkageTask[]> {
   const data = await apiHttp
-    .get<unknown>('/death-statements/linkage-tasks')
+    .get<unknown>('/death-statements/linkage-tasks', {
+      params:
+        domains && domains.length > 0 ? { domains: domains.join(',') } : undefined,
+    })
     .then((response) => response.data)
 
   return unwrapItems(data)
     .map(normalizeLinkageTask)
     .filter((item): item is DeathStatementLinkageTask => item !== null)
+}
+
+/**
+ * 联动待办计数（GET /api/death-statements/linkage-count → `{ count }`，首页横幅用）。
+ * 服务端业务侧失败已按 0 返回；权限/范围等 HTTP 层失败仍会抛出，
+ * 调用方按「失败按 0 不显示」静默降级，不要弹错误。
+ */
+export async function getDeathLinkageCount(): Promise<number> {
+  const data = await apiHttp
+    .get<unknown>('/death-statements/linkage-count')
+    .then((response) => response.data)
+
+  if (typeof data === 'number') return data
+  const raw = asRecord(data) ?? {}
+  return toNumber(pick(raw.count))
 }
 
 /* ───────────────────────── 文书任务 ───────────────────────── */

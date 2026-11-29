@@ -33,6 +33,10 @@ public static class ChangeManagementEndpoints
         app.MapPost("/api/social-assistance/change-management/{applicationId:long}/household-death", HouseholdDeathAsync);
         app.MapPost("/api/social-assistance/change-management/{applicationId:long}/grace-confirm", GraceConfirmAsync);
         app.MapPost("/api/social-assistance/change-management/{applicationId:long}/verify-stop", VerifyStopAsync);
+        // 恢复保障（核验停止的逆操作）：已停保 → 在保，业务判定在 Core IApplicationStatusService.ResumeAsync。
+        app.MapPost(
+            "/api/social-assistance/change-management/{applicationId:long}/resume",
+            ResumeGuaranteeAsync);
         // 经济复核（Web Review 模式，停旧建新）：旧值快照在表单加载时刻固化，
         // 提交时 New* 由服务端读档案现值，是否停旧建新交 Core ExecuteEconomicReviewAsync 判定。
         app.MapGet(
@@ -504,6 +508,47 @@ public static class ChangeManagementEndpoints
             OperatorName(user),
             applicationId,
             request ?? new VerifyStopRequest(null),
+            ct);
+
+        return result.IsFailure
+            ? MapResult(context, result)
+            : Results.Json(result.Value);
+    }
+
+    /// <summary>
+    /// POST …/resume：恢复保障（已停保档案 → 在保）。与 verify-stop 成对，
+    /// 仅权限 CHANGE_MANAGE + 数据范围两道门，状态机/链守卫/审计交 Core。
+    /// </summary>
+    private static async Task<IResult> ResumeGuaranteeAsync(
+        long applicationId,
+        HttpContext context,
+        INewPermissionService permissions,
+        IDatabaseService database,
+        DataScopeFilterBuilder dataScope,
+        IApplicationStatusService applicationStatus,
+        ILoggerService logger,
+        CancellationToken ct)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.CHANGE_MANAGE, ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        if (context.GetCurrentUser() is not { } user)
+        {
+            return Unauthorized(context);
+        }
+
+        var result = await ChangeManagementCommandService.ResumeGuaranteeAsync(
+            database,
+            dataScope,
+            applicationStatus,
+            logger,
+            user.Id,
+            OperatorName(user),
+            applicationId,
             ct);
 
         return result.IsFailure

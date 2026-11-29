@@ -14,8 +14,8 @@ namespace NewCosmos.Server.Services;
 
 /// <summary>
 /// 保障对象动态管理写编排：
-/// 户主变更 / 成员变更 / 户主死亡 / 渐退确认 / 核验停止。
-/// 业务判定全部交 Core（IChangeService / IGracePeriodService）；本类只做参数校验、
+/// 户主变更 / 成员变更 / 户主死亡 / 渐退确认 / 核验停止 / 恢复保障。
+/// 业务判定全部交 Core（IChangeService / IGracePeriodService / IApplicationStatusService）；本类只做参数校验、
 /// 数据范围与状态闸、成员行落库（成员变更需要先落行再调 Core 重新认定）。
 /// 成员行与 Core 调用在同一环境事务内，任一步失败整体回滚。
 /// </summary>
@@ -669,6 +669,53 @@ public static class ChangeManagementCommandService
         {
             logger.Error($"核验停止异常: ApplicationId={applicationId}, {ex.Message}");
             return Result.Failure<ChangeOperationResultDto>(
+                ErrorCodes.DB_QUERY_ERROR, ex.Message);
+        }
+    }
+
+    // ───────────────────────────── 恢复保障 ─────────────────────────────
+
+    /// <summary>
+    /// 恢复保障：已停保档案 → 在保（Stopped → Approved，清 stop_reason/stop_date，写审计）。
+    /// 与 <see cref="VerifyStopAsync"/> 对称：本方法只做数据范围与异常兜底，
+    /// 状态机校验、停旧建新链守卫、审计与业务日志全在 Core
+    /// <c>IApplicationStatusService.ResumeAsync</c>（唯一权威入口，Server 不重抄）。
+    /// 注意不能复用 <c>LoadChangeableApplicationAsync</c>——它只放行 Approved/Completed，
+    /// 而恢复保障恰恰要求当前为 Stopped。
+    /// </summary>
+    public static async Task<Result<ResumeGuaranteeResponse>> ResumeGuaranteeAsync(
+        IDatabaseService database,
+        DataScopeFilterBuilder dataScope,
+        IApplicationStatusService applicationStatus,
+        ILoggerService logger,
+        int userId,
+        string operatorName,
+        long applicationId,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            var scopeFailure = await EnsureInScopeAsync(
+                database, dataScope, logger, userId, applicationId, ct);
+            if (scopeFailure is not null)
+            {
+                return Result.Failure<ResumeGuaranteeResponse>(
+                    scopeFailure.ErrorCode!, scopeFailure.Message!);
+            }
+
+            var result = await applicationStatus.ResumeAsync(applicationId, operatorName, ct);
+            if (result.IsFailure)
+            {
+                return Result.Failure<ResumeGuaranteeResponse>(
+                    result.ErrorCode!, result.Message!);
+            }
+
+            return Result.Success(new ResumeGuaranteeResponse(true, applicationId));
+        }
+        catch (Exception ex)
+        {
+            logger.Error($"恢复保障异常: ApplicationId={applicationId}, {ex.Message}");
+            return Result.Failure<ResumeGuaranteeResponse>(
                 ErrorCodes.DB_QUERY_ERROR, ex.Message);
         }
     }

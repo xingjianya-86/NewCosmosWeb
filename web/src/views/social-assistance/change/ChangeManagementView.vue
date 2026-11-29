@@ -10,9 +10,12 @@ import {
   listChangeManagement,
   migrateImportedArchive,
   searchImportedArchives,
+  submitResumeGuarantee,
   submitVerifyStop,
 } from '@/api/changeManagement'
+import { listDeathLinkageTasks } from '@/api/deathStatement'
 import { getErrorMessage } from '@/api/http'
+import { getMyPermissions } from '@/api/users'
 import NcCard from '@/components/NcCard.vue'
 import NcPageHeader from '@/components/NcPageHeader.vue'
 import NcStat from '@/components/NcStat.vue'
@@ -24,11 +27,18 @@ import type {
   ChangeManagementListItem,
   ImportedArchiveItem,
 } from '@/types/changeManagement'
+import type { DeathStatementLinkageTask } from '@/types/deathStatement'
 import ChangeDetailPanel from './ChangeDetailPanel.vue'
 import MemberChangeDialog from './MemberChangeDialog.vue'
 import { formatMoney, graceDaysText } from './format'
 
 const LIST_PATH = '/social-assistance/change-management'
+
+/**
+ * 死亡待变更只承接户主 / 成员两域（同桌面 ChangeViewModel.LoadDeathChangeTasksAsync）：
+ * 户主 → 户主死亡变更页；成员 → 本页载入档案走既有减员。
+ */
+const DEATH_CHANGE_DOMAINS: readonly string[] = ['ArchiveHead', 'ArchiveMember']
 
 const router = useRouter()
 const isNarrow = useMediaQuery('(max-width: 1080px)')
@@ -62,6 +72,9 @@ const historyLoading = ref(false)
 const detailDrawerVisible = ref(false)
 const memberDialogVisible = ref(false)
 const actionBusy = ref(false)
+
+// ── 死亡变更待办（死亡联动待办 ArchiveHead/ArchiveMember 承接面，对齐桌面 ChangePage 任务卡片） ──
+const deathTasks = ref<DeathStatementLinkageTask[]>([])
 
 let requestTicket = 0
 let detailTicket = 0
@@ -139,6 +152,44 @@ const emptyDescription = computed(() => {
 const canOpenMemberDialog = computed(
   () => Boolean(detail.value && filters.value && detail.value.canManage && detail.value.canChangeMember),
 )
+
+const deathTaskTitle = computed(() => `死亡变更（${deathTasks.value.length} 项）`)
+
+/**
+ * 加载死亡待变更任务（桌面 ChangeViewModel.LoadDeathChangeTasksAsync 同口径）：
+ * 无 CHANGE_MANAGE → 区块隐藏；加载失败/无权限一律静默降级为不显示
+ * （与服务端 linkage-count「失败按 0 不显示」一致，不弹错误打扰经办人）。
+ */
+async function loadDeathChangeTasks(): Promise<void> {
+  deathTasks.value = []
+  try {
+    const mine = await getMyPermissions()
+    const canManage =
+      Boolean(mine.isSuperAdmin) || (mine.permissions ?? []).includes('CHANGE_MANAGE')
+    if (!canManage) return
+
+    const tasks = await listDeathLinkageTasks(DEATH_CHANGE_DOMAINS)
+    deathTasks.value = tasks.filter((task) => !task.isDone)
+  } catch {
+    deathTasks.value = []
+  }
+}
+
+/** 去办理：户主 → 户主死亡变更页；成员 → 本页载入该档案走既有减员流程。 */
+function handleDeathChange(task: DeathStatementLinkageTask): void {
+  if (!task.refApplicationId) {
+    ElMessage.warning('任务缺少关联档案ID，请到死亡情况说明页处理。')
+    return
+  }
+
+  if (task.domain === 'ArchiveHead') {
+    void router.push(`${LIST_PATH}/death/${task.refApplicationId}`)
+    return
+  }
+
+  if (isNarrow.value) detailDrawerVisible.value = true
+  void loadDetail(task.refApplicationId)
+}
 
 function rowClassName({ row }: { row: DisplayRow }): string {
   return !row.isImported && row.applicationId > 0 && row.applicationId === selectedId.value
@@ -444,6 +495,47 @@ async function handleVerifyStop(): Promise<void> {
   }
 }
 
+/** 恢复保障：核验停止的逆操作，仅对已停保档案开放（面板按钮已按 isStopped 门控）。 */
+async function handleResumeGuarantee(): Promise<void> {
+  const current = requireDetail()
+  if (!current) return
+
+  if (!current.isStopped) {
+    ElMessage.warning('该档案当前非已停保状态，无需恢复保障')
+    return
+  }
+
+  try {
+    await ElMessageBox.confirm(
+      '确定将该档案恢复为在保？恢复后可继续办理变更业务。',
+      '恢复保障',
+      {
+        type: 'warning',
+        confirmButtonText: '确定',
+        cancelButtonText: '取消',
+      },
+    )
+  } catch {
+    return
+  }
+
+  actionBusy.value = true
+  try {
+    await submitResumeGuarantee(current.applicationId)
+    ElMessage.success('恢复保障成功，档案已恢复为在保，可继续办理变更业务。')
+    // 与核验停止不同：恢复后档案重新回到在享列表，详情保持打开并刷新状态徽标
+    await load()
+    const id = selectedId.value
+    if (id) {
+      await loadDetail(id)
+    }
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '恢复保障失败'))
+  } finally {
+    actionBusy.value = false
+  }
+}
+
 async function handleMemberChangeSuccess(): Promise<void> {
   await load()
   const id = selectedId.value
@@ -463,7 +555,14 @@ function handleMemberDialogVisibility(value: boolean): void {
 onMounted(() => {
   void loadFilters()
   void load()
+  void loadDeathChangeTasks()
 })
+
+/** 刷新：列表与死亡待变更任务一起重取。 */
+function handleRefresh(): void {
+  void load()
+  void loadDeathChangeTasks()
+}
 </script>
 
 <template>
@@ -474,7 +573,7 @@ onMounted(() => {
       kicker="低收入人口救助帮扶 · 动态管理"
     >
       <template #actions>
-        <el-button :icon="Refresh" :loading="loading" @click="load()">刷新</el-button>
+        <el-button :icon="Refresh" :loading="loading" @click="handleRefresh()">刷新</el-button>
       </template>
     </NcPageHeader>
 
@@ -484,6 +583,33 @@ onMounted(() => {
       <NcStat label="本页渐退期户" :value="pageGraceCount" tone="amber" compact />
       <NcStat label="当前页" :value="`${page} / ${displayTotalPages}`" tone="seal" compact />
     </div>
+
+    <!-- 死亡变更待办（对齐桌面 ChangePage 任务卡片）：无任务 / 无 CHANGE_MANAGE / 加载失败均不显示 -->
+    <NcCard
+      v-if="deathTasks.length > 0"
+      class="death-task-card"
+      :title="deathTaskTitle"
+      subtitle="户主→死亡变更；成员→本页减员"
+    >
+      <ul class="death-task-list">
+        <li v-for="task in deathTasks" :key="task.id" class="death-task">
+          <div class="death-task__main">
+            <strong>死者：{{ task.deceasedName || '—' }}</strong>
+            <span class="death-task__domain">{{ task.domainLabel || task.domain }}</span>
+            <small class="death-task__id">{{ task.deceasedIdCard || '—' }}</small>
+          </div>
+          <el-button
+            size="small"
+            type="primary"
+            plain
+            :disabled="actionBusy"
+            @click="handleDeathChange(task)"
+          >
+            去处理
+          </el-button>
+        </li>
+      </ul>
+    </NcCard>
 
     <NcCard padding="none" class="filter-card">
       <form class="filter-bar" @submit.prevent="handleSearch">
@@ -802,6 +928,7 @@ onMounted(() => {
             @household-death="goHouseholdDeath"
             @grace-confirm="goGraceConfirm"
             @verify-stop="handleVerifyStop"
+            @resume-guarantee="handleResumeGuarantee"
             @close="closeDetail"
           />
           <el-empty v-else :image-size="60" description="选择左侧一户查看成员、分类、保障金与本月办理情况" />
@@ -837,6 +964,7 @@ onMounted(() => {
         @household-death="goHouseholdDeath"
         @grace-confirm="goGraceConfirm"
         @verify-stop="handleVerifyStop"
+        @resume-guarantee="handleResumeGuarantee"
         @close="detailDrawerVisible = false"
       />
     </el-drawer>
@@ -873,6 +1001,62 @@ onMounted(() => {
 
 .imported-error {
   margin-bottom: 10px;
+}
+
+/* ── 死亡变更待办卡片（桌面 ChangePage 任务卡同构） ───────────── */
+.death-task-card :deep(.nc-card__body) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.death-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.death-task {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--nc-line-faint);
+  background-color: var(--nc-paper-soft);
+}
+
+.death-task__main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.death-task__main strong {
+  color: var(--nc-ink);
+  font-size: var(--nc-text-sm);
+  font-weight: 600;
+}
+
+.death-task__domain {
+  color: var(--nc-seal);
+  font-size: var(--nc-text-xs);
+  font-weight: 600;
+}
+
+.death-task__id {
+  color: var(--nc-muted);
+  font-family: var(--nc-font-mono);
+  font-size: 10px;
+}
+
+.death-task .el-button {
+  flex: none;
 }
 
 .status.is-pending {
