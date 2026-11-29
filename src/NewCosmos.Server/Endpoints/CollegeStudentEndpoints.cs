@@ -329,9 +329,12 @@ public static class CollegeStudentEndpoints
 
     private static EligibleCollegeMemberDto MapMember(FamilyMember member)
     {
-        var gender = string.IsNullOrWhiteSpace(member.Gender)
-            ? IdCardValidator.ExtractGender(member.IdCard) ?? string.Empty
-            : member.Gender;
+        // 性别落库多为男/女，历史数据混有 Male/Female；统一走 DictValueMapper（唯一换算点），
+        // 否则「性别/年龄」列会把裸码拼进 genderAgeDisplay 直接渲染。
+        var gender = DictValueMapper.ToFormGender(
+            string.IsNullOrWhiteSpace(member.Gender)
+                ? IdCardValidator.ExtractGender(member.IdCard)
+                : member.Gender);
         var age = member.Age ?? IdCardValidator.ExtractAgeBasic(member.IdCard);
         var genderAgeDisplay = string.IsNullOrWhiteSpace(member.GenderAgeDisplay)
             ? (age.HasValue ? $"{gender} {age.Value}岁".Trim() : gender)
@@ -348,7 +351,8 @@ public static class CollegeStudentEndpoints
             member.HouseholdHeadName ?? string.Empty,
             member.Phone ?? string.Empty,
             member.HomeLocationDisplay ?? string.Empty,
-            genderAgeDisplay);
+            genderAgeDisplay,
+            MemberCategoryHelper.ToDisplay(member.MemberCategory));
     }
 
     private static string? TrimOrNull(string? value)

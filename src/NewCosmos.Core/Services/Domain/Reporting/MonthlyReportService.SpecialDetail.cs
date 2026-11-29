@@ -146,11 +146,19 @@ public partial class MonthlyReportService
                     LogWarn($"分类施保增发快照 members_json 解析失败: Year={year} Month={month} Applicant={DataMasker.MaskIdCard(s.ApplicantIdCard ?? string.Empty)}");
                 }
             }
+
+            // 历史快照的 members_json 写入时性别未过换算（Male/Female 裸码），读取时补一次幂等换算
+            foreach (var m in members)
+            {
+                m.Gender = MapGender(m.Gender ?? "");
+            }
+
             rows.Add(new MonthlyClassifiedAddRow
             {
                 Classification = s.Category ?? "",
                 ApplicantName = s.ApplicantName ?? "",
-                ApplicantGender = s.ApplicantGender ?? "",
+                // 历史快照可能存的是裸码（Male/Female），读取时再过一遍幂等换算
+                ApplicantGender = MapGender(s.ApplicantGender ?? ""),
                 ApplicantBirthDate = s.ApplicantBirthDate ?? "",
                 Nationality = s.Nationality ?? "",
                 HealthStatus = s.HealthStatus ?? "",
@@ -272,7 +280,7 @@ public partial class MonthlyReportService
             var row = new MonthlyClassifiedAddRow
             {
                 ApplicantName = group.First().ApplicantName ?? "",
-                ApplicantGender = head.Gender ?? "",
+                ApplicantGender = MapGender(head.Gender ?? ""),
                 ApplicantBirthDate = FormatChineseDate(head.BirthDate),
                 Nationality = MapEthnicity(head.Ethnicity ?? ""),
                 HealthStatus = MapHealthStatus(head.HealthStatus ?? ""),
@@ -290,7 +298,7 @@ public partial class MonthlyReportService
                               .Select(m => new MonthlyClassifiedMember
                 {
                     Name = m.MemberName ?? "",
-                    Gender = m.Gender ?? "",
+                    Gender = MapGender(m.Gender ?? ""),
                     BirthDate = FormatChineseDate(m.BirthDate),
                     Relation = MapFamilyRelationship(m.Relationship ?? ""),
                     Health = MapHealthStatus(m.HealthStatus ?? ""),
@@ -305,50 +313,18 @@ public partial class MonthlyReportService
     }
 
     /// <summary>
-    /// 民族码 → 中文（与 nc_dict_items Ethnicities 字典一致；未知回退原值）
+    /// 民族码 → 中文（收口到 DictValueMapper.ToFormEthnicity，禁止本地 switch 副本；未知回退原值）
     /// </summary>
     private static string MapEthnicity(string code)
-        => code switch
-        {
-            "Han" => "汉族",
-            "Mongol" => "蒙古族",
-            "Hui" => "回族",
-            "Tibetan" => "藏族",
-            "Uyghur" => "维吾尔族",
-            "Miao" => "苗族",
-            "Yi" => "彝族",
-            "Zhuang" => "壮族",
-            "Bouyei" => "布依族",
-            "Korean" => "朝鲜族",
-            "Manchu" => "满族",
-            "Dong" => "侗族",
-            "Yao" => "瑶族",
-            "Bai" => "白族",
-            "Tujia" => "土家族",
-            "Hani" => "哈尼族",
-            "Dai" => "傣族",
-            "Li" => "黎族",
-            "Other" => "其他",
-            _ => code
-        };
+        => DictValueMapper.ToFormEthnicity(code);
 
     /// <summary>
-    /// 与户主关系码 → 中文（与 nc_dict_items FamilyRelationships 字典一致；未知回退原值）
+    /// 与户主关系码 → 中文（收口到 DictValueMapper.ToFormRelationship，禁止本地 switch 副本）。
+    /// 与旧本地 switch 的唯一差异：未知**纯 ASCII** 代码旧版原样回显（会把英文 key 漏进月报），
+    /// 收口后统一退化为「其他」；未知中文历史值仍原样保留。
     /// </summary>
     private static string MapFamilyRelationship(string code)
-        => code switch
-        {
-            "Head" => "本人/户主",
-            "Spouse" => "配偶",
-            "Son" => "子/婿",
-            "Daughter" => "女/媳",
-            "Grandchild" => "孙子女/外孙子女",
-            "Parent" => "父母/岳父母/公婆",
-            "Grandparent" => "祖父母/外祖父母",
-            "Sibling" => "兄弟姐妹",
-            "Other" => "其他",
-            _ => code
-        };
+        => DictValueMapper.ToFormRelationship(code);
 
     /// <summary>
     /// 成员排序权重（户主之后：配偶→子女→父母→祖辈→孙辈→兄弟姐妹→其他）
@@ -876,7 +852,7 @@ public partial class MonthlyReportService
                 Name = r.ApplicantName ?? "",
                 IdCard = r.ApplicantIdCard ?? "",
                 Age = r.Age?.ToString() ?? "",
-                Gender = r.Gender ?? "",
+                Gender = MapGender(r.Gender ?? ""),
                 FamilySize = r.FamilySize?.ToString() ?? "",
                 Address = r.FamilyAddress ?? "",
                 // 个人类别用缩写（最低生活保障家庭→低保 等）

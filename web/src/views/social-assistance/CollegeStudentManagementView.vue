@@ -567,7 +567,7 @@ onMounted(() => {
                   <div class="person-cell">
                     <strong>{{ row.name || '—' }}</strong>
                     <span v-if="row.memberCategory" class="chip chip--info">
-                      {{ row.memberCategory }}
+                      {{ row.memberCategoryText || row.memberCategory }}
                     </span>
                   </div>
                 </template>
@@ -624,7 +624,7 @@ onMounted(() => {
                   <div class="card-person">
                     <strong>{{ member.name || '—' }}</strong>
                     <span v-if="member.memberCategory" class="chip chip--info">
-                      {{ member.memberCategory }}
+                      {{ member.memberCategoryText || member.memberCategory }}
                     </span>
                   </div>
                   <el-button size="small" type="primary" @click="openCreate(member)">

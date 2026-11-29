@@ -10,6 +10,31 @@
 
 ### 新增
 
+- **批次C：英文裸字典 key 系统性清理**（审计表 A 逐条复核后修，含 3 处审计没发现的）：
+  - **大学生可关联成员**：`EligibleCollegeMemberDto` 补 `MemberCategoryText`（Core `MemberCategoryHelper.ToDisplay`）；
+    顺带修 `genderAgeDisplay` 由裸 `member.Gender` 拼出 `Male 20岁` 的问题（过 `DictValueMapper.ToFormGender`）。
+  - **近亲属备案**：`NearRelativeLinkDto` 补 `GenderText`（唯一投影点 `ToDto` 填充）。
+    可编辑输入框 `v-model="row.gender"` **故意不动** —— 绑原值才不会把中文写回库。
+  - **申请详情 / 导入库详情**：`ApplicationDetailDto` 的 `HukouType/Gender/Ethnicity/ApplicationReason`
+    与成员 `Gender` **出口就地转中文**（与既有 `Relation/HealthStatus/EmploymentStatus` 同法）——
+    不加 `*Text` 是因为该 DTO 唯一前端消费方在 `views/applications/**`，加了字段前端不改照样露 key。
+    导入库详情源 DTO 在 Core 禁改文件里，换算统一进新建的 `Core/Helpers/DictImportedFamilyDetail.Normalize`，
+    两个展示出口（`GET /archives/imported`、导入库证明文书）共用一处。
+  - **银行流水**：`BankFlowRecordDto` 补 `RelationshipText`（关系来自 Excel 原文，可能落着 key）。
+  - **月报**：新增 `MapGender` 应用到 6 个赋值点；`MapMaritalStatus/MapHukouType/MapApplicationReason/
+    MapEthnicity/MapFamilyRelationship` 5 个本地 switch **全部收口为委托 `DictValueMapper`**（消除副本）；
+    历史快照 `members_json` 反序列化后逐成员补幂等性别换算。
+  - **换算点盘点（4 份副本，比审计说的 2 份多）**：A `DictValueMapper`↔`DictDisplayHelper` **不合并**
+    （后者「字典缓存→内置兜底→原样」三级，字典标签可被用户改是它存在的理由），改为注释互指 +
+    新增 `DictDisplayHelperTests` 的**一致性锁点**（两路径一旦漂移即红）；B 月报 5 个 switch **已合并**；
+    C `asset-verification/format.ts` 前端第 3 份词表、D `ElderlyCertificationReportService.FormatGender`
+    第 4 份性别 switch —— **遗留单独排期**（改 C 要动 assetVerification 契约，改 D 要给 `ToFormGender`
+    加 `1/2` 别名影响全部调用点）。
+  - 迁移 `015_dict_key_display_cleanup.sql`：性别 `Male/Female→男/女`（3 行）、临时救助
+    `hukou_type Rural/Urban→农村/城镇`（1 行，读取方双词表兼容、判定等价）。
+    **审计报的「关系列中文残留 37 行」经复核不成立**（全量含软删只有 Head/空/Son/Daughter/Spouse，
+    中文 0 行），① 段只保留 008 同款机械兜底；原方案里按 `is_applicant` 分流的
+    「共同生活成员→Head/Other」**语义判断已裁掉**（目标数据 0 行、业务判断无从验证）。
 - **家庭信息修正 / 编辑家庭信息：成员增减接管链**（放开 Step2 增删成员的前置）：
   桌面 `TryTakeOverMemberChangeAsync`（`ValidationAndSubmit.cs:1057-1138`）在普通保存前按**身份证集合**
   比对名册，检出增员/减员/身份类型变更就弹确认、改走 `ExecuteMemberChangeSaveAsync`（停旧建新 + 写变更记录），

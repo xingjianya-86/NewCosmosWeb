@@ -44,6 +44,8 @@ export interface EligibleCollegeMember {
   phone: string
   homeLocationDisplay: string
   genderAgeDisplay: string
+  /** 成员分类中文显示名（服务端 MemberCategoryHelper.ToDisplay）；展示优先取它。 */
+  memberCategoryText?: string
 }
 
 export interface CollegeStudentFormRequest {

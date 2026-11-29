@@ -269,9 +269,13 @@ public static class ArchiveEndpoints
         };
 
         var result = await importedArchives.GetImportedFamilyDetailAsync(item, ct);
-        return result.IsFailure
-            ? MapResult(context, result)
-            : Results.Json(result.Value);
+        if (result.IsFailure || result.Value is null)
+        {
+            return MapResult(context, result);
+        }
+
+        // 展示出口统一归一（item_key → item_value），换算只在 Core DictValueMapper。
+        return Results.Json(DictImportedFamilyDetail.Normalize(result.Value));
     }
 
     // ───────────────────────────── 证明模板 / 单位模板 ─────────────────────────────

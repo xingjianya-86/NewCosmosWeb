@@ -323,7 +323,11 @@ onMounted(() => {
               <span class="id-card">{{ row.idCard || '—' }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="relationship" label="关系" width="86" show-overflow-tooltip />
+          <el-table-column label="关系" width="86" show-overflow-tooltip>
+            <template #default="{ row }">
+              {{ row.relationshipText || row.relationship || '—' }}
+            </template>
+          </el-table-column>
           <el-table-column label="合计余额(元)" width="128" align="right">
             <template #default="{ row }">
               <span class="flow-amount">
@@ -387,7 +391,7 @@ onMounted(() => {
             <dl class="flow-card__meta">
               <div>
                 <dt>关系</dt>
-                <dd>{{ row.relationship || '—' }}</dd>
+                <dd>{{ row.relationshipText || row.relationship || '—' }}</dd>
               </div>
               <div>
                 <dt>合计余额(元)</dt>

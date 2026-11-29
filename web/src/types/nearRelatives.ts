@@ -52,6 +52,8 @@ export interface NearRelativeLinkInput {
 
 export interface NearRelativeLink extends NearRelativeLinkInput {
   staffId: number
+  /** 性别中文显示名（服务端 DictValueMapper.ToFormGender）；展示优先取它。 */
+  genderText?: string
 }
 
 /** 单条备案详情（工作人员 + 对象明细）。 */

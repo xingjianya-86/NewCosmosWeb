@@ -29,6 +29,8 @@ public sealed record CollegeStudentListItemDto(
 /// <summary>
 /// 可关联的 18-23 周岁家庭成员（未建立大学生档案）。
 /// 户主、所在、联系方式由 Core 的 SearchEligibleMembersAsync 统一装配。
+/// MemberCategoryText = MemberCategoryHelper.ToDisplay（Core 唯一换算点），
+/// 服务端出中文、前端只做 <c>memberCategoryText || memberCategory</c> 展示。
 /// </summary>
 public sealed record EligibleCollegeMemberDto(
     long Id,
@@ -41,7 +43,8 @@ public sealed record EligibleCollegeMemberDto(
     string HouseholdHeadName,
     string Phone,
     string HomeLocationDisplay,
-    string GenderAgeDisplay);
+    string GenderAgeDisplay,
+    string MemberCategoryText = "");
 
 /// <summary>
 /// 新增/编辑大学生档案请求。

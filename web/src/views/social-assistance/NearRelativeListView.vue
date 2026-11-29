@@ -106,7 +106,7 @@ function linkFields(link: NearRelativeLink): DetailField[] {
     { label: '与工作人员关系', value: link.relation || '—' },
     { label: '姓名', value: link.name || '—' },
     { label: '身份证号', value: maskIdCard(link.idCard) },
-    { label: '性别', value: link.gender || '—' },
+    { label: '性别', value: link.genderText || link.gender || '—' },
     { label: '出生年月', value: link.birthDate || '—' },
     { label: '户籍地址', value: link.hukouAddress || '—' },
     { label: '居住地址', value: link.residenceAddress || '—' },

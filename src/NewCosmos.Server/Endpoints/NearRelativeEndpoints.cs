@@ -1,4 +1,5 @@
 using NewCosmos.Constants;
+using NewCosmos.Helpers;
 using NewCosmos.Models.Entities;
 using NewCosmos.Models.Results;
 using NewCosmos.Server.Contracts;
@@ -420,7 +421,8 @@ public static class NearRelativeEndpoints
             link.EconomyInvestigate,
             link.TownOpinion,
             link.DynamicRecord,
-            link.SortOrder);
+            link.SortOrder,
+            DictValueMapper.ToFormGender(link.Gender));
 
     // ───────────────────────────── 通用 ─────────────────────────────
 

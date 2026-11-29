@@ -333,18 +333,10 @@ public partial class MonthlyReportService : BaseService, IMonthlyReportService
     }
 
     /// <summary>
-    /// 婚姻状况码 → 中文（与 nc_dict_items MaritalStatuses 字典一致）
+    /// 婚姻状况码 → 中文（收口到 DictValueMapper.ToFormMaritalStatus，禁止本地 switch 副本）
     /// </summary>
     private static string MapMaritalStatus(string code)
-        => code switch
-        {
-            "Widowed" => "丧偶",
-            "Single" => "未婚",
-            "Married" => "已婚",
-            "Divorced" => "离婚",
-            "Other" => "其他",
-            _ => code
-        };
+        => DictValueMapper.ToFormMaritalStatus(code);
 
     /// <summary>
     /// 健康状况码 → 中文（收口到 DictDisplayHelper.GetHealthStatusDisplay，
@@ -352,6 +344,13 @@ public partial class MonthlyReportService : BaseService, IMonthlyReportService
     /// </summary>
     private static string MapHealthStatus(string code)
         => DictDisplayHelper.GetHealthStatusDisplay(code);
+
+    /// <summary>
+    /// 性别码 → 中文（落库多为男/女，历史数据混有 Male/Female；收口到 DictValueMapper.ToFormGender）。
+    /// 月报「性别」列是给人看的，禁止直传裸码。
+    /// </summary>
+    private static string MapGender(string code)
+        => DictValueMapper.ToFormGender(code);
 
     /// <summary>
     /// 分类施保类型（重病/重残/高龄/未成年，去重顿号连接；与 ClassificationService.CalculateClassifiedSubsidyAsync 的 Types 口径一致）。
@@ -604,7 +603,7 @@ public partial class MonthlyReportService : BaseService, IMonthlyReportService
                 AuditDate = item.ApprovalAt?.ToString("yyyy-MM-dd") ?? "",
                 Name = item.ApplicantName ?? "",
                 IdCard = item.ApplicantIdCard ?? "",
-                Gender = item.Gender ?? "",
+                Gender = MapGender(item.Gender ?? ""),
                 Address = JoinFullAddress(item.District, item.Town, item.Community, item.Address),
                 Town = item.Town ?? "",
                 Community = item.Community ?? "",
@@ -828,28 +827,13 @@ public partial class MonthlyReportService : BaseService, IMonthlyReportService
         return Result.Success(map);
     }
 
-    /// <summary>户口类型码→显示名（家庭情况说明用）</summary>
-    private static string MapHukouType(string code) => code switch
-    {
-        "Rural" => "农村户口",
-        "Urban" => "城市户口",
-        _ => code
-    };
+    /// <summary>户口类型码→显示名（家庭情况说明用；收口到 DictValueMapper.ToFormHukouType）</summary>
+    private static string MapHukouType(string code)
+        => DictValueMapper.ToFormHukouType(code);
 
-    /// <summary>申请原因码→字典显示名（家庭情况说明"因…导致"一句用）</summary>
-    private static string MapApplicationReason(string code) => code switch
-    {
-        "Illness" => "因病",
-        "Disaster" => "因灾",
-        "Disability" => "因残",
-        "Education" => "因学",
-        "LowIncome" => "收入低",
-        "Unemployment" => "失业",
-        "LandLoss" => "失地",
-        "Accident" => "因意外事故",
-        "Other" => "其他",
-        _ => code
-    };
+    /// <summary>申请原因码→字典显示名（家庭情况说明"因…导致"一句用；收口到 DictValueMapper.ToFormApplicationReason）</summary>
+    private static string MapApplicationReason(string code)
+        => DictValueMapper.ToFormApplicationReason(code);
 
     public async Task<Result<List<MonthlyStoppedRow>>> GetStoppedRowsAsync(int year, int month, string town, string? category = null, CancellationToken ct = default)
     {

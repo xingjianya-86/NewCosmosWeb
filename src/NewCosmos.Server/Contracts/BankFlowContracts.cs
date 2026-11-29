@@ -33,7 +33,8 @@ public sealed record BankFlowRecordDto(
     string TotalBalanceDisplay,
     string MaxFlowAmountDisplay,
     string MachineryPowerDisplay,
-    string IdCardValidDisplay);
+    string IdCardValidDisplay,
+    string RelationshipText = "");
 
 /// <summary>核对记录分页响应（page 从 1 开始）。</summary>
 public sealed record BankFlowRecordListResponse(

@@ -28,6 +28,8 @@ export interface BankFlowRecord {
   maxFlowAmountDisplay: string
   machineryPowerDisplay: string
   idCardValidDisplay: string
+  /** 关系中文显示名（服务端 DictValueMapper.ToFormRelationship）；展示优先取它。 */
+  relationshipText?: string
 }
 
 export interface BankFlowRecordPage {

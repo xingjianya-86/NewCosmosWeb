@@ -268,7 +268,8 @@ public sealed class ApplicationQueryService(IDatabaseService database)
                 member.Name ?? string.Empty,
                 member.IdCard ?? string.Empty,
                 DictValueMapper.ToFormRelationship(member.RelationshipToHead),
-                member.Gender ?? string.Empty,
+                // 性别落库多为男/女，历史数据混有 Male/Female；详情输出统一转中文，避免回显英文。
+                DictValueMapper.ToFormGender(member.Gender),
                 birthDate,
                 CalculateAge(birthDate),
                 // 身体状况/就业状况落库为 Core key，详情输出统一转中文，避免回显英文。
@@ -286,9 +287,12 @@ public sealed class ApplicationQueryService(IDatabaseService database)
             detail.ApplicantName ?? string.Empty,
             detail.ApplicantIdCard ?? string.Empty,
             detail.ApplicantPhone ?? string.Empty,
-            detail.HukouType ?? string.Empty,
-            detail.Gender ?? string.Empty,
-            detail.Ethnicity ?? string.Empty,
+            // 字典类字段（户口性质/性别/民族/申请原因）落库为 item_key，
+            // 详情 DTO只读展示（唯一消费方 GET /applications/{id} → 申请详情页），
+            // 与同记录的 Relation/HealthStatus/EmploymentStatus 一致：出口就地转中文。
+            DictValueMapper.ToFormHukouType(detail.HukouType),
+            DictValueMapper.ToFormGender(detail.Gender),
+            DictValueMapper.ToFormEthnicity(detail.Ethnicity),
             detail.HukouAddress ?? string.Empty,
             detail.TownId,
             detail.VillageId,
@@ -302,7 +306,7 @@ public sealed class ApplicationQueryService(IDatabaseService database)
             detail.TotalFamilyIncome,
             detail.PerCapitaIncome,
             detail.HouseholdMonthlyGuaranteeAmount,
-            detail.ApplicationReason ?? string.Empty,
+            DictValueMapper.ToFormApplicationReason(detail.ApplicationReason),
             detail.ApplicationReasonDetail ?? string.Empty,
             detail.SubmitAt,
             detail.CreatedAt ?? DateTime.MinValue,

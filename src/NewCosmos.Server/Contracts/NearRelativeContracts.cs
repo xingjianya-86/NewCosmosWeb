@@ -17,7 +17,11 @@ public sealed record NearRelativeStaffDto(
     DateTime? CreatedAt,
     DateTime? UpdatedAt);
 
-/// <summary>救助对象明细行；档案来源字段由服务端按申请档案回填。</summary>
+/// <summary>
+/// 救助对象明细行；档案来源字段由服务端按申请档案回填。
+/// GenderText = DictValueMapper.ToFormGender(Gender)（服务端生成），前端展示用
+/// <c>genderText || gender</c>，禁止直渲染裸 gender。
+/// </summary>
 public sealed record NearRelativeLinkDto(
     long Id,
     long StaffId,
@@ -42,7 +46,8 @@ public sealed record NearRelativeLinkDto(
     string EconomyInvestigate,
     string TownOpinion,
     string DynamicRecord,
-    int SortOrder);
+    int SortOrder,
+    string GenderText = "");
 
 /// <summary>完整备案（详情 / 保存后回读）。</summary>
 public sealed record NearRelativeEntryDto(

@@ -121,6 +121,9 @@ public sealed class ArchiveProofDataService(
                 ErrorCodes.RECORD_NOT_FOUND, "导入库家庭记录不存在或已被清理");
         }
 
+        // 文书是给人看的：导入库详情里的字典 item_key 先归一成中文（唯一换算点在 Core）。
+        DictImportedFamilyDetail.Normalize(detail);
+
         var classification = string.IsNullOrEmpty(detail.DerivedClassificationCode)
             ? detail.SourceDisplay
             : ResolveClassification(detail.DerivedClassificationCode);

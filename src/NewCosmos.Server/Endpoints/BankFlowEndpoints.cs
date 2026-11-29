@@ -1,4 +1,5 @@
 using NewCosmos.Constants;
+using NewCosmos.Helpers;
 using NewCosmos.Models.Entities;
 using NewCosmos.Server.Contracts;
 using NewCosmos.Server.Infrastructure;
@@ -163,5 +164,7 @@ public static class BankFlowEndpoints
             record.TotalBalanceDisplay,
             record.MaxFlowAmountDisplay,
             record.MachineryPowerDisplay,
-            record.IdCardValidDisplay);
+            record.IdCardValidDisplay,
+            // 关系列来自 Excel 原文，可能落着字典 key（Head/Son…）；展示统一过唯一换算点。
+            DictValueMapper.ToFormRelationship(record.Relationship));
 }
