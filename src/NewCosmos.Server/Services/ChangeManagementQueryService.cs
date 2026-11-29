@@ -904,12 +904,20 @@ public static class ChangeManagementQueryService
             return result;
         }
 
+        // ⚠️ 必须用 new object[] 包一层，不能直接传 categories.ToArray()。
+        // IDatabaseService 的签名是 `params object?[]? parameters`，而 C# 对 params 会**先试常规形式**：
+        // string[] 能经数组协变隐式转成 object[]，于是整个数组被当成「参数数组本身」，
+        // $1 拿到的是标量字符串 → `category = ANY('EducationLevels')` →
+        // PostgreSQL 42809「op ANY/ALL (array) requires array on right side」→
+        // 字典整份加载失败 → Display() 回退裸 key，页面上全是英文枚举值
+        //（生产日志 20261126~1129 共 21 条该告警）。
+        // 对照：int[]/long[] 因值类型无数组协变、走展开形式，反而正常；List<T> 同理。
         var query = await database.QueryAsync<ChangeDictRow>(
             "SELECT category, item_key, item_value, sort_order FROM nc_dict_items " +
             "WHERE category = ANY($1) AND is_active " +
             "ORDER BY category, sort_order, id LIMIT 500",
             ct,
-            categories.ToArray());
+            new object[] { categories.ToArray() });
         if (query.IsFailure)
         {
             logger.Warn($"动态管理字典读取失败，按原码展示: {query.ErrorCode} {query.Message}");

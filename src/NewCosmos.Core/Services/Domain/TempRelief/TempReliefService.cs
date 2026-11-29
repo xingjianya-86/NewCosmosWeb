@@ -117,7 +117,11 @@ public class TempReliefService : BaseService, ITempReliefService
         const string sql = @"SELECT DISTINCT applicant_id_card
                              FROM nc_biz_applications
                              WHERE applicant_id_card = ANY($1) AND deleted_at IS NULL";
-        var result = await _db.QueryAsync<string>(sql, ct, ledgerIdCards);
+        // ⚠️ 必须 new object[] 包一层：ledgerIdCards 是 string[]，C# 对 `params object?[]?`
+        // 会先试常规形式，string[] 经数组协变隐式转成 object[] → 整个数组变成「参数数组本身」，
+        // $1 拿到标量字符串 → `applicant_id_card = ANY('...')` → PostgreSQL 42809。
+        // （值类型数组 long[]/int[] 无此协变、List<T> 也无，反而正常——所以这个坑只咬 string[]。）
+        var result = await _db.QueryAsync<string>(sql, ct, new object[] { ledgerIdCards });
         if (result.IsFailure)
             return Result.Failure<List<string>>(result.ErrorCode!, result.Message!);
         return Result.Success(result.Value ?? new List<string>());

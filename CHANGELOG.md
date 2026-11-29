@@ -53,6 +53,19 @@
 
 ### 修复
 
+- **动态管理详情显示英文枚举 key（`Head` / `SevereIllnessAndDisability`）——根因是 `params` 数组协变（P0）**：
+  `ChangeManagementQueryService.LoadDictionariesAsync` 的 `WHERE category = ANY($1)` 配 `categories.ToArray()`。
+  `IDatabaseService` 签名是 `params object?[]? parameters`，C# 对 params **先试常规形式**：`string[]` 能经数组协变
+  隐式转成 `object[]`，于是整个数组被当成「参数数组本身」，`$1` 只拿到首个元素 →
+  PostgreSQL `42809 op ANY/ALL (array) requires array on right side` → **字典整份加载失败**，
+  `Display()` 回退裸 key，页面上所有枚举字段全露英文。生产日志 11-26~11-29 共 21 条该 WRN，一直没人注意。
+  - 修①：`LoadDictionariesAsync` 改传 `new object[] { categories.ToArray() }`（仓库既有惯例，
+    `SeedMergeService`/`RegionService`/`NewPermissionService` 等处都有同款注释，这处是漏网的）。
+  - 修②：`TempReliefService.LoadFiledApplicantIdCardsAsync` 同型隐患（`ledgerIdCards` 也是 `string[]`）一并包一层。
+  - 修③：**在 `PostgreSqlDatabaseService.BuildCommand` 唯一收口点加护栏** —— 参数运行时类型不是
+    `object[]` 且 SQL 含 `ANY($` 时，抛出带修法指引的 `InvalidOperationException`，
+    把晦涩的 42809 换成可执行的提示；只在真用到 `ANY($` 时拦，不误伤「把 `string[]` 当多个标量传」的写法。
+    值类型数组（`long[]`/`int[]`）与 `List<T>` 无此协变、本来就正常，全仓逐点核对过。
 - **经济复核模式下表单根本存不进去（P0）**：`ApplicationFormModes.IsChangeEntry` 只认
   `family-correction`/`edit-family-info`、**不含 `review`**，而三处写回点（保存 / 分类判定 / 供养方式）
   都拿它当 `allowNonEditable` 用 → `mode=review` 打开已审批档案时，Step3 经济一保存就撞

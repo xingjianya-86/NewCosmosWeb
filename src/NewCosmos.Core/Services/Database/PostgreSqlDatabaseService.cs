@@ -749,6 +749,30 @@ public class PostgreSqlDatabaseService : BaseService, IDatabaseService, IDisposa
 
     private static NpgsqlCommand BuildCommand(NpgsqlConnection connection, NpgsqlTransaction? transaction, string sql, params object?[]? parameters)
     {
+        // ── params 数组协变护栏 ───────────────────────────────────────────────
+        // IDatabaseService 的签名是 `params object?[]? parameters`，C# 对 params **先试常规形式**：
+        //   · 引用类型数组（string[] 等）能经数组协变隐式转成 object[] → 整个数组被当成
+        //     「参数数组本身」，$1 拿到的是**标量** → `x = ANY('abc')` → PostgreSQL 42809
+        //       「op ANY/ALL (array) requires array on right side」；
+        //   · 值类型数组（long[]/int[]）无此协变、List<T> 也无法转成数组 → 走展开形式，反而正常。
+        // 所以这个坑**只咬引用类型数组**，且极隐蔽：调用方看到的是一句晦涩的 42809，
+        // 上层多半按「查询失败降级」吞掉（生产实测：动态管理字典整份加载失败、
+        // 页面直接显示英文枚举 key，日志里只有 21 条 WRN 没人注意）。
+        // 修法：引用类型数组必须用 `new object[] { array }` 包一层（仓库既有惯例，
+        // 见 SeedMergeService / RegionService / NewPermissionService 等处注释）。
+        // 这里在唯一收口点把晦涩的 42809 换成可执行的指引；只在 SQL 真用到 ANY($ 时拦，
+        // 避免误伤「把 string[] 当多个标量传」的既有写法。
+        if (parameters is not null
+            && parameters.GetType() != typeof(object[])
+            && sql.Contains("ANY($", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                "SQL 使用了 ANY($n)，但参数数组因 C# params 数组协变被当成标量参数传入："
+                + $"实际参数类型={parameters.GetType().Name}，$1 只拿到首个元素。"
+                + "引用类型数组（string[] 等）必须包一层：new object[] { array }。"
+                + "long[]/int[]/List<T> 无此问题，无需改动。");
+        }
+
         var command = new NpgsqlCommand(sql, connection);
 
         if (transaction != null)
