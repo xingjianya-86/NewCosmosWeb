@@ -96,6 +96,10 @@ created_at TIMESTAMP DEFAULT NOW()
 4. 同人同字段已有 `Pending` 时，新提交覆盖旧单：旧单置 `Cancelled`，新单保留完整 old/new。
 5. 已停发/已去世任务不允许再建信息变更；先处理停发。
 6. 已通过变更后，认证任务快照不回溯改；报表如需“当前信息”，另按申请主表读取。
+7. **`family_address` 变更时同步重解区划 ID**：审批写回文本列的同时，按新文本重解
+   `family_city_id/family_county_id/family_town_id/family_village_id` 一并 UPDATE
+   （`RegionAddressTextResolver`，市/县级匹配不到则保留原 ID 并记 Warn）。
+   只写文本会让数值 ID 停在旧区划，与 `VillageScopeResolver` 的数据范围判定脱节。
 
 ## 5. Web API
 
@@ -138,8 +142,9 @@ created_at TIMESTAMP DEFAULT NOW()
 
 ## 6. 桌面端
 
-- 认证名单页/任务行增加「信息变更」入口。
-- 变更弹窗：显示当前值，填写新值 + 原因；高风险字段提示需复核。
+- 认证名单页/任务行增加「信息变更」入口 → **打开档案补全页**（`ElderlyApplicationFormPage`，带 `InfoChangeTaskId`）。
+  只放行合同 §1 的 11 个白名单字段（姓名/身份证/户籍/判定认证节锁定），保存时按加载原值 diff
+  生成 Pending 变更单，**不直接写申请主表**；名册未建档先补建档（合同 §4.1）。
 - 独立「信息变更待审批」页：Pending 列表、查看 old/new、通过/驳回、备注。
 - 审批通过后刷新任务/申请档案；不自动重打文书，后续可接“变更备案表”。
 

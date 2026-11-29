@@ -17,6 +17,8 @@ import {
   ocrElderlyIdCard,
   updateElderlyApplication,
 } from '@/api/elderly'
+import { getCertificationTask } from '@/api/elderlyCertification'
+import { createTaskInfoChange, listTaskInfoChanges } from '@/api/elderlyInfoChange'
 import { getErrorMessage } from '@/api/http'
 import type {
   ElderlyApplicationFormRequest,
@@ -24,6 +26,16 @@ import type {
   ElderlyOperatorAddress,
   ElderlyPaybackSegment,
 } from '@/types/elderly'
+import type { CertificationTaskDetail } from '@/types/elderlyCertification'
+import type {
+  InfoChangeCreateDetail,
+  InfoChangeCreateRequest,
+  InfoChangeFieldKey,
+  InfoChangeRecord,
+} from '@/types/elderlyInfoChange'
+import { INFO_CHANGE_FIELD_MAP } from '@/types/elderlyInfoChange'
+import ElderlyChip from './ElderlyChip.vue'
+import { infoChangeStatusText, infoChangeStatusTone, nextMonthValue } from './infoChangeDisplay'
 
 type FormMode = 'create' | 'edit' | 'view'
 
@@ -88,7 +100,7 @@ const paybackReasonOptions = [
   { value: 'OTHER', label: '其他' },
 ]
 
-const sectionTabs = [
+const sectionTabsBase = [
   { label: '基本信息', value: 0 },
   { label: '代办代领', value: 1 },
   { label: '判定认证', value: 2 },
@@ -108,7 +120,155 @@ const applicationId = computed(() => {
   return value ? String(value) : ''
 })
 
+// 表单状态先于下方信息变更 computed 声明：infoTouchedKeys/composeFamilyAddress 会读它
 const form = reactive<FormState>(createEmptyForm())
+
+/* ── 信息变更模式（合同 §1 白名单 11 项） ───────────────────────────
+ * 入口：年度认证名单「信息变更」→ 本页带 mode=info-change&taskId=…。
+ * 只放行白名单字段可编辑，保存时不写申请主表，改为比对差异提交 Pending 变更单。 */
+const isInfoChange = computed(() => route.query.mode === 'info-change')
+const infoChangeTaskId = computed(() => {
+  const raw = route.query.taskId
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return typeof value === 'string' && value.trim() ? value.trim() : ''
+})
+const returnTo = computed(() => {
+  const raw = route.query.returnTo
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return typeof value === 'string' && value.trim() ? value.trim() : ''
+})
+
+/** 读单个字符串 query（数组取首项，去空白）。 */
+function readQueryString(key: string): string {
+  const raw = route.query[key]
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+/** 信息变更模式下可编辑的表单键（其余字段一律只读）。 */
+const INFO_CHANGE_EDITABLE_KEYS = new Set<string>([
+  'phone',
+  'familyProvince',
+  'familyCity',
+  'familyCounty',
+  'familyTown',
+  'familyVillage',
+  'detailAddress',
+  'bankName',
+  'bankAccount',
+  'agentName',
+  'agentRelation',
+  'agentReceiveName',
+  'agentReceiveRelation',
+  'agentReceiveBankName',
+  'agentReceiveBankAccount',
+])
+
+/** 字段只读判定：查看模式全只读；信息变更模式只放行白名单键。 */
+function fieldReadonly(key: string): boolean {
+  if (isView.value) return true
+  if (!isInfoChange.value) return false
+  return !INFO_CHANGE_EDITABLE_KEYS.has(key)
+}
+
+/** 五级区划选择器的 disabled：查看模式全锁；信息变更模式锁户籍、放行家庭住址；其余沿用原逻辑。 */
+function cascaderDisabled(kind: 'hukou' | 'family'): boolean {
+  if (isView.value) return true
+  if (isInfoChange.value) return kind === 'hukou'
+  return addressUnavailable.value
+}
+
+/** 信息变更模式隐藏「判定认证」整节：类别/补发/受理日期都不走信息变更（合同 §1）。 */
+const sectionTabs = computed(() =>
+  isInfoChange.value ? sectionTabsBase.filter((tab) => tab.value !== 2) : sectionTabsBase,
+)
+
+/** 当前模式下最后一节的 value（信息变更模式只有 0/1 两节）。 */
+const lastSectionValue = computed(() =>
+  sectionTabs.value[sectionTabs.value.length - 1]?.value ?? 0,
+)
+
+const infoTask = ref<CertificationTaskDetail | null>(null)
+const pendingChanges = ref<InfoChangeRecord[]>([])
+const infoReason = ref('')
+const infoEffectiveMonth = ref(nextMonthValue())
+/** 加载时的白名单字段原始值，提交时据此 diff（不预填新值，避免误提交未改字段）。 */
+const infoOriginal = reactive<Record<string, string>>({})
+
+/** 合同 4.5：已停发 / 已去世 / 停发申请已通过的任务不允许再建信息变更。 */
+const infoBlockedReason = computed(() => {
+  const current = infoTask.value
+  if (!isInfoChange.value || !current) return ''
+  if (current.certStatus === 'Stopped' || current.certStatus === 'Deceased') {
+    return '该任务已停发或已去世，不能新建信息变更；请先处理停发业务。'
+  }
+  if (current.stopDecision === 'Approved') {
+    return '该任务停发申请已通过，不能新建信息变更。'
+  }
+  return ''
+})
+
+/** 变更单里出现的银行类字段需要填生效月（合同 §4.3 默认下月）。 */
+const infoHasBankField = computed(() =>
+  ['bank_name', 'bank_account', 'agent_receive_bank_name', 'agent_receive_bank_account'].some(
+    (key) => infoTouchedKeys.value.includes(key),
+  ),
+)
+
+/** 按服务端 JoinRegionText(city, county, town, village, detail) 口径拼 family_address。 */
+function composeFamilyAddress(): string {
+  return [form.familyCity, form.familyCounty, form.familyTown, form.familyVillage, form.detailAddress]
+    .map((part) => (part ?? '').trim())
+    .filter((part) => part.length > 0)
+    .join('')
+}
+
+/** 已改动字段的中文标签（提交前的自检提示）。 */
+const touchedFieldLabels = computed(() =>
+  infoTouchedKeys.value
+    .map((key) => INFO_CHANGE_FIELD_MAP[key as InfoChangeFieldKey]?.fieldLabel ?? key)
+    .join('、'),
+)
+
+/** 当前与原始值有差异的白名单字段 key（即本次要提交的明细）。 */
+const infoTouchedKeys = computed<string[]>(() => {
+  const diff: string[] = []
+  const compare = (fieldKey: string, current: string, original: string | undefined) => {
+    const nowValue = (current ?? '').trim()
+    const oldValue = (original ?? '').trim()
+    if (!nowValue) return
+    if (nowValue === oldValue) return
+    diff.push(fieldKey)
+  }
+
+  compare('phone', form.phone, infoOriginal.phone)
+  compare('detail_address', form.detailAddress, infoOriginal.detail_address)
+  compare('bank_name', form.bankName, infoOriginal.bank_name)
+  compare('bank_account', form.bankAccount, infoOriginal.bank_account)
+  compare('agent_name', form.agentName, infoOriginal.agent_name)
+  compare('agent_relation', form.agentRelation, infoOriginal.agent_relation)
+  compare('agent_receive_name', form.agentReceiveName, infoOriginal.agent_receive_name)
+  compare('agent_receive_relation', form.agentReceiveRelation, infoOriginal.agent_receive_relation)
+  compare(
+    'agent_receive_bank_name',
+    form.agentReceiveBankName,
+    infoOriginal.agent_receive_bank_name,
+  )
+  compare(
+    'agent_receive_bank_account',
+    form.agentReceiveBankAccount,
+    infoOriginal.agent_receive_bank_account,
+  )
+
+  // 家庭住址：五级 picker 任一级或门牌变化都算改了，新值按服务端 JoinRegionText 口径拼接。
+  const composed = composeFamilyAddress()
+  if (composed && composed !== (infoOriginal.family_address ?? '').trim()) {
+    diff.push('family_address')
+  }
+
+  return diff
+})
+
 const applicationNo = ref('')
 const activeSection = ref(0)
 const loading = ref(false)
@@ -307,7 +467,7 @@ function applyOperatorScope(scope: ElderlyOperatorAddress): void {
 }
 
 async function handleIdCardBlur(): Promise<void> {
-  if (isView.value) return
+  if (isView.value || isInfoChange.value) return
   const idCard = form.idCard.trim()
   if (!validateIdCard(idCard)) return
 
@@ -364,7 +524,7 @@ function handleCategoryChange(): void {
 }
 
 function triggerOcr(): void {
-  if (isView.value) return
+  if (isView.value || isInfoChange.value) return
   ocrInputRef.value?.click()
 }
 
@@ -471,6 +631,10 @@ function buildRequest(): ElderlyApplicationFormRequest {
 }
 
 async function save(confirm: boolean): Promise<void> {
+  if (isInfoChange.value) {
+    await submitInfoChange()
+    return
+  }
   if (!isSavable.value) return
   const validation = validateForm()
   if (validation) {
@@ -496,7 +660,7 @@ async function save(confirm: boolean): Promise<void> {
       ElMessage.success('保存成功')
     }
 
-    await router.push({ name: 'elderly-applications' })
+    await goBack()
   } catch (error) {
     ElMessage.error(getErrorMessage(error, confirm ? '保存并确认失败' : '保存失败'))
   } finally {
@@ -504,22 +668,107 @@ async function save(confirm: boolean): Promise<void> {
   }
 }
 
+/**
+ * 信息变更模式提交：不写申请主表，只把与加载原值的差异落成 Pending 变更单
+ * （合同 §5 POST /tasks/{taskId}/info-changes），审批通过后才写回档案。
+ */
+async function submitInfoChange(): Promise<void> {
+  if (!infoChangeTaskId.value) {
+    ElMessage.warning('缺少认证任务编号（taskId），请从年度认证名单重新进入')
+    return
+  }
+  if (infoBlockedReason.value) {
+    ElMessage.warning(infoBlockedReason.value)
+    return
+  }
+  if (!infoReason.value.trim()) {
+    ElMessage.warning('请填写变更原因')
+    return
+  }
+
+  const touched = infoTouchedKeys.value
+  if (touched.length === 0) {
+    ElMessage.warning('没有检测到修改内容，请修改白名单字段后再提交')
+    return
+  }
+
+  // 字段 key → 表单当前值；family_address 用五级 picker + 门牌按服务端口径现拼。
+  const currentValues: Record<string, string> = {
+    phone: form.phone.trim(),
+    family_address: composeFamilyAddress(),
+    detail_address: form.detailAddress.trim(),
+    bank_name: form.bankName.trim(),
+    bank_account: form.bankAccount.trim(),
+    agent_name: form.agentName.trim(),
+    agent_relation: form.agentRelation.trim(),
+    agent_receive_name: form.agentReceiveName.trim(),
+    agent_receive_relation: form.agentReceiveRelation.trim(),
+    agent_receive_bank_name: form.agentReceiveBankName.trim(),
+    agent_receive_bank_account: form.agentReceiveBankAccount.trim(),
+  }
+
+  const details: InfoChangeCreateDetail[] = touched.map((fieldKey) => ({
+    fieldKey,
+    oldValue: infoOriginal[fieldKey] ?? '',
+    newValue: currentValues[fieldKey] ?? '',
+  }))
+
+  saving.value = true
+  try {
+    const request: InfoChangeCreateRequest = {
+      reason: infoReason.value.trim(),
+      sourceType: 'Manual',
+      details,
+    }
+    if (infoHasBankField.value && infoEffectiveMonth.value) {
+      request.effectiveMonth = infoEffectiveMonth.value
+    }
+
+    await createTaskInfoChange(infoChangeTaskId.value, request)
+    ElMessage.success('信息变更已提交，等待审批')
+    await goBack()
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '信息变更提交失败'))
+  } finally {
+    saving.value = false
+  }
+}
+
+/** 信息变更模式返回：回年度认证名单（带 campaignId），否则回档案列表。 */
+async function goBack(): Promise<void> {
+  if (returnTo.value) {
+    await router.push(returnTo.value)
+    return
+  }
+  if (isInfoChange.value) {
+    await router.push({ name: 'elderly-certifications' })
+    return
+  }
+  await router.push({ name: 'elderly-applications' })
+}
+
 function goPrevious(): void {
   if (activeSection.value > 0) activeSection.value -= 1
 }
 
 function goNext(): void {
-  if (activeSection.value < 2) activeSection.value += 1
+  if (activeSection.value < lastSectionValue.value) activeSection.value += 1
 }
 
 function backToList(): void {
-  void router.push({ name: 'elderly-applications' })
+  void goBack()
 }
 
 async function load(): Promise<void> {
   if (isCreate.value) {
     form.applyDate = today
+    // 建档入口预填（年度认证「未建档 → 去建档」带入身份证/姓名，保存后可继续办业务）
+    const queryIdCard = readQueryString('idCard')
+    const queryName = readQueryString('name')
+    if (queryIdCard) form.idCard = queryIdCard
+    if (queryName) form.name = queryName
     await loadOperatorAddress()
+    if (queryIdCard) await handleIdCardBlur()
     return
   }
   if (!applicationId.value) {
@@ -579,11 +828,61 @@ async function load(): Promise<void> {
     })
     segments.value = response.segments ?? []
     evaluated.value = Boolean(app.category)
+
+    if (isInfoChange.value) {
+      captureInfoOriginal(app)
+      await loadInfoChangeContext()
+    }
   } catch (error) {
     loadError.value = getErrorMessage(error, '高龄津贴档案加载失败')
   } finally {
     loading.value = false
   }
+}
+
+/** 记录白名单字段的加载原值，提交时据此 diff（只读基线，不参与渲染）。 */
+function captureInfoOriginal(app: {
+  phone: string
+  familyAddress: string
+  detailAddress: string
+  bankName: string
+  bankAccount: string
+  agentName: string
+  agentRelation: string
+  agentReceiveName: string
+  agentReceiveRelation: string
+  agentReceiveBankName: string
+  agentReceiveBankAccount: string
+}): void {
+  Object.assign(infoOriginal, {
+    phone: app.phone?.trim() ?? '',
+    family_address: app.familyAddress?.trim() ?? '',
+    detail_address: app.detailAddress?.trim() ?? '',
+    bank_name: app.bankName?.trim() ?? '',
+    bank_account: app.bankAccount?.trim() ?? '',
+    agent_name: app.agentName?.trim() ?? '',
+    agent_relation: app.agentRelation?.trim() ?? '',
+    agent_receive_name: app.agentReceiveName?.trim() ?? '',
+    agent_receive_relation: app.agentReceiveRelation?.trim() ?? '',
+    agent_receive_bank_name: app.agentReceiveBankName?.trim() ?? '',
+    agent_receive_bank_account: app.agentReceiveBankAccount?.trim() ?? '',
+  })
+}
+
+/** 信息变更上下文：任务详情（停发/去世阻断）+ 该任务已有的待审批变更单。 */
+async function loadInfoChangeContext(): Promise<void> {
+  const taskId = infoChangeTaskId.value
+  if (!taskId) {
+    loadError.value = '缺少认证任务编号（taskId），请从年度认证名单的「信息变更」入口进入。'
+    return
+  }
+
+  const [task, changes] = await Promise.all([
+    getCertificationTask(taskId),
+    listTaskInfoChanges(taskId).catch(() => [] as InfoChangeRecord[]),
+  ])
+  infoTask.value = task
+  pendingChanges.value = changes.filter((item) => item.status === 'Pending')
 }
 
 watch(
@@ -611,12 +910,18 @@ onMounted(() => {
 <template>
   <div class="nc-page elderly-form-page">
     <NcPageHeader
-      title="高龄津贴申请登记"
-      description="输入身份证自动评估享受类别与补发金额"
-      kicker="普惠高龄 · 申请登记"
+      :title="isInfoChange ? '信息变更登记' : '高龄津贴申请登记'"
+      :description="
+        isInfoChange
+          ? '在档案表单中修改白名单字段；提交后生成待审批变更单，审批通过才写入申请档案'
+          : '输入身份证自动评估享受类别与补发金额'
+      "
+      :kicker="isInfoChange ? '高龄津贴 · 年度认证' : '普惠高龄 · 申请登记'"
     >
       <template #actions>
-        <el-button :icon="ArrowLeft" @click="backToList">返回列表</el-button>
+        <el-button :icon="ArrowLeft" @click="backToList">
+          {{ isInfoChange ? '返回认证名单' : '返回列表' }}
+        </el-button>
         <el-button
           v-if="!isCreate"
           :icon="Refresh"
@@ -627,6 +932,35 @@ onMounted(() => {
         </el-button>
       </template>
     </NcPageHeader>
+
+    <el-alert
+      v-if="isInfoChange && infoBlockedReason"
+      class="load-error"
+      type="error"
+      :title="infoBlockedReason"
+      :closable="false"
+      show-icon
+    />
+
+    <el-alert
+      v-if="isInfoChange && pendingChanges.length > 0"
+      class="load-error"
+      type="warning"
+      :closable="false"
+      show-icon
+      :title="`该任务已有 ${pendingChanges.length} 条待审批变更，同一字段再次提交会覆盖旧单。`"
+    >
+      <div class="pending-list">
+        <span v-for="record in pendingChanges" :key="record.id" class="pending-item">
+          <span class="mono">{{ record.changeNo || '—' }}</span>
+          {{ record.details.map((detail) => detail.fieldLabel).join('、') || '—' }}
+          <ElderlyChip
+            :text="infoChangeStatusText(record.status, record.statusText)"
+            :tone="infoChangeStatusTone(record.status)"
+          />
+        </span>
+      </div>
+    </el-alert>
 
     <el-alert
       v-if="loadError"
@@ -644,12 +978,19 @@ onMounted(() => {
     </NcCard>
 
     <template v-else>
-      <div v-if="!isCreate && applicationNo" class="mode-banner">
-        <span>{{ isView ? '查看模式' : '编辑模式' }}</span>
+      <div v-if="!isCreate && applicationNo" class="mode-banner" :class="{ 'is-info-change': isInfoChange }">
+        <span>{{ isInfoChange ? '信息变更模式' : isView ? '查看模式' : '编辑模式' }}</span>
         <strong>{{ applicationNo }}</strong>
         <span v-if="form.status === 'Confirmed'">已确认</span>
         <span v-else-if="form.status === 'Stopped'">已停发</span>
         <span v-else>草稿</span>
+        <span v-if="isInfoChange && infoTask" class="mono">任务 #{{ infoTask.id }}</span>
+      </div>
+
+      <div v-if="isInfoChange" class="info-change-note">
+        仅可修改：联系电话、家庭住址（五级区划 + 门牌）、社保卡、代办人 / 代领人。
+        姓名、身份证、户籍、享受类别与身份比对结果不能通过信息变更修改；请走人工核实、
+        迁出 / 停旧建新或高龄复核流程。提交后为待审批状态，不会立即改档案。
       </div>
 
       <div class="section-tabs" role="tablist" aria-label="申请登记分节">
@@ -671,20 +1012,20 @@ onMounted(() => {
           <div class="form-grid">
             <label class="field">
               <span class="field-label">申请人姓名 *</span>
-              <el-input v-model="form.name" :readonly="isView" maxlength="50" />
+              <el-input v-model="form.name" :readonly="fieldReadonly('name')" maxlength="50" />
             </label>
             <label class="field">
               <span class="field-label">身份证号码 *</span>
               <div class="inline-field">
                 <el-input
                   v-model="form.idCard"
-                  :readonly="isView"
+                  :readonly="fieldReadonly('idCard')"
                   maxlength="18"
                   @blur="handleIdCardBlur"
                 />
                 <el-button :icon="Picture" @click="openArchivePhotos">档案照片</el-button>
                 <el-button
-                  v-if="!isView"
+                  v-if="!fieldReadonly('idCard')"
                   :icon="Camera"
                   :loading="ocrRunning"
                   @click="triggerOcr"
@@ -702,7 +1043,7 @@ onMounted(() => {
             </label>
             <label class="field">
               <span class="field-label">联系电话 *</span>
-              <el-input v-model="form.phone" :readonly="isView" maxlength="30" />
+              <el-input v-model="form.phone" :readonly="fieldReadonly('phone')" maxlength="30" />
             </label>
             <label class="field">
               <span class="field-label">性别（自动）</span>
@@ -739,7 +1080,7 @@ onMounted(() => {
               v-model:district="form.hukouCounty"
               v-model:town="form.hukouTown"
               v-model:village="form.hukouVillage"
-              :disabled="isView || addressUnavailable"
+              :disabled="cascaderDisabled('hukou')"
               :locked-level="addressScope?.lockLevel ?? 0"
             />
           </div>
@@ -752,14 +1093,14 @@ onMounted(() => {
               v-model:district="form.familyCounty"
               v-model:town="form.familyTown"
               v-model:village="form.familyVillage"
-              :disabled="isView || addressUnavailable"
+              :disabled="cascaderDisabled('family')"
               :locked-level="0"
             />
             <label class="field">
               <span class="field-label">家庭详细地址（门牌号）</span>
               <el-input
                 v-model="form.detailAddress"
-                :readonly="isView"
+                :readonly="fieldReadonly('detailAddress')"
                 placeholder="如：柳树村99号"
               />
             </label>
@@ -770,11 +1111,11 @@ onMounted(() => {
           <div class="form-grid">
             <label class="field">
               <span class="field-label">社保卡开户行 *</span>
-              <el-input v-model="form.bankName" :readonly="isView" maxlength="100" />
+              <el-input v-model="form.bankName" :readonly="fieldReadonly('bankName')" maxlength="100" />
             </label>
             <label class="field">
               <span class="field-label">社保卡账号 *</span>
-              <el-input v-model="form.bankAccount" :readonly="isView" maxlength="50" />
+              <el-input v-model="form.bankAccount" :readonly="fieldReadonly('bankAccount')" maxlength="50" />
             </label>
           </div>
         </NcCard>
@@ -787,11 +1128,11 @@ onMounted(() => {
           <div class="form-grid">
             <label class="field">
               <span class="field-label">代办人姓名</span>
-              <el-input v-model="form.agentName" :readonly="isView" maxlength="50" />
+              <el-input v-model="form.agentName" :readonly="fieldReadonly('agentName')" maxlength="50" />
             </label>
             <label class="field">
               <span class="field-label">与申请人关系</span>
-              <el-input v-model="form.agentRelation" :readonly="isView" maxlength="50" />
+              <el-input v-model="form.agentRelation" :readonly="fieldReadonly('agentRelation')" maxlength="50" />
             </label>
           </div>
 
@@ -799,23 +1140,35 @@ onMounted(() => {
           <div class="form-grid">
             <label class="field">
               <span class="field-label">代领人姓名</span>
-              <el-input v-model="form.agentReceiveName" :readonly="isView" maxlength="50" />
+              <el-input v-model="form.agentReceiveName" :readonly="fieldReadonly('agentReceiveName')" maxlength="50" />
             </label>
             <label class="field">
               <span class="field-label">与申请人关系</span>
-              <el-input v-model="form.agentReceiveRelation" :readonly="isView" maxlength="50" />
+              <el-input
+                v-model="form.agentReceiveRelation"
+                :readonly="fieldReadonly('agentReceiveRelation')"
+                maxlength="50"
+              />
             </label>
             <label class="field field--wide">
               <span class="field-label">代领原因</span>
-              <el-input v-model="form.agentReceiveReason" :readonly="isView" maxlength="200" />
+              <el-input v-model="form.agentReceiveReason" :readonly="fieldReadonly('agentReceiveReason')" maxlength="200" />
             </label>
             <label class="field">
               <span class="field-label">代领人社保卡开户行</span>
-              <el-input v-model="form.agentReceiveBankName" :readonly="isView" maxlength="100" />
+              <el-input
+                v-model="form.agentReceiveBankName"
+                :readonly="fieldReadonly('agentReceiveBankName')"
+                maxlength="100"
+              />
             </label>
             <label class="field">
               <span class="field-label">代领人社保卡账号</span>
-              <el-input v-model="form.agentReceiveBankAccount" :readonly="isView" maxlength="50" />
+              <el-input
+                v-model="form.agentReceiveBankAccount"
+                :readonly="fieldReadonly('agentReceiveBankAccount')"
+                maxlength="50"
+              />
             </label>
           </div>
         </NcCard>
@@ -964,28 +1317,87 @@ onMounted(() => {
         </NcCard>
       </div>
 
+      <!-- ── 信息变更：变更原因 / 银行卡生效月 ─────────────────────── -->
+      <NcCard
+        v-if="isInfoChange"
+        class="info-change-card"
+        title="变更说明"
+        subtitle="提交后生成待审批变更单；电话 / 地址审批通过后立即生效，社保卡 / 代办人需复核。"
+      >
+        <label class="field">
+          <span class="field-label">变更原因 *</span>
+          <el-input
+            v-model="infoReason"
+            type="textarea"
+            :rows="3"
+            maxlength="500"
+            show-word-limit
+            placeholder="如：老人更换社保卡 / 联系电话已停用"
+          />
+        </label>
+
+        <label v-if="infoHasBankField" class="field info-change-month">
+          <span class="field-label">银行卡生效月</span>
+          <el-date-picker
+            v-model="infoEffectiveMonth"
+            type="month"
+            value-format="YYYY-MM"
+            placeholder="选择生效月份"
+            style="width: 100%"
+          />
+          <span class="section-note">默认下月生效；审批人可在审批时调整。</span>
+        </label>
+
+        <el-alert
+          v-if="infoTouchedKeys.length > 0"
+          class="info-change-touched"
+          type="info"
+          :closable="false"
+          show-icon
+          :title="`本次将提交 ${infoTouchedKeys.length} 项变更：${touchedFieldLabels}`"
+        />
+      </NcCard>
+
       <div class="bottom-bar">
         <div class="bottom-nav">
           <el-button :disabled="activeSection === 0" @click="goPrevious">上一页</el-button>
-          <el-button :disabled="activeSection === 2" @click="goNext">下一页</el-button>
+          <el-button
+            :disabled="activeSection === lastSectionValue"
+            @click="goNext"
+          >
+            下一页
+          </el-button>
         </div>
         <div class="bottom-actions">
-          <el-button v-if="isView" @click="backToList">返回列表</el-button>
-          <el-button
-            v-if="isSavable"
-            :loading="saving"
-            @click="save(false)"
-          >
-            保存草稿
-          </el-button>
-          <el-button
-            v-if="showSaveAndConfirm"
-            type="primary"
-            :loading="saving"
-            @click="save(true)"
-          >
-            保存并确认
-          </el-button>
+          <template v-if="isInfoChange">
+            <el-button @click="backToList">取消</el-button>
+            <el-button
+              type="primary"
+              :loading="saving"
+              :disabled="Boolean(infoBlockedReason)"
+              @click="save(false)"
+            >
+              提交变更
+            </el-button>
+          </template>
+          <template v-else>
+            <el-button v-if="isView" @click="backToList">返回列表</el-button>
+            <el-button
+              v-if="isSavable"
+              :loading="saving"
+              @click="save(false)"
+            >
+              保存草稿
+            </el-button>
+            <el-button
+              v-if="showSaveAndConfirm"
+              type="primary"
+              :loading="saving"
+              @click="save(true)"
+            >
+              保存并确认
+            </el-button>
+          </template>
         </div>
       </div>
     </template>
@@ -1021,9 +1433,58 @@ onMounted(() => {
   color: var(--nc-ink);
 }
 
+/* 信息变更模式：改用赭金，与编辑模式的朱砂区分 */
+.mode-banner.is-info-change {
+  border-left-color: var(--nc-amber);
+  background: var(--nc-amber-soft);
+}
+
+.info-change-note {
+  padding: 10px 14px;
+  border: 1px dashed var(--nc-line);
+  border-radius: var(--nc-radius-sm);
+  background: var(--nc-paper-2);
+  color: var(--nc-muted);
+  font-size: var(--nc-text-sm);
+  line-height: 1.7;
+}
+
+.pending-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.pending-item {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--nc-text-sm);
+}
+
+.mono {
+  font-family: var(--nc-font-mono);
+}
+
+.info-change-card :deep(.field + .field) {
+  margin-top: 14px;
+}
+
+.info-change-month {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.info-change-touched {
+  margin-top: 14px;
+}
+
 .section-tabs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
   gap: 10px;
 }
 

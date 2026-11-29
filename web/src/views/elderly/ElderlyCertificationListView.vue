@@ -336,11 +336,44 @@ function goInfoChanges(): void {
   })
 }
 
-/** 合同第 6 节：任务行/详情进入信息变更登记。 */
+/**
+ * 合同第 6 节：任务行/详情进入信息变更登记。
+ * 改用档案补全页承载录入（mode=info-change），保存时按白名单字段 diff 落 Pending 变更单。
+ * 名册未建档（applicationId 为空）时先补建档 —— 合同 §4.1 只有已确认档案可写。
+ */
 function goInfoChangeForm(task: CertificationTaskListItem): void {
+  if (!task.applicationId) {
+    ElMessageBox.confirm(
+      `「${task.name}」名册尚未建档，无法提交信息变更。是否现在补建档？`,
+      '未建档',
+      { type: 'warning', confirmButtonText: '去建档', cancelButtonText: '取消' },
+    )
+      .then(() => {
+        void router.push({
+          path: '/elderly/applications/new',
+          query: {
+            idCard: task.idCard || '',
+            name: task.name || '',
+            returnTo: `/elderly/certifications?campaignId=${task.campaignId}`,
+          },
+        })
+      })
+      .catch(() => undefined)
+    return
+  }
+
+  const campaignId = selectedCampaignId.value
+  const returnTo = campaignId === null
+    ? '/elderly/certifications'
+    : `/elderly/certifications?campaignId=${campaignId}`
+
   void router.push({
-    path: '/elderly/certifications/info-changes/new',
-    query: { taskId: String(task.id) },
+    path: `/elderly/applications/${task.applicationId}/edit`,
+    query: {
+      mode: 'info-change',
+      taskId: String(task.id),
+      returnTo,
+    },
   })
 }
 

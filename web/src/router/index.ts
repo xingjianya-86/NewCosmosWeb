@@ -268,12 +268,6 @@ const router = createRouter({
           meta: { title: '年度认证信息变更审批' },
         },
         {
-          path: 'elderly/certifications/info-changes/new',
-          name: 'elderly-certifications-info-change-new',
-          component: () => import('@/views/elderly/ElderlyInfoChangeFormView.vue'),
-          meta: { title: '年度认证信息变更登记' },
-        },
-        {
           path: 'elderly/reports',
           name: 'elderly-reports',
           component: () => import('@/views/elderly/ElderlyMonthlyReportView.vue'),
