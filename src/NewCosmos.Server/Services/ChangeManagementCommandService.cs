@@ -18,6 +18,9 @@ namespace NewCosmos.Server.Services;
 /// 业务判定全部交 Core（IChangeService / IGracePeriodService / IApplicationStatusService）；本类只做参数校验、
 /// 数据范围与状态闸、成员行落库（成员变更需要先落行再调 Core 重新认定）。
 /// 成员行与 Core 调用在同一环境事务内，任一步失败整体回滚。
+/// 家庭成员变更同时承载共同生活行与赡养行（member_category='Support'）的增/减：
+/// 类别由请求元素的 MemberCategory 显式声明并逐条与库内比对，落库仍走
+/// IFamilyMemberService（Core），本类不另写业务 SQL。
 /// </summary>
 public static class ChangeManagementCommandService
 {
@@ -286,6 +289,12 @@ public static class ChangeManagementCommandService
                 var age = addition.Age ?? IdCardValidator.ExtractAgeBasic(addition.IdCard);
                 var eventDate = ParseDate(addition.EventDate) ?? DateTime.Today;
 
+                // 类别声明已在 ValidateMemberOperations 校验（缺省 SharedLiving；此处兜底同缺省值）
+                var requestedCategory = ResolveRequestedMemberCategory(addition.MemberCategory)
+                                        ?? MemberCategoryConstants.SHARED_LIVING;
+                var isSupportAddition = string.Equals(
+                    requestedCategory, MemberCategoryConstants.SUPPORT, StringComparison.OrdinalIgnoreCase);
+
                 var createRequest = new FamilyMemberCreateRequest
                 {
                     ApplicationId = applicationId,
@@ -298,10 +307,33 @@ public static class ChangeManagementCommandService
                     HealthStatus = addition.HealthStatus ?? string.Empty,
                     Phone = addition.Phone ?? string.Empty,
                     IsHouseholdHead = false,
-                    MemberCategory = MemberCategoryConstants.SHARED_LIVING,
+                    MemberCategory = requestedCategory,
                     WorkCapacity = string.Empty,
                     CreatedBy = operatorName
                 };
+
+                if (isSupportAddition)
+                {
+                    // 赡养行专属列（person_type / 月费 / 月数 / 自家人口 / 赡养能力）：
+                    // 分类特困判定读 is_support_ability，须在 Core 重新认定前落库（桌面同事务
+                    // SaveSupportersAsync 先于 ExecuteMemberChangeAsync 的顺序）。
+                    var supportMonths = addition.SupportMonths is > 0
+                        ? addition.SupportMonths.Value
+                        : 12;
+                    var monthlySupportFee = addition.MonthlySupportFee ?? 0m;
+                    createRequest.PersonType = (addition.PersonType ?? string.Empty).Trim();
+                    createRequest.MonthlySupportFee = monthlySupportFee;
+                    createRequest.SupportMonths = supportMonths;
+                    createRequest.FamilySize = addition.SupporterFamilySize is > 0
+                        ? addition.SupporterFamilySize.Value
+                        : 1;
+                    createRequest.IsSupportAbility = addition.IsSupportAbility ?? true;
+                    // 年费 = 月费 × 月数 × 申请表家庭人口（复用 ApplicationFormService 的
+                    // Core Supporter 联动公式，禁止另抄）；乘数取变更前家庭人口——接管收尾的
+                    // 整单表单保存（SaveSupportersAsync）会按最终家庭人口重算覆盖。
+                    createRequest.AnnualSupportFee = ApplicationFormService.CalculateAnnualSupportFee(
+                        monthlySupportFee, supportMonths, oldFamilySize);
+                }
 
                 var addResult = await familyMembers.AddAsync(createRequest, ct);
                 if (addResult.IsFailure)
@@ -311,7 +343,11 @@ public static class ChangeManagementCommandService
                         addResult.ErrorCode!, addResult.Message!);
                 }
 
-                summaryParts.Add($"新增 {createRequest.Name}（{addition.ReasonName.Trim()}）");
+                // 赡养行可能无逐人理由（SUPPORT 豁免）：只拼姓名，不拼空括号（桌面 L1231-1233 同款）
+                var reasonName = (addition.ReasonName ?? string.Empty).Trim();
+                summaryParts.Add(reasonName.Length > 0
+                    ? $"新增 {createRequest.Name}（{reasonName}）"
+                    : $"新增 {createRequest.Name}");
                 entries.Add(new MemberChangeEntry
                 {
                     Direction = DictionaryConstants.ChangeType.MEMBER_ADD,
@@ -319,9 +355,9 @@ public static class ChangeManagementCommandService
                     Name = createRequest.Name,
                     IdCard = createRequest.IdCard,
                     RelationshipToHead = createRequest.Relation,
-                    MemberCategory = MemberCategoryConstants.SHARED_LIVING,
-                    ReasonCode = addition.ReasonCode.Trim(),
-                    ReasonName = addition.ReasonName.Trim(),
+                    MemberCategory = requestedCategory,
+                    ReasonCode = (addition.ReasonCode ?? string.Empty).Trim(),
+                    ReasonName = reasonName,
                     EventDate = eventDate,
                     Remark = addition.Remark ?? string.Empty
                 });
@@ -905,8 +941,22 @@ public static class ChangeManagementCommandService
                     $"新增成员 {name} 不能直接登记为户主，请使用「户主变更」办理");
             }
 
-            if (string.IsNullOrWhiteSpace(addition.ReasonCode)
-                || string.IsNullOrWhiteSpace(addition.ReasonName))
+            // 成员类别声明（增员没有库内行可比对，必须由 MemberCategory 显式声明；缺省 SharedLiving）
+            var requestedCategory = ResolveRequestedMemberCategory(addition.MemberCategory);
+            if (requestedCategory is null)
+            {
+                return Result.Failure(
+                    ErrorCodes.VALIDATION_FAILED,
+                    $"新增成员 {name} 的成员类别取值不合法（仅支持 SharedLiving / Support）");
+            }
+
+            // 逐人增员原因：共同生活成员必填；赡养/抚养/扶养（SUPPORT）豁免——桌面
+            // ApplicationFormViewModel.ValidationAndSubmit.cs L1212-1213 同口径（赡养行属
+            // 「被赡养对象登记」，不构成家庭成员增员事由，ReasonCode/ReasonName 留空）。
+            if (!string.Equals(
+                    requestedCategory, MemberCategoryConstants.SUPPORT, StringComparison.OrdinalIgnoreCase)
+                && (string.IsNullOrWhiteSpace(addition.ReasonCode)
+                    || string.IsNullOrWhiteSpace(addition.ReasonName)))
             {
                 return Result.Failure(
                     ErrorCodes.VALIDATION_FAILED, $"新增成员 {name} 未登记增员原因");
@@ -922,11 +972,25 @@ public static class ChangeManagementCommandService
                     ErrorCodes.FAMILY_MEMBER_NOT_FOUND, "待减员成员不存在或已删除");
             }
 
+            // 减员类别以库内行实际类别为准，与请求声明比对（不信任前端）：
+            // 赡养行必须显式声明 Support 才放行；声明 Support 但实际不是赡养行同样拒绝。
+            var requestedCategory = ResolveRequestedMemberCategory(removal.MemberCategory);
             if (IsSupport(member))
+            {
+                if (!string.Equals(
+                        requestedCategory, MemberCategoryConstants.SUPPORT, StringComparison.OrdinalIgnoreCase))
+                {
+                    return Result.Failure(
+                        ErrorCodes.VALIDATION_FAILED,
+                        $"成员 {member.Name} 是赡养抚养扶养人，请以赡养类别（memberCategory=Support）提交减员");
+                }
+            }
+            else if (string.Equals(
+                requestedCategory, MemberCategoryConstants.SUPPORT, StringComparison.OrdinalIgnoreCase))
             {
                 return Result.Failure(
                     ErrorCodes.VALIDATION_FAILED,
-                    $"成员 {member.Name} 是赡养抚养扶养人，请在赡养人维护中处理");
+                    $"成员 {member.Name} 不是赡养抚养扶养人，减员类别声明与实际不符");
             }
 
             if (head is not null && member.Id == head.Id)
@@ -1083,6 +1147,25 @@ public static class ChangeManagementCommandService
         => string.Equals(
             member.MemberCategory, MemberCategoryConstants.SUPPORT,
             StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 请求声明的成员类别：缺省/空 = SharedLiving（旧客户端行为，保持兼容）；显式值经
+    /// <see cref="MemberCategoryHelper.Normalize"/> 归一（接受代码值与中文显示值），
+    /// 只放行 SharedLiving / Support；其余取值（含 HouseholdHead/户主）返回 null 由调用方拒绝。
+    /// 增员没有库内行可比对，类别只能来自该声明——不允许服务端按关系/姓名猜。
+    /// </summary>
+    private static string? ResolveRequestedMemberCategory(string? memberCategory)
+    {
+        if (string.IsNullOrWhiteSpace(memberCategory))
+        {
+            return MemberCategoryConstants.SHARED_LIVING;
+        }
+
+        var normalized = MemberCategoryHelper.Normalize(memberCategory.Trim());
+        return normalized is MemberCategoryConstants.SHARED_LIVING or MemberCategoryConstants.SUPPORT
+            ? normalized
+            : null;
+    }
 
     private static bool IsHeadRelationship(string? relationship)
         => (relationship ?? string.Empty).Trim() switch

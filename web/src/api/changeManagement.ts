@@ -105,7 +105,11 @@ export function submitHeadChange(
     .then((response) => response.data)
 }
 
-/** 家庭成员变更（新增/减员/属性变更，逐人原因）。 */
+/**
+ * 家庭成员变更（新增/减员/属性变更，逐人原因；SUPPORT 增员豁免逐人理由）。
+ * 元素的 `memberCategory` 显式声明共同生活/赡养行：增员按其落 member_category，
+ * 减员与库内实际类别比对（详见 types/changeManagement.ts）。
+ */
 export function submitMemberChange(
   applicationId: number | string,
   request: MemberChangeRequest,

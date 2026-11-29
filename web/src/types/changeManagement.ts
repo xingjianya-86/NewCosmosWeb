@@ -280,6 +280,23 @@ export interface MemberAddRequest {
   reasonName: string
   eventDate?: string | null
   remark?: string | null
+  /**
+   * 成员类别声明（增员没有库内行可比对，服务端按此落 member_category，不靠前端隐式映射）：
+   * 缺省/空 = SharedLiving（共同生活成员）；'Support' = 赡养抚养扶养行。
+   * 取值经 MemberCategoryHelper.Normalize 归一，只放行 SharedLiving / Support。
+   * SUPPORT 增员的逐人理由豁免（桌面 L1212-1213）也按此字段判定。
+   */
+  memberCategory?: string | null
+  /** 赡养行：人员类型（赡养/抚养/扶养）。 */
+  personType?: string | null
+  /** 赡养行：月赡养费（元）。年费由服务端按 Core 口径派生，前端年费一律忽略。 */
+  monthlySupportFee?: number | null
+  /** 赡养行：赡养月数（缺省 12）。 */
+  supportMonths?: number | null
+  /** 赡养行：赡养人自家人口（缺省 1）。 */
+  supporterFamilySize?: number | null
+  /** 赡养行：是否有赡养能力（分类特困「无义务人」判定输入；缺省 true）。 */
+  isSupportAbility?: boolean | null
 }
 
 export interface MemberRemoveRequest {
@@ -289,6 +306,11 @@ export interface MemberRemoveRequest {
   eventDate?: string | null
   eventTime?: string | null
   remark?: string | null
+  /**
+   * 成员类别声明：缺省/空 = SharedLiving。减员以库内行实际类别为准并与本声明比对——
+   * 赡养行必须显式声明 'Support' 才放行，声明与实际不符一律拒绝（防批量减员误删赡养行）。
+   */
+  memberCategory?: string | null
 }
 
 export interface MemberModifyRequest {

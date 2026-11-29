@@ -463,19 +463,20 @@ public sealed class ApplicationFormService(
         // 停旧建新全在那条链上），接管成功后的表单余量写入新档案（Draft，即本守卫的放行区）。
         // 因此这里必须兜底：非草稿、非补全档案的普通保存一旦检出名册结构变化即拒绝——
         // 绕过前端（curl/脚本直调 PUT /form）也无法把增减员静默写进在保档案且不留变更记录。
-        // 不拦的情形（与前端接管链同一口径，两侧检测逻辑必须同步修改）：
+        // 检测口径覆盖共同生活块与赡养块（Support 行的增/减与跨块移动），与桌面、前端
+        // ApplicationFormView.detectRosterStructuralChange 三侧同口径，检测逻辑必须同步修改。
+        // 不拦的情形：
         //  · 草稿（含异地协助办理中）：成员增减本就是普通编辑路径；member-change 端点只放行
         //    已审批/已完成档案，状态机也禁止 Draft→Stopped，草稿上不存在接管可走。
         //  · 数据补全模式：桌面接管链的跳过条件之一（IsCompletionMode），补全不接管。
-        //  · 请求未携带 members 块：本次保存不改名册（SaveRelatedAsync 跳过成员保存）。
-        //  · 赡养人（Support 行）增减：既有成员变更端点明确拒绝赡养行（"请在赡养人维护中处理"），
-        //    无法接管，按普通保存原地写入（与赡养人属性修改同路径）——已知差异，见交付报告。
-        if (request.Members is { } rosterMembers
+        //  · 请求既未携带 members 块也未携带 supporters 块：本次保存两个名册都不改写
+        //    （SaveRelatedAsync / SaveSupportersAsync 分块落库，缺块=该块原样不动）。
+        if ((request.Members is not null || request.Supporters is not null)
             && !IsDraft(application.Status)
             && !IsCompletionMode(application))
         {
             var rosterChange = await DetectRosterStructuralChangeAsync(
-                applicationId, rosterMembers, request.Supporters, ct);
+                applicationId, request.Members, request.Supporters, ct);
             if (rosterChange.IsFailure)
             {
                 return Result.Failure<ApplicationFormSaveResult>(
@@ -661,23 +662,34 @@ public sealed class ApplicationFormService(
     /// <c>TryTakeOverMemberChangeAsync</c>（ApplicationFormViewModel.ValidationAndSubmit.cs:1057）
     /// 同源：按身份证集合比对，只判名册增减与身份类型变更（跨块移动），
     /// 不比既有成员的属性修改（婚姻/健康状况等），否则任何小改动都会拦住普通保存。
+    /// 共同生活块与赡养块（Support 行）同口径一起判——赡养行的增/减也必须走成员变更接管，
+    /// 不允许原地写进在保档案（2026-11 赡养增减接管链）。
     /// <list type="bullet">
-    /// <item>增员 = 请求共同生活名册里、库内两条名册都没有的身份证。库内仍在赡养名册的
+    /// <item>共同生活增员 = 请求共同生活名册里、库内两条名册都没有的身份证。库内仍在赡养名册的
     ///（赡养→共同生活跨块移动）不算：成员变更端点的增员校验会因身份证仍存在而拒绝，
     /// 普通保存也要先删赡养行再保存（两步办理），此处放行走普通保存原路径。</item>
-    /// <item>减员 = 库内共同生活名册里、请求没有的身份证（户主行除外）。</item>
-    /// <item>身份类型变更 = 减员中身份证仍在请求赡养名册里的（共同生活→赡养跨块移动，
-    /// 接管时按"减员"登记，前端弹窗按桌面文案单列一类）。</item>
+    /// <item>赡养增员 = 请求赡养名册里、库内两条名册与本次共同生活名册都没有的身份证；
+    /// 同时出现在本次共同生活名册的按跨块重复处理，不在此计（由成员新增/表单校验兜住）。</item>
+    /// <item>共同生活减员 = 库内共同生活名册里、请求没有的身份证（户主行除外）。</item>
+    /// <item>赡养减员 = 库内赡养名册里、请求两条名册都没有的身份证；去了共同生活名册的属
+    /// 跨块移动，不在此计（前端按 crossIn 两步办理拦截，服务端放行普通保存）。</item>
+    /// <item>身份类型变更 = 共同生活减员中身份证仍在请求赡养名册里的（共同生活→赡养跨块移动，
+    /// 接管时按减员登记，前端弹窗按桌面文案单列一类）。</item>
     /// <item>两端都跳过户主/申请人行（户主由第 1 步主表单向维护）与身份证为空的行
-    ///（历史空行若不跳过会被永远判成"减员"，保存被卡死）。</item>
-    /// <item>无加载基准（库内名册为空）不检测——与桌面 <c>_loadedMemberEntities.Count == 0</c>
-    /// 跳过接管同口径：没有比对基准时放行会把全部成员误判成增员。</item>
+    ///（历史空行若不跳过会被永远判成减员，保存被卡死）。</item>
+    /// <item>无加载基准（库内一条成员行都没有，含户主）不检测——与桌面
+    /// <c>_loadedMemberEntities.Count == 0</c> 跳过接管同口径：没有比对基准时放行会把
+    /// 全部成员误判成增员。户主单人户**有**基准（户主行不入比对集合但计入行数），
+    /// 否则单人户新增共同生活/赡养成员会被普通保存原地写进在保档案（桌面会接管）。</item>
+    /// <item>请求未携带的名册块视为本次不改写（members / supporters 分块落库），
+    /// 不把块缺失当成整块减员。</item>
     /// </list>
-    /// 与前端 ApplicationFormView 的同名检测必须保持一致（两侧须同步修改）。
+    /// 与前端 ApplicationFormView.detectRosterStructuralChange 及桌面
+    /// TryTakeOverMemberChangeAsync 三侧必须保持一致（任一侧修改须同步另外两侧）。
     /// </summary>
     private async Task<Result<RosterStructuralChange?>> DetectRosterStructuralChangeAsync(
         long applicationId,
-        IReadOnlyList<ApplicationFormMemberDto> requestMembers,
+        IReadOnlyList<ApplicationFormMemberDto>? requestMembers,
         IReadOnlyList<ApplicationFormSupporterDto>? requestSupporters,
         CancellationToken ct)
     {
@@ -688,9 +700,10 @@ public sealed class ApplicationFormService(
                 storedResult.ErrorCode!, storedResult.Message!);
         }
 
+        var storedRows = storedResult.Value ?? [];
         var storedShared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var storedSupport = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var row in storedResult.Value ?? [])
+        foreach (var row in storedRows)
         {
             var idCard = (row.IdCard ?? string.Empty).Trim();
             if (idCard.Length == 0)
@@ -711,9 +724,25 @@ public sealed class ApplicationFormService(
                 : storedShared).Add(idCard);
         }
 
-        var currentShared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var currentSupport = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var member in requestMembers)
+        // 无加载基准（库内一条成员行都没有，含户主行）不检测 —— 与桌面
+        // _loadedMemberEntities.Count == 0 跳过接管同口径：没有比对基准时放行会把
+        // 全部成员误判成增员。只跳过「整表为空」：户主单人户**有**基准（户主行不入
+        // 比对集合但计入行数），否则单人户的成员/赡养增员会被普通保存原地写进在保档案。
+        if (storedRows.Count == 0)
+        {
+            return Result.Success<RosterStructuralChange?>(null);
+        }
+
+        // 请求名册：本次未携带的块视为「不改写」（保持库内现值）——members 与 supporters
+        // 分块落库，缺块=该块原样不动；把块缺失当成整块减员会误拦正常保存。
+        var currentShared = requestMembers is null
+            ? new HashSet<string>(storedShared, StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var currentSupport = requestSupporters is null
+            ? new HashSet<string>(storedSupport, StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var member in requestMembers ?? [])
         {
             var idCard = (member.IdCard ?? string.Empty).Trim();
             if (idCard.Length == 0)
@@ -743,16 +772,26 @@ public sealed class ApplicationFormService(
             }
         }
 
-        if (storedShared.Count == 0 && storedSupport.Count == 0)
-        {
-            return Result.Success<RosterStructuralChange?>(null);
-        }
-
-        var addedCount = currentShared.Count(
+        // 共同生活块增减 + 跨块身份类型变更
+        var addedSharedCount = currentShared.Count(
             id => !storedShared.Contains(id) && !storedSupport.Contains(id));
         var removedShared = storedShared.Where(id => !currentShared.Contains(id)).ToList();
         var categoryChangedCount = removedShared.Count(id => currentSupport.Contains(id));
-        var removedCount = removedShared.Count - categoryChangedCount;
+        var removedSharedCount = removedShared.Count - categoryChangedCount;
+
+        // 赡养块增减（与前端 ApplicationFormView.detectRosterStructuralChange 同式，三侧同步修改）：
+        //  · 赡养增员 = 请求赡养名册里、库内两条名册与本次共同生活名册都没有的身份证——
+        //    同时出现在本次共同生活名册的属跨块重复（按共同生活增员计），不在此重复计数。
+        //  · 赡养减员 = 库内赡养名册里、请求两条名册都没有的身份证——去了共同生活名册的属
+        //    赡养→共同生活跨块移动，不在此计（前端按 crossIn 两步办理拦截，服务端放行
+        //    普通保存，与既有口径一致）。
+        var addedSupportCount = currentSupport.Count(
+            id => !storedSupport.Contains(id) && !storedShared.Contains(id) && !currentShared.Contains(id));
+        var removedSupportCount = storedSupport.Count(
+            id => !currentSupport.Contains(id) && !currentShared.Contains(id));
+
+        var addedCount = addedSharedCount + addedSupportCount;
+        var removedCount = removedSharedCount + removedSupportCount;
 
         return Result.Success<RosterStructuralChange?>(
             addedCount == 0 && removedCount == 0 && categoryChangedCount == 0
@@ -3699,8 +3738,10 @@ public sealed class ApplicationFormService(
     /// <summary>
     /// 年赡养费口径复用 Core <see cref="Supporter"/> 的联动公式：
     /// 月费 × 月数 × 申请表家庭人口（CalcFamilySize），结果舍入到分。
+    /// internal：成员变更端点（ChangeManagementCommandService）新增赡养行时复用同一实现，
+    /// 禁止在 Server 第二处重抄公式。
     /// </summary>
-    private static decimal CalculateAnnualSupportFee(decimal monthlySupportFee, int supportMonths, int familySize)
+    internal static decimal CalculateAnnualSupportFee(decimal monthlySupportFee, int supportMonths, int familySize)
     {
         var months = supportMonths > 0 ? supportMonths : 12;
         var size = familySize > 0 ? familySize : 1;

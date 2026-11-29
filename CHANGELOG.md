@@ -35,6 +35,24 @@
     **审计报的「关系列中文残留 37 行」经复核不成立**（全量含软删只有 Head/空/Son/Daughter/Spouse，
     中文 0 行），① 段只保留 008 同款机械兜底；原方案里按 `is_applicant` 分流的
     「共同生活成员→Head/Other」**语义判断已裁掉**（目标数据 0 行、业务判断无从验证）。
+- **赡养人（Support 行）增减接管链**（决定：做）—— 放开上一批为它禁用的三个按钮：
+  上一批只让「共同生活成员」走接管，因为 `POST …/member-change` 明确拒绝赡养行、增员固定落
+  `SharedLiving`，无法表达「新增/减少赡养抚养扶养义务人」。本批把 Support 行变成成员变更的**一等公民**：
+  - **契约**：`MemberAddRequest` 尾部追加可选 `MemberCategory` + 赡养列、`MemberRemoveRequest` 追加
+    `MemberCategory`；**增员必须显式声明类别**（`ResolveRequestedMemberCategory` 缺省归 `SharedLiving`
+    → 旧客户端与手工弹窗行为零变化，显式值过 `MemberCategoryHelper.Normalize`，只放行
+    `SharedLiving/Support`、拒 `HouseholdHead`）；**减员声明必须与库内一致**（行是权威，防批量共同生活
+    减员误删赡养行）；年费**不信任前端**，服务端经 `internal` 复用 `CalculateAnnualSupportFee` 派生。
+  - **落库顺序对齐桌面**（`ValidationAndSubmit.cs` L1336→L1386）：先落 Support 行、
+    **再** `ExecuteMemberChangeAsync` 重新认定 —— 特困「无义务人」判定才读得到新义务人。
+  - **三侧检测口径统一**（桌面 / 服务端守卫 / 前端）：四类集合同一组公式，注释互指「须同步修改」；
+    二次确认把赡养行并入「新增 X 人 / 减少 Y 人」与桌面同桶、只报非零项。
+  - **顺带修正基准语义**：原「两条名册都空 → 不检测」会让**户主单人户**的新增绕过守卫原地写入
+    （桌面 `_loadedMemberEntities` 含户主行、单人户 count=1 不跳过），现改为「库内任一行即有基准」。
+    这是对上一批 `01109c2` 已注释决策的修正，属**行为变化**。
+  - **Core 一行未改**：`ExecuteMemberChangeAsync` 对 Support 行天然中立（`MemberChangeEntry.MemberCategory`
+    早已存在），且 `nc_biz_supporters` 表已废弃、赡养数据就在 `nc_biz_family_members`
+    （`member_category='Support'`）。
 - **家庭信息修正 / 编辑家庭信息：成员增减接管链**（放开 Step2 增删成员的前置）：
   桌面 `TryTakeOverMemberChangeAsync`（`ValidationAndSubmit.cs:1057-1138`）在普通保存前按**身份证集合**
   比对名册，检出增员/减员/身份类型变更就弹确认、改走 `ExecuteMemberChangeSaveAsync`（停旧建新 + 写变更记录），

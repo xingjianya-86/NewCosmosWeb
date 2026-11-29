@@ -36,6 +36,7 @@ import {
   createEmptyForm,
   type ApplicationFormMember,
   type ApplicationFormModel,
+  type ApplicationFormSupporter,
 } from './form/types'
 import { normalizeIdCard, validateBasic } from './form/validation'
 
@@ -73,7 +74,11 @@ const actionError = ref('')
  * 变更入口模式保存前用它检出增员/减员/身份类型变更，决定是否接管为家庭成员变更；
  * 每次加载表单与每次保存成功后刷新（保存后表单即库内状态）。
  */
-const rosterSnapshot = ref<RosterSnapshot>({ shared: new Map(), support: new Map() })
+const rosterSnapshot = ref<RosterSnapshot>({
+  shared: new Map(),
+  support: new Map(),
+  hasBaseline: false,
+})
 
 let loadTicket = 0
 /** 新建保存后跳编辑地址时，跳过路由监听触发的一次重新加载，避免覆盖后续分类结果。 */
@@ -421,7 +426,8 @@ async function persist(options: { updateRoute?: boolean } = {}): Promise<Persist
   }
 
   if (creating && options.updateRoute !== false) moveToEditRoute(form.value.id)
-  // 保存成功 = 表单已与库内一致：刷新名册快照（含"只增减赡养人"这类不接管的结构变化）。
+  // 保存成功 = 表单已与库内一致：刷新名册快照（草稿态的成员/赡养人增减走这里——
+  // 草稿不接管；变更入口模式的结构增减已在上方转入接管链，不会走到这里）。
   refreshRosterSnapshot()
   return { id: form.value.id, memberChangeTakeover: false }
 }
@@ -704,11 +710,33 @@ interface RosterRowRef {
 interface RosterSnapshot {
   shared: Map<string, RosterRowRef>
   support: Map<string, RosterRowRef>
+  /**
+   * 加载基准是否存在：库内至少一行成员/赡养行（含户主行）——桌面
+   * `_loadedMemberEntities.Count > 0` 同口径。户主单人户**有**基准（户主行不入
+   * 比对集合但计入行数），否则单人户新增成员/赡养人会被普通保存原地写进在保档案。
+   */
+  hasBaseline: boolean
+}
+
+/**
+ * 赡养人行全量字段：types.ts 的 ApplicationFormSupporter 只建模展示子集，
+ * 费用/人员类型等由后端 DTO 追加（与 Step2Members.SupporterRow 同构）。
+ * 接管链构造赡养增员请求时按此局部类型读取；旧数据缺字段为 undefined，按空值处理。
+ */
+type SupporterAddRow = ApplicationFormSupporter & {
+  personType?: string | null
+  phone?: string | null
+  healthStatus?: string | null
+  supportMonths?: number | null
+  supporterFamilySize?: number | null
 }
 
 /**
  * 结构变化检测结果：只含名册增减与身份类型变更——既有成员的属性修改（婚姻/健康状况等）
  * 不接管，否则任何小改动都会造出新档案（桌面同口径注释见 TryTakeOverMemberChangeAsync）。
+ * 共同生活块与赡养块（Support 行）一起判：赡养行的增/减同样必须走接管链，
+ * 不允许原地写进在保档案（服务端 ApplicationFormService.DetectRosterStructuralChangeAsync
+ * 与桌面 TryTakeOverMemberChangeAsync 三侧同步修改）。
  */
 interface RosterStructuralChange {
   /** 新增共同生活成员（身份证不在加载快照内；不含"赡养→共同生活"跨块移动）。 */
@@ -719,6 +747,10 @@ interface RosterStructuralChange {
   categoryOut: RosterRowRef[]
   /** 赡养→共同生活跨块移动：单次保存无法完成（库内赡养行未删，增员校验判重），须两步办理。 */
   crossIn: RosterRowRef[]
+  /** 新增赡养人（身份证不在加载快照两条名册内；含未填身份证的新行——交必填校验拦截）。 */
+  addedSupport: SupporterAddRow[]
+  /** 纯减员赡养人（不含"赡养→共同生活"跨块移动，那类进 crossIn）。 */
+  removedSupport: RosterRowRef[]
 }
 
 /** 用户在接管确认框点「取消」：中止本次保存且不写任何数据（桌面返回"已取消：普通档案未保存"）。 */
@@ -744,7 +776,12 @@ function buildRosterSnapshot(source: ApplicationFormModel): RosterSnapshot {
     const key = idCard.toUpperCase()
     if (!support.has(key)) support.set(key, { id: supporter.id, name: supporter.name })
   }
-  return { shared, support }
+  // 基准 = 库内至少一行成员/赡养行（含户主行，桌面 _loadedMemberEntities.Count > 0 同口径）
+  return {
+    shared,
+    support,
+    hasBaseline: source.members.length > 0 || source.supporters.length > 0,
+  }
 }
 
 function refreshRosterSnapshot(): void {
@@ -754,11 +791,17 @@ function refreshRosterSnapshot(): void {
 /**
  * 按加载快照检出本次保存的名册结构变化。
  * 口径与桌面 TryTakeOverMemberChangeAsync（ValidationAndSubmit.cs:1057）及服务端
- * UpdateAsync 的名册守卫一致——三侧必须同步修改：身份证集合比对、只判增减与
- * 身份类型变更（跨块移动），不比属性修改；无加载基准（快照为空）不接管。
+ * ApplicationFormService.DetectRosterStructuralChangeAsync 一致——三侧必须同步修改：
+ * 身份证集合比对、只判增减与身份类型变更（跨块移动），不比属性修改；
+ * 无加载基准（库内一行成员/赡养行都没有）不接管。
+ * 共同生活块与赡养块一起判：赡养行的增/减同样触发接管（2026-11 赡养增减接管链）。
+ * 注：Web 表单的 members 只含户主 + 共同生活成员（服务端 LoadAsync 过滤赡养行），
+ * 前端把 members 整块当共同生活名册、与服务端按 member_category 分流结果等价。
  */
 function detectRosterStructuralChange(payload: ApplicationFormModel): RosterStructuralChange | null {
   const loaded = rosterSnapshot.value
+  if (!loaded.hasBaseline) return null
+
   const added: ApplicationFormMember[] = []
   const currentShared = new Map<string, ApplicationFormMember>()
   for (const member of payload.members) {
@@ -773,18 +816,30 @@ function detectRosterStructuralChange(payload: ApplicationFormModel): RosterStru
     const key = idCard.toUpperCase()
     if (!currentShared.has(key)) currentShared.set(key, member)
   }
-  const currentSupport = new Map<string, RosterRowRef>()
-  for (const supporter of payload.supporters) {
-    const idCard = (supporter.idCard ?? '').trim()
-    if (!idCard) continue
-    const key = idCard.toUpperCase()
-    if (!currentSupport.has(key)) currentSupport.set(key, { id: supporter.id, name: supporter.name })
-  }
 
-  if (loaded.shared.size === 0 && loaded.support.size === 0) return null
+  // 赡养块：键 → 整行（构造赡养增员请求需要全字段）；空身份证新行同样计入增员交必填校验拦截
+  const currentSupport = new Map<string, SupporterAddRow>()
+  const addedSupport: SupporterAddRow[] = []
+  for (const raw of payload.supporters) {
+    const supporter = raw as SupporterAddRow
+    const idCard = (supporter.idCard ?? '').trim()
+    if (!idCard) {
+      if (supporter.id <= 0) addedSupport.push(supporter)
+      continue
+    }
+    const key = idCard.toUpperCase()
+    if (!currentSupport.has(key)) currentSupport.set(key, supporter)
+  }
 
   for (const [key, member] of currentShared) {
     if (!loaded.shared.has(key) && !loaded.support.has(key)) added.push(member)
+  }
+
+  // 赡养增员：不在加载快照任一名册、且本次不同时是共同生活成员（跨块重复按共同生活增员计）
+  for (const [key, supporter] of currentSupport) {
+    if (loaded.support.has(key) || loaded.shared.has(key)) continue
+    if (currentShared.has(key)) continue
+    addedSupport.push(supporter)
   }
 
   const removed: RosterRowRef[] = []
@@ -794,6 +849,14 @@ function detectRosterStructuralChange(payload: ApplicationFormModel): RosterStru
     const moved = currentSupport.get(key)
     if (moved) categoryOut.push({ id: ref.id, name: moved.name })
     else removed.push(ref)
+  }
+
+  // 赡养减员：加载快照赡养名册里、本次两条名册都没有的身份证；
+  // 去了共同生活名册的属跨块移动 → 进 crossIn（两步办理），不在此计。
+  const removedSupport: RosterRowRef[] = []
+  for (const [key, ref] of loaded.support) {
+    if (currentSupport.has(key) || currentShared.has(key)) continue
+    removedSupport.push(ref)
   }
 
   const crossIn: RosterRowRef[] = []
@@ -807,18 +870,26 @@ function detectRosterStructuralChange(payload: ApplicationFormModel): RosterStru
     added.length === 0 &&
     removed.length === 0 &&
     categoryOut.length === 0 &&
-    crossIn.length === 0
+    crossIn.length === 0 &&
+    addedSupport.length === 0 &&
+    removedSupport.length === 0
   ) {
     return null
   }
-  return { added, removed, categoryOut, crossIn }
+  return { added, removed, categoryOut, crossIn, addedSupport, removedSupport }
 }
 
-/** 弹窗正文：逐字对齐桌面 TryTakeOverMemberChangeAsync L1125-1127（只报有变化的项）。 */
+/**
+ * 弹窗正文：逐字对齐桌面 TryTakeOverMemberChangeAsync L1113-1127（只报有变化的项）。
+ * 赡养行与共同生活行合并计数——桌面 addedMembers/removedMembers 本就含赡养行
+ * （FamilyMembers 单集合按身份证比对），不单列赡养小计。
+ */
 function buildMemberChangeConfirmText(change: RosterStructuralChange): string {
   const parts: string[] = []
-  if (change.added.length > 0) parts.push(`新增 ${change.added.length} 人`)
-  if (change.removed.length > 0) parts.push(`减少 ${change.removed.length} 人`)
+  const addedCount = change.added.length + change.addedSupport.length
+  const removedCount = change.removed.length + change.removedSupport.length
+  if (addedCount > 0) parts.push(`新增 ${addedCount} 人`)
+  if (removedCount > 0) parts.push(`减少 ${removedCount} 人`)
   if (change.categoryOut.length > 0) {
     const transitions = change.categoryOut.map(
       (item) => `${item.name || '未命名'}（共同生活成员→赡养抚养扶养）`,
@@ -852,9 +923,10 @@ function todayString(): string {
 
 /**
  * 成员增减接管执行（桌面 ExecuteMemberChangeSaveAsync 的 Web 对应）：
- * 二次确认 → 调既有成员变更端点（CHANGE_MANAGE 权限/数据范围/事务/停旧建新+变更记录都在那条链上）
- * → 整单表单落进新档案（桌面同事务落成员+经济+调查）→ 按新经济刷新分类 → 进入档案制作
- * （桌面 ValidationAndSubmit.cs:1421-1431 的去向，照做）。
+ * 二次确认 → 调既有成员变更端点（CHANGE_MANAGE 权限/数据范围/事务/停旧建新+变更记录都在那条链上；
+ * 赡养行的增/减经元素 memberCategory 显式声明，端点按其落 member_category 并与库内比对）
+ * → 整单表单落进新档案（桌面同事务落成员+经济+调查；赡养行由新档的 supporters 块整体 upsert）
+ * → 按新经济刷新分类 → 进入档案制作（桌面 ValidationAndSubmit.cs:1421-1431 的去向，照做）。
  * 取消确认抛 MemberChangeCancelledError 中止保存；失败文案都指明可重试路径。
  */
 async function executeMemberChangeTakeover(change: RosterStructuralChange): Promise<void> {
@@ -874,6 +946,14 @@ async function executeMemberChangeTakeover(change: RosterStructuralChange): Prom
   if (blankAdded.length > 0) {
     throw new Error(`有 ${blankAdded.length} 名新增成员未填写姓名或身份证号，请补全后再提交`)
   }
+  const blankAddedSupport = change.addedSupport.filter(
+    (row) => !(row.name ?? '').trim() || !normalizeIdCard(row.idCard),
+  )
+  if (blankAddedSupport.length > 0) {
+    throw new Error(
+      `有 ${blankAddedSupport.length} 名新增赡养人未填写姓名或身份证号，请补全后再提交`,
+    )
+  }
 
   // 二次确认：文案逐字对齐桌面 L1125-1127；取消 → 中止本次保存（不写任何数据）。
   try {
@@ -891,30 +971,76 @@ async function executeMemberChangeTakeover(change: RosterStructuralChange): Prom
     throw new MemberChangeCancelledError()
   }
 
-  const removals: MemberRemoveRequest[] = [...change.removed, ...change.categoryOut].map(
-    (item) => ({
-      memberId: item.id,
-      reasonCode: AUTO_REASON_CODE,
-      reasonName: AUTO_REASON_NAME,
-      eventDate: todayString(),
-      eventTime: null,
-      remark: AUTO_REASON_REMARK,
-    }),
-  )
-  const additions: MemberAddRequest[] = change.added.map((member) => ({
-    name: member.name.trim(),
-    idCard: normalizeIdCard(member.idCard),
-    relationshipToHead: member.relation,
-    gender: member.gender || null,
-    age: member.age ?? null,
-    birthDate: member.birthDate || null,
-    healthStatus: member.healthStatus || null,
-    phone: member.phone || null,
-    reasonCode: AUTO_REASON_CODE,
-    reasonName: AUTO_REASON_NAME,
-    eventDate: todayString(),
-    remark: AUTO_REASON_REMARK,
-  }))
+  // 减员：共同生活行（含身份类型变更的旧身份行）声明 SharedLiving；赡养行声明 Support——
+  // 服务端以库内实际类别为准并与该声明比对，不符即拒（防批量减员误删赡养行）。
+  const removals: MemberRemoveRequest[] = [
+    ...[...change.removed, ...change.categoryOut].map(
+      (item): MemberRemoveRequest => ({
+        memberId: item.id,
+        memberCategory: 'SharedLiving',
+        reasonCode: AUTO_REASON_CODE,
+        reasonName: AUTO_REASON_NAME,
+        eventDate: todayString(),
+        eventTime: null,
+        remark: AUTO_REASON_REMARK,
+      }),
+    ),
+    ...change.removedSupport.map(
+      (item): MemberRemoveRequest => ({
+        memberId: item.id,
+        memberCategory: 'Support',
+        reasonCode: AUTO_REASON_CODE,
+        reasonName: AUTO_REASON_NAME,
+        eventDate: todayString(),
+        eventTime: null,
+        remark: AUTO_REASON_REMARK,
+      }),
+    ),
+  ]
+  const additions: MemberAddRequest[] = [
+    ...change.added.map(
+      (member): MemberAddRequest => ({
+        name: member.name.trim(),
+        idCard: normalizeIdCard(member.idCard),
+        relationshipToHead: member.relation,
+        gender: member.gender || null,
+        age: member.age ?? null,
+        birthDate: member.birthDate || null,
+        healthStatus: member.healthStatus || null,
+        phone: member.phone || null,
+        memberCategory: 'SharedLiving',
+        reasonCode: AUTO_REASON_CODE,
+        reasonName: AUTO_REASON_NAME,
+        eventDate: todayString(),
+        remark: AUTO_REASON_REMARK,
+      }),
+    ),
+    // 赡养增员：类别显式声明 Support（服务端据此落 member_category='Support' 并写赡养列）。
+    // 赡养卡无出生日期字段 → birthDate 传空，服务端按身份证回推；
+    // 理由照发 AUTO（桌面自动接管同样给赡养增员合成理由，服务端 SUPPORT 侧只是豁免必填）。
+    ...change.addedSupport.map(
+      (row): MemberAddRequest => ({
+        name: (row.name ?? '').trim(),
+        idCard: normalizeIdCard(row.idCard),
+        relationshipToHead: row.relation,
+        gender: row.gender || null,
+        age: row.age ?? null,
+        birthDate: null,
+        healthStatus: row.healthStatus || null,
+        phone: row.phone || null,
+        memberCategory: 'Support',
+        personType: row.personType || null,
+        monthlySupportFee: row.monthlySupportFee ?? null,
+        supportMonths: row.supportMonths ?? null,
+        supporterFamilySize: row.supporterFamilySize ?? null,
+        isSupportAbility: row.isSupportAbility ?? true,
+        reasonCode: AUTO_REASON_CODE,
+        reasonName: AUTO_REASON_NAME,
+        eventDate: todayString(),
+        remark: AUTO_REASON_REMARK,
+      }),
+    ),
+  ]
 
   // 变更原因：复用表单「原因详情」（桌面 ApplicationReasonDetail = Step4 入户调查），
   // 为空时给桌面同款默认值。

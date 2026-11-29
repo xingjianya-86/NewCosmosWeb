@@ -233,8 +233,13 @@ public sealed record GraceConfirmRequest(int Months);
 public sealed record VerifyStopRequest(string? StopDate);
 
 /// <summary>
-/// 家庭成员变更：新增/减员/属性变更三路一起提交；逐人原因必填。
+/// 家庭成员变更：新增/减员/属性变更三路一起提交；逐人原因必填（SUPPORT 增员豁免，见下）。
 /// 服务端先在同一事务内落成员行，再调 Core ExecuteMemberChangeAsync 重新认定并停旧建新。
+/// <para>
+/// 赡养行（member_category='Support'）的增/减经元素上的 <c>MemberCategory</c> 显式声明
+/// （2026-11 赡养增减接管链）：不靠前端隐式映射，服务端按声明落 member_category 并与库内
+/// 实际类别比对。缺省值保持旧客户端行为（增员=SharedLiving、减员须与库内类别一致才放行）。
+/// </para>
 /// </summary>
 public sealed record MemberChangeRequest(
     string ChangeReason,
@@ -242,6 +247,16 @@ public sealed record MemberChangeRequest(
     IReadOnlyList<MemberRemoveRequest>? Removals,
     IReadOnlyList<MemberModifyRequest>? Modifications);
 
+/// <param name="MemberCategory">
+/// 成员类别声明：缺省/空 = SharedLiving（旧客户端行为）；"Support" = 新增赡养抚养扶养行。
+/// 取值经 <c>MemberCategoryHelper.Normalize</c> 归一（接受代码值与中文显示值），
+/// 只放行 SharedLiving / Support，其余取值拒绝。增员没有库内行可比对，必须由该字段声明。
+/// </param>
+/// <param name="PersonType">赡养行：人员类型（赡养/抚养/扶养）；共同生活增员忽略。</param>
+/// <param name="MonthlySupportFee">赡养行：月赡养费（元）。年费由服务端按 Core 口径派生，前端年费一律忽略。</param>
+/// <param name="SupportMonths">赡养行：赡养月数（缺省 12）。</param>
+/// <param name="SupporterFamilySize">赡养行：赡养人自家人口（缺省 1）。</param>
+/// <param name="IsSupportAbility">赡养行：是否有赡养能力（分类特困「无义务人」判定输入；缺省 true）。</param>
 public sealed record MemberAddRequest(
     string Name,
     string IdCard,
@@ -254,15 +269,26 @@ public sealed record MemberAddRequest(
     string ReasonCode,
     string ReasonName,
     string? EventDate,
-    string? Remark);
+    string? Remark,
+    string? MemberCategory = null,
+    string? PersonType = null,
+    decimal? MonthlySupportFee = null,
+    int? SupportMonths = null,
+    int? SupporterFamilySize = null,
+    bool? IsSupportAbility = null);
 
+/// <param name="MemberCategory">
+/// 成员类别声明：缺省/空 = SharedLiving（旧客户端行为）。减员有库内行，服务端以库内实际类别为准、
+/// 与本声明比对——行是 Support 而未声明 Support（或反之）一律拒绝，防止批量减员误删赡养行。
+/// </param>
 public sealed record MemberRemoveRequest(
     long MemberId,
     string ReasonCode,
     string ReasonName,
     string? EventDate,
     string? EventTime,
-    string? Remark);
+    string? Remark,
+    string? MemberCategory = null);
 
 /// <summary>
 /// 属性变更（姓名/身份证/户主标识不在可改范围）：仅允许关系、健康、就业、劳动能力、

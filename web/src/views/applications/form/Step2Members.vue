@@ -292,25 +292,15 @@ const structuralHintTitle = computed(() =>
 )
 
 /**
- * 赡养抚养扶养人的**增减**：变更入口模式下仍然禁用（与共同生活成员不同）。
+ * 赡养抚养扶养人的增减：与共同生活成员同一套锁定/提示（2026-11 赡养增减接管链放开）。
  *
- * 共同生活成员的增减已有接管链 —— 保存时检出即弹「家庭成员变更」确认并停旧建新、写变更记录。
- * 但赡养行走不通这条链：
- *   · `POST …/change-management/{id}/member-change` 明确拒绝赡养行（"请在赡养人维护中处理"）；
- *   · 它的增员又固定落 `SharedLiving`，无法表达「新增赡养义务人」。
- * 放行 = 把结构变更原地写进在保档案且不留变更记录 —— 正是本次接管链要堵的同一个洞。
- * 要放开需先扩展 `MemberChangeRequest` / `ChangeManagementCommandService.MemberChangeAsync`
- * 支持 Support 行（增/减两向 + 逐人理由），属独立一批。
+ * 曾单独禁用（`supporterStructuralLocked`）：成员变更端点拒绝赡养行、增员固定落 SharedLiving，
+ * 放行会把结构变更原地写进在保档案且不留变更记录。现已扩展
+ * `MemberChangeRequest` 元素的 `memberCategory` 维度（增员显式声明 Support、减员与库内类别比对）
+ * 并同步服务端守卫 `ApplicationFormService.DetectRosterStructuralChangeAsync` 的检测口径——
+ * 保存时检出赡养增减同样弹「家庭成员变更」确认并停旧建新、写变更记录，三侧（桌面/服务端/前端）
+ * 同口径。禁用只剩只读态（`isReadonly`），提示复用 `structuralHintTitle`。
  */
-const supporterStructuralLocked = computed(
-  () => isReadonly.value || Boolean(props.nonDraftEditable),
-)
-
-const supporterStructuralTitle = computed(() =>
-  props.nonDraftEditable
-    ? '在保档案的赡养人增减暂不能在此办理：请在普通编辑（草稿）中维护，或到动态管理的「家庭成员变更」办理'
-    : structuralHintTitle.value,
-)
 
 // ── 身体状况即时派生（残疾证号 / 疾病分类 / 重病勾选 / 年龄）────────
 // 成员与赡养人同构：程序化赋值必须函数直调，@change 只覆盖用户手选；
@@ -1171,11 +1161,11 @@ onMounted(() => {
 
     <NcCard title="赡养抚养扶养">
       <template #actions>
-        <el-button type="primary" :icon="Plus" :disabled="supporterStructuralLocked" :title="supporterStructuralTitle" @click="addSupporter">新增人员</el-button>
+        <el-button type="primary" :icon="Plus" :disabled="isReadonly" :title="structuralHintTitle" @click="addSupporter">新增人员</el-button>
       </template>
 
       <el-empty v-if="supporters.length === 0" description="暂无赡养抚养扶养人员，点击右上角“新增人员”添加">
-        <el-button type="primary" :icon="Plus" :disabled="supporterStructuralLocked" :title="supporterStructuralTitle" @click="addSupporter">新增人员</el-button>
+        <el-button type="primary" :icon="Plus" :disabled="isReadonly" :title="structuralHintTitle" @click="addSupporter">新增人员</el-button>
       </el-empty>
 
       <div v-else class="supporter-list">
@@ -1196,8 +1186,8 @@ onMounted(() => {
               text
               type="danger"
               :icon="Delete"
-              :disabled="supporterStructuralLocked"
-              :title="supporterStructuralTitle"
+              :disabled="isReadonly"
+              :title="structuralHintTitle"
               @click="removeSupporter(supporter)"
             >
               删除
