@@ -88,7 +88,18 @@
 
 ### 修复
 
-- **停旧建新后的档案制作走错业务类型（模板分类/打印权限错位）**：成员变更接管链收尾跳
+- **补全收尾会把已停保档案改回在保（P1，两端共有）**：`MarkDataCompletedAsync` 的状态回写是
+  `CASE WHEN status IN (Approved, Completed) THEN status ELSE Approved END` ——
+  **Stopped 落进 ELSE 分支被推进成 Approved**。生产现有 4 行「导入建档 + `data_completed_at`
+  为空 + 已 Stopped」的半成品（app 38/40/43/52），一旦触发补全收尾就会被复活成在保，
+  既污染在保口径、又违反「停旧建新旧档必须保持 Stopped」。
+  触发路径（我上一批接线后概率上升）：`?mode=family-correction` 打开这类档案时
+  `ValidateChangeEntryAsync` 的 `IsCompletionMode` 分支会放行（`ApplicationFormService.cs:218`），
+  保存即走到这段。
+  修法：保持集扩为 `Approved / Completed / Stopped / Refused` —— 只推进 `Draft/Submitted`
+  这类未定态，**终态一律保持**。桌面 `NewCosmosCode` 同一函数一字不差，已同步修
+  （`NewCosmos` 仓库同批提交）。
+成员变更接管链收尾跳
   `/archives/production?applicationId=newId` → `ArchiveProductionView.resolveContext()` 把它解析成
   **`FamilyApplication`**，而桌面走 `ApplicationReviewArchiveParameter(newId, 旧ID, "成员变更")`
   → `InitializeFromApplicationReviewAsync` 把 `_currentBusinessType` 切到 **`EconomicReview`**
