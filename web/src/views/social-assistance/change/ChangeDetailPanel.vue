@@ -45,7 +45,7 @@ const monthlyFlags = computed(() => {
 })
 
 function memberMeta(member: ChangeMember): string {
-  const parts = [member.relationshipText || member.relationship, member.gender, ageText(member.age)]
+  const parts = [member.relationshipText || member.relationship, member.genderText || member.gender, ageText(member.age)]
   return parts.filter((part) => Boolean(part && String(part).trim() && part !== '—')).join(' · ')
 }
 </script>

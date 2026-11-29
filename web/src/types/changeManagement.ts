@@ -92,6 +92,8 @@ export interface ChangeMember {
   relationship: string
   relationshipText: string
   gender: string
+  /** 性别显示名（男/女）；服务端 DictValueMapper 生成，前端禁止直接渲染裸 gender。 */
+  genderText: string
   age: number | null
   birthDate: string | null
   healthStatus: string

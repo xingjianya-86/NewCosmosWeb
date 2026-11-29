@@ -133,6 +133,8 @@ public sealed record ChangeMemberDto(
     string Relationship,
     string RelationshipText,
     string Gender,
+    /// <summary>性别显示名（男/女）。服务端 DictValueMapper 生成，前端不要再用裸 gender 兜底。</summary>
+    string GenderText,
     int? Age,
     DateTime? BirthDate,
     string HealthStatus,

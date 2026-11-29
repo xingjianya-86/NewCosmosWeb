@@ -88,7 +88,15 @@
 
 ### 修复
 
-- **补全收尾会把已停保档案改回在保（P1，两端共有）**：`MarkDataCompletedAsync` 的状态回写是
+- **动态管理成员行性别露英文 key（`Male`）**：`ChangeMemberDto` 有 `Relationship/HealthStatus/EmploymentStatus/
+  WorkCapacity/EducationLevel/MaritalStatus/PoliticalStatus/MemberCategory` 共 8 个 `*Text`，**唯独漏了 `GenderText`**，
+  于是 `ChangeDetailPanel` / `HeadChangeView` / `HouseholdDeathChangeView` / `MemberChangeDialog` 四处的
+  `member.gender` 直接把落库的 `Male` 渲染出来。已补 `GenderText`（服务端 `DictValueMapper.ToFormGender`）
+  并把四处改为 `genderText || gender` 兜底。
+  审计表 A 还列出另外 6 处缺 `*Text`（大学生 `memberCategory`、近亲属 `gender`、档案查询
+  `hukouType/gender/ethnicity/applicationReason`、银行流水 `relationship`、月报 `Gender`、临时救助 `hukouType`）
+  与 `DictValueMapper`/`DictDisplayHelper` 双轨问题，排在下一批。
+`MarkDataCompletedAsync` 的状态回写是
   `CASE WHEN status IN (Approved, Completed) THEN status ELSE Approved END` ——
   **Stopped 落进 ELSE 分支被推进成 Approved**。生产现有 4 行「导入建档 + `data_completed_at`
   为空 + 已 Stopped」的半成品（app 38/40/43/52），一旦触发补全收尾就会被复活成在保，

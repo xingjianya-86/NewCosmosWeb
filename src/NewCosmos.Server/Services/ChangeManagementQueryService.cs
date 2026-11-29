@@ -797,6 +797,7 @@ public static class ChangeManagementQueryService
             relationship,
             Display(dictionaries, DictionaryTypeCodes.FamilyRelationships, relationship),
             member.Gender ?? string.Empty,
+            DictValueMapper.ToFormGender(member.Gender),
             ResolveAge(member),
             member.BirthDate == default ? null : member.BirthDate,
             health,

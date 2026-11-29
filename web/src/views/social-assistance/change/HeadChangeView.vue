@@ -211,7 +211,7 @@ onMounted(() => {
             <span class="candidate__main">
               <strong>{{ member.name }}</strong>
               <small>
-                {{ member.relationshipText || member.relationship }} · {{ member.gender }} ·
+                {{ member.relationshipText || member.relationship }} · {{ member.genderText || member.gender }} ·
                 {{ ageText(member.age) }}
               </small>
               <small>{{ member.idCardMasked }}</small>

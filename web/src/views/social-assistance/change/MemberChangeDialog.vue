@@ -541,7 +541,7 @@ function handleResultDone(): void {
               <div class="person-main">
                 <strong>{{ member.name }}</strong>
                 <span>
-                  {{ member.relationshipText || member.relationship }} · {{ member.gender }} ·
+                  {{ member.relationshipText || member.relationship }} · {{ member.genderText || member.gender }} ·
                   {{ member.age ?? '—' }} 岁
                 </span>
                 <small>{{ member.idCardMasked }}</small>
