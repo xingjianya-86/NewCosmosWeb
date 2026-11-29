@@ -34,9 +34,49 @@
 | 009 | `009_other_difficulty_relationship_cleanup.sql` | 其他困难台账人员表关系列统一 → `FamilyRelationships.item_key`（幂等 UPDATE） |
 | 010 | `010_template_change_notice_categories.sql` | 模板 241《档案_变更告知书》移除「新增」操作位，防新增档混入变动文书（幂等 UPDATE） |
 | 011 | `011_economic_review_snapshots.sql` | 经济复核「覆写前旧值」快照表（幂等 CREATE，Review 模式固化/复核后清除） |
+| 012 | `012_change_category_cleanup.sql` | `nc_biz_change_records.change_category` 空串归一为 NULL（2 行历史脏值，备份表 `nc_sys_change_catfix_bak_20261129`） |
+| 013 | `013_web_migrations_registry.sql` | 建 Web 侧迁移登记表 `nc_sys_web_migrations` 并回填 001~013 |
 
 首次部署沿用 `NC_AUTO_MIGRATE=true` 跑完上述迁移后改回 `false`
 （见仓库根 `deploy/README.md` 第 5 节第 3 步）。
+
+## 1.1 迁移登记对账
+
+两个仓库共享同一个 `new_cosmos` 库，但迁移各存一套、**登记表也各存一张，勿混用**：
+
+| | 仓库 | 迁移目录 | 登记表 | 对账工具 |
+|---|---|---|---|---|
+| 桌面 | `NewCosmosCode` | `docs/migrations/*.sql` | `nc_sys_migrations` | `deploy\check_migrations.ps1`（`-Verify` 结构核验、`-Mark` 登记） |
+| Web | `NewCosmosWeb` | `src/NewCosmos.Server/Migrations/*.sql` | `nc_sys_web_migrations` | 见下方对账 SQL |
+
+**为什么分两张表**：`check_migrations.ps1` 会把「登记表有、`docs/migrations` 没有」的行当
+**孤儿**黄字报出。把 Web 的 `001~013` 塞进 `nc_sys_migrations` 只会制造假警报；
+而且 `002/003/005/006` 与桌面 `20261126_elderly_certification`、`20261126_elderly_info_change`、
+`20261112_ai_judgment_cache`、`20261127_remote_assistance` 是**同一件事的两份拷贝**，登记两遍即重复计数。
+
+**约定：每个新 Web 迁移的 SQL 末尾追加**（生产 `NC_AUTO_MIGRATE=0`，一律手工 `psql -f` 执行，
+执行器代记不可靠，所以登记必须写在迁移文件里）：
+
+```sql
+INSERT INTO nc_sys_web_migrations (file_name, applied_by)
+VALUES ('0NN_xxx.sql', 'migrate') ON CONFLICT (file_name) DO NOTHING;
+```
+
+对账（两个方向都应为 0）：
+
+```sql
+-- ① 文件有、登记无（漏登记）
+SELECT m.file_name FROM nc_sys_web_migrations m RIGHT JOIN (
+  SELECT unnest(ARRAY['001_printer_binding.sql'/* …以此类推，列出 Migrations/*.sql */]) AS file_name
+) f ON f.file_name = m.file_name WHERE m.id IS NULL;
+
+-- ② 登记有、文件无（孤儿）
+SELECT file_name FROM nc_sys_web_migrations
+ WHERE file_name NOT IN (/* Migrations/*.sql 文件名列表 */);
+```
+
+> 实操上更省事：`SELECT file_name FROM nc_sys_web_migrations ORDER BY id;` 与
+> `ls src/NewCosmos.Server/Migrations/*.sql` 目视比对即可（当前 13 = 13）。
 
 ## 2. 手工执行 SQL
 
