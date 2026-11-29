@@ -17,6 +17,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'economic-review': []
+  'family-correction': []
+  'edit-family-info': []
   'member-change': []
   'head-change': []
   'household-death': []
@@ -214,6 +216,27 @@ function memberMeta(member: ChangeMember): string {
           @click="emit('economic-review')"
         >
           经济状况复核
+        </el-button>
+        <!-- 两个变更入口模式（桌面 ChangeViewModel.NavigateToFamilyCorrectionAsync /
+             NavigateToEditFamilyInfoAsync）。准入（状态 + 家庭信息修正的当前复核周期）
+             由表单页 GET ?mode= 的服务端校验兜底并显示桌面同款文案，这里只按「在保」门控。 -->
+        <el-button
+          class="action"
+          plain
+          v-if="!detail.isStopped"
+          :disabled="!detail.canManage || Boolean(busy)"
+          @click="emit('family-correction')"
+        >
+          家庭信息修正
+        </el-button>
+        <el-button
+          class="action"
+          plain
+          v-if="!detail.isStopped"
+          :disabled="!detail.canManage || Boolean(busy)"
+          @click="emit('edit-family-info')"
+        >
+          编辑家庭信息
         </el-button>
         <el-button
           v-if="detail.canChangeMember"

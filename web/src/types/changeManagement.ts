@@ -341,4 +341,10 @@ export interface GraceConfirmResult {
 export interface ResumeGuaranteeResponse {
   success: boolean
   applicationId: number
+  /**
+   * 恢复后分类仍属停保族（归档终结停保：判定不合格 / 分类为停保类）。
+   * 不重新认定会出现「在保但分类为停保类」的脏口径 → 提示改引导先办经济状况复核
+   * （对齐桌面 `ChangeViewModel.cs:1163-1168` 的分类护栏）。
+   */
+  needEconomicReview?: boolean
 }

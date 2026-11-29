@@ -710,7 +710,16 @@ public static class ChangeManagementCommandService
                     result.ErrorCode!, result.Message!);
             }
 
-            return Result.Success(new ResumeGuaranteeResponse(true, applicationId));
+            // 分类护栏（桌面 ChangeViewModel.cs:1163-1168）：归档终结停保的档案恢复后
+            // 分类仍是停保类，不重新认定会出现「在保但分类为停保类」的脏口径
+            // → 前端据此改用「请接着办理经济状况复核」的提示。
+            var classification = await database.QuerySingleAsync<string>(
+                "SELECT COALESCE(classification_result, '') FROM nc_biz_applications WHERE id = $1",
+                ct, applicationId);
+            var needEconomicReview = classification.IsSuccess
+                && ClassificationConstants.StopCategoryCodes.Contains(classification.Value ?? string.Empty);
+
+            return Result.Success(new ResumeGuaranteeResponse(true, applicationId, needEconomicReview));
         }
         catch (Exception ex)
         {

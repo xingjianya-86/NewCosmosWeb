@@ -521,6 +521,18 @@ public static class ApplicationFormModes
         => string.Equals(mode, FamilyCorrection, StringComparison.Ordinal)
            || string.Equals(mode, EditFamilyInfo, StringComparison.Ordinal);
 
+    /// <summary>
+    /// 是否放行「非草稿档案」的写回（Core <c>UpdateAsync</c> 的 <c>allowNonEditable</c> 参数）。
+    /// <para>三个模式都需要：经济复核要在 <c>Approved</c> 档案上写回 Step3 经济与 Step5 判定；
+    /// 两个变更入口要写回全表单。</para>
+    /// <para><b>必须与 <see cref="IsChangeEntry"/> 分开</b>——准入校验只对两个变更入口做
+    ///（经济复核保持零准入现状），而写回放行三者都要。混用会让 <c>mode=review</c> 保存时
+    /// 落到「仅草稿状态的申请可以保存」分支，已审批档案的经济数据存不进去，
+    /// 整个经济复核流程卡死。</para>
+    /// </summary>
+    public static bool AllowsNonEditable(string? mode)
+        => IsChangeEntry(mode) || string.Equals(mode, Review, StringComparison.Ordinal);
+
     /// <summary>是否为白名单内的已知模式（null = 未指定，按普通编辑处理）。</summary>
     public static bool IsKnown(string? mode)
         => mode is null or Review or FamilyCorrection or EditFamilyInfo;

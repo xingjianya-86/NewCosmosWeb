@@ -10,6 +10,13 @@
 
 ### 新增
 
+- **「家庭信息修正」「编辑家庭信息」入口按钮**：动态管理详情面板办理入口区新增两枚（与「经济状况复核」同区、
+  按「在保」门控）。不做前端预检——准入（状态闸 + 家庭信息修正的当前复核周期校验）由表单页 `GET ?mode=` 的
+  服务端判定并回显桌面同款文案，避免两处口径漂移；跳转带 `returnTo` 以便返回动态管理。
+- **恢复保障分类护栏**：恢复成功后若分类仍属停保族（归档终结停保），提示改为
+  「该档案原判定不合格，请接着办理经济状况复核重新认定分类后再调整待遇」，否则用普通成功文案。
+  服务端 `ResumeGuaranteeResponse` 新增 `needEconomicReview`，判定用 Core 的
+  `ClassificationConstants.StopCategoryCodes`，对齐桌面 `ChangeViewModel.cs:1163-1168`。
 - 高龄老人年度认证：认证活动、认证记录、停止预览、报表导出。
 - 高龄老人信息变更：变更申请、审核流转、列表查询。
 - 认证报表 PDF 支持内置中文字体（Noto Sans），不依赖服务器系统字体包。
@@ -46,6 +53,14 @@
 
 ### 修复
 
+- **经济复核模式下表单根本存不进去（P0）**：`ApplicationFormModes.IsChangeEntry` 只认
+  `family-correction`/`edit-family-info`、**不含 `review`**，而三处写回点（保存 / 分类判定 / 供养方式）
+  都拿它当 `allowNonEditable` 用 → `mode=review` 打开已审批档案时，Step3 经济一保存就撞
+  「仅草稿状态的申请可以保存」，`ClassifyAsync` 的写回更是**根本没传** `allowNonEditable`
+  （`applications.UpdateAsync(application, ct)`），整个经济复核流程卡死。
+  现拆成两个正交概念：`IsChangeEntry` 只管**准入校验**（复核保持零准入现状），
+  新增 `AllowsNonEditable` 管**写回放行**（三个模式都要），三处调用点全部改用后者；
+  复核模式另加一道「仅已审批/已完成档案」状态闸（草稿/停保/不予受理不许被复核写回）。
 - **数据补全永远完不成 → 档案卡死在草稿 + 重复建档（P0）**：Web 的补全收尾三件套**一个都没接**——
   Core 里 `MarkDataCompletedAsync`（`ApplicationService.cs:711`）与
   `DeleteImportedFamilyByApplicationAsync`（`ImportedArchiveService.cs:599`）**零调用方**，

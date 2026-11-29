@@ -445,7 +445,8 @@ async function handleEconomicReview(): Promise<void> {
 
   try {
     await ElMessageBox.confirm(
-      '经济状况复核需在五步申请表单中完成。当前 Web 五步表单仅支持草稿编辑：已审批档案可进入查看复核信息，但保存会被服务端拒绝。是否继续前往？',
+      '经济状况复核将在五步申请表单中完成：第 1/2 步锁定，第 3 经济、第 4 调查、第 5 认定可编辑。' +
+        '提交后由服务端比对旧值判定分类/保障金/停保是否变化 → 停旧建新。是否前往？',
       '经济状况复核',
       {
         type: 'warning',
@@ -458,6 +459,29 @@ async function handleEconomicReview(): Promise<void> {
   }
 
   void router.push({ path: `/applications/${current.applicationId}/edit`, query: { mode: 'review' } })
+}
+
+/**
+ * 两个变更入口模式（桌面 NavigateToFamilyCorrectionAsync / NavigateToEditFamilyInfoAsync）。
+ * 不做前端预检：准入（状态闸 + 家庭信息修正的「当前复核周期」校验）在表单页 GET ?mode= 由
+ * 服务端判定并回显桌面同款文案，避免这里再抄一份规则、两处口径漂移。
+ */
+function goToChangeEntryMode(mode: 'family-correction' | 'edit-family-info'): void {
+  const current = requireDetail()
+  if (!current) return
+
+  void router.push({
+    path: `/applications/${current.applicationId}/edit`,
+    query: { mode, returnTo: LIST_PATH },
+  })
+}
+
+function handleFamilyCorrection(): void {
+  goToChangeEntryMode('family-correction')
+}
+
+function handleEditFamilyInfo(): void {
+  goToChangeEntryMode('edit-family-info')
 }
 
 async function handleVerifyStop(): Promise<void> {
@@ -521,8 +545,14 @@ async function handleResumeGuarantee(): Promise<void> {
 
   actionBusy.value = true
   try {
-    await submitResumeGuarantee(current.applicationId)
-    ElMessage.success('恢复保障成功，档案已恢复为在保，可继续办理变更业务。')
+    const resumed = await submitResumeGuarantee(current.applicationId)
+    // 分类护栏（桌面 ChangeViewModel.cs:1163-1168）：归档终结停保的档案恢复后分类仍是停保类，
+    // 不重新认定会出现「在保但分类为停保类」的脏口径 → 明确引导先办经济状况复核。
+    ElMessage.success(
+      resumed.needEconomicReview
+        ? '恢复成功。该档案原判定不合格，请接着办理「经济状况复核」重新认定分类后再调整待遇。'
+        : '恢复保障成功，档案已恢复为在保，可继续办理变更业务。',
+    )
     // 与核验停止不同：恢复后档案重新回到在享列表，详情保持打开并刷新状态徽标
     await load()
     const id = selectedId.value
@@ -923,6 +953,8 @@ function handleRefresh(): void {
             :history-loading="historyLoading"
             :busy="actionBusy"
             @economic-review="handleEconomicReview"
+            @family-correction="handleFamilyCorrection"
+            @edit-family-info="handleEditFamilyInfo"
             @member-change="openMemberChange"
             @head-change="goHeadChange"
             @household-death="goHouseholdDeath"
@@ -959,6 +991,8 @@ function handleRefresh(): void {
         :busy="actionBusy"
         show-close
         @economic-review="handleEconomicReview"
+        @family-correction="handleFamilyCorrection"
+        @edit-family-info="handleEditFamilyInfo"
         @member-change="openMemberChange"
         @head-change="goHeadChange"
         @household-death="goHouseholdDeath"

@@ -426,6 +426,7 @@ public sealed class ApplicationFormService(
         // （桌面 SaveApplicationCoreAsync 传 allowNonEditable=IsChangeMode），状态保持原值不降级；
         // 其余模式维持原闸「仅草稿可保存」不动。
         var changeEntry = ApplicationFormModes.IsChangeEntry(mode);
+        var allowNonEditable = ApplicationFormModes.AllowsNonEditable(mode);
         if (changeEntry)
         {
             var entryCheck = await ValidateChangeEntryAsync(application, mode, checkPeriod: false, ct);
@@ -433,6 +434,19 @@ public sealed class ApplicationFormService(
             {
                 return Result.Failure<ApplicationFormSaveResult>(
                     entryCheck.ErrorCode!, entryCheck.Message!);
+            }
+        }
+        else if (allowNonEditable)
+        {
+            // 经济复核（mode=review）：不走变更入口准入（保持零准入现状），但必须放行写回，
+            // 否则 Approved 档案的 Step3 经济存不进去、复核流程卡死。
+            // 仍只放行在保档案——已停保/不予受理/草稿不该被复核写回。
+            var reviewStatus = (application.Status ?? string.Empty).Trim();
+            if (!IsApprovedOrCompleted(reviewStatus))
+            {
+                return Result.Failure<ApplicationFormSaveResult>(
+                    ErrorCodes.INVALID_TRANSITION,
+                    $"档案当前状态为{ApplicationQueryService.ToStatusText(reviewStatus)}，仅已审批/已完成档案可办理经济状况复核");
             }
         }
         else if (!IsDraft(application.Status))
@@ -507,9 +521,9 @@ public sealed class ApplicationFormService(
 
         var saveResult = await applications.ExecuteInTransactionForResultAsync(async token =>
         {
-            // changeEntry=true：Core 放行非草稿（ApplicationStateMachine.IsEditable 之外的在保档案），
+            // allowNonEditable=true：Core 放行非草稿（ApplicationStateMachine.IsEditable 之外的在保档案），
             // 与桌面 SaveApplicationCoreAsync 的 allowNonEditable 同口径。
-            var updateResult = await applications.UpdateAsync(application, token, changeEntry);
+            var updateResult = await applications.UpdateAsync(application, token, allowNonEditable);
             if (updateResult.IsFailure)
             {
                 return updateResult;
@@ -621,7 +635,9 @@ public sealed class ApplicationFormService(
         // 变更入口模式（家庭信息修正/编辑家庭信息）：桌面 SaveClassificationResultAsync 传
         // allowNonEditable = IsCompletionMode || IsChangeMode，否则已审批档案在 Step5 判定
         // 写回时报「当前状态不允许编辑」。准入闸与保存同一套（状态口径，不含周期）。
+        // 经济复核（mode=review）同样要放行写回，否则 Approved 档案的判定结果存不进去。
         var changeEntry = ApplicationFormModes.IsChangeEntry(mode);
+        var allowNonEditable = ApplicationFormModes.AllowsNonEditable(mode);
         if (changeEntry)
         {
             var entryCheck = await ValidateChangeEntryAsync(application, mode, checkPeriod: false, ct);
@@ -818,7 +834,9 @@ public sealed class ApplicationFormService(
         application.TotalGuaranteeAmount = totalGuarantee;
         application.UpdatedBy = operatorName;
 
-        var updateResult = await applications.UpdateAsync(application, ct);
+        // 经济复核/变更入口要在已审批档案上写回判定结果，必须放行非草稿；
+        // 普通编辑（mode 为空）仍是 false，维持「仅草稿可判定」原闸不动。
+        var updateResult = await applications.UpdateAsync(application, ct, allowNonEditable);
         if (updateResult.IsFailure)
         {
             logger.Warn(
@@ -887,7 +905,9 @@ public sealed class ApplicationFormService(
 
         // 变更入口模式：已审批档案按桌面同口径放行（桌面 UpdateSupportModeAsync →
         // DetermineClassificationAsync + SaveClassificationResultAsync 均带 allowNonEditable）。
+        // 经济复核同理要放行，否则 Approved 档案改不了供养方式。
         var changeEntry = ApplicationFormModes.IsChangeEntry(mode);
+        var allowNonEditable = ApplicationFormModes.AllowsNonEditable(mode);
         if (changeEntry)
         {
             var entryCheck = await ValidateChangeEntryAsync(
@@ -906,7 +926,7 @@ public sealed class ApplicationFormService(
             : 0;
         application.UpdatedBy = operatorName;
 
-        var updateResult = await applications.UpdateAsync(application, ct, changeEntry);
+        var updateResult = await applications.UpdateAsync(application, ct, allowNonEditable);
         if (updateResult.IsFailure)
         {
             logger.Warn(
