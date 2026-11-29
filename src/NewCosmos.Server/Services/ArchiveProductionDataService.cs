@@ -60,7 +60,8 @@ public sealed partial class ArchiveProductionDataService(
         string businessType,
         long businessId,
         int userId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? businessTitle = null)
     {
         if (businessId <= 0)
         {
@@ -71,6 +72,14 @@ public sealed partial class ArchiveProductionDataService(
         return NormalizeBusinessType(businessType) switch
         {
             PrintBusinessTypes.FamilyApplication => await BuildFamilyProductionAsync(businessId, userId, ct),
+            // 停旧建新后的复核归档（经济复核 / 成员变更 / 户主变更）：档案数据与 FamilyApplication
+            // **完全同源**（桌面 InitializeFromApplicationReviewAsync 也是同一套 LoadApplicationDataAsync），
+            // 差别只在 businessType —— 模板分类走 GetRecordCategories("EconomicReview", …)
+            // → [分类代码, 经济复核] + 变动分类集，打印权限走 PrintPermissionMap["EconomicReview"]
+            // = PRINT_ECONOMICREVIEW。对齐桌面 L252-255。
+            PrintBusinessTypes.EconomicReview =>
+                await BuildFamilyProductionAsync(
+                    businessId, userId, ct, PrintBusinessTypes.EconomicReview, businessTitle),
             PrintBusinessTypes.AssetVerification => await BuildAssetProductionAsync(businessId, ct),
             PrintBusinessTypes.TempRelief => await BuildTempReliefProductionAsync(businessId, ct),
             PrintBusinessTypes.Recovery => await BuildRecoveryProductionAsync(businessId, ct),
@@ -82,7 +91,9 @@ public sealed partial class ArchiveProductionDataService(
     private async Task<Result<ArchiveProductionResponse>> BuildFamilyProductionAsync(
         long applicationId,
         int userId,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? businessType = null,
+        string? businessTitle = null)
     {
         // GetFormAsync 先过数据范围（越权/不存在统一 404），再读主表做摘要。
         var formResult = await forms.GetFormAsync(applicationId, userId, ct);
@@ -107,7 +118,7 @@ public sealed partial class ArchiveProductionDataService(
 
         var summary = new List<ArchiveProductionSummaryItem>
         {
-            new("业务类型", "社会救助申请"),
+            new("业务类型", businessTitle ?? "社会救助申请"),
             new("申请人", app.ApplicantName ?? string.Empty),
             new("身份证", app.ApplicantIdCard ?? string.Empty),
             new("家庭人口", app.FamilySize.ToString(CultureInfo.InvariantCulture)),
@@ -178,9 +189,9 @@ public sealed partial class ArchiveProductionDataService(
         }
 
         return Result.Success(new ArchiveProductionResponse(
-            PrintBusinessTypes.FamilyApplication,
+            businessType ?? PrintBusinessTypes.FamilyApplication,
             applicationId,
-            "社会救助申请",
+            businessTitle ?? "社会救助申请",
             FirstNonEmpty(form.StatusText, app.Status),
             summary,
             groups,
@@ -819,6 +830,10 @@ public sealed partial class ArchiveProductionDataService(
                 await BuildTempReliefOutputContextAsync(businessId, classification, operationOverride, ct),
             PrintBusinessTypes.Recovery =>
                 await BuildRecoveryOutputContextAsync(businessId, classification, user, ct),
+            // 复核归档：档案数据与 FamilyApplication 同源（BusinessOutputContext 不含 businessType，
+            // businessType 由 PrintNavigationData 单独承载并驱动模板分类/打印权限）
+            PrintBusinessTypes.EconomicReview =>
+                await BuildFamilyOutputContextAsync(businessId, classification, user.Id, ct),
             PrintBusinessTypes.ElderlyBenefits =>
                 await BuildElderlyOutputContextAsync(businessId, classification, operationOverride, ct),
             _ => Result.Failure<BusinessOutputContext>(
@@ -1128,6 +1143,11 @@ public sealed partial class ArchiveProductionDataService(
         if (string.Equals(trimmed, PrintBusinessTypes.Recovery, StringComparison.OrdinalIgnoreCase))
         {
             return PrintBusinessTypes.Recovery;
+        }
+
+        if (string.Equals(trimmed, PrintBusinessTypes.EconomicReview, StringComparison.OrdinalIgnoreCase))
+        {
+            return PrintBusinessTypes.EconomicReview;
         }
 
         if (string.Equals(trimmed, PrintBusinessTypes.ElderlyBenefits, StringComparison.OrdinalIgnoreCase))

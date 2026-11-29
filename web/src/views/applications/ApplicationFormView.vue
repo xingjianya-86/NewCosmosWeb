@@ -965,7 +965,14 @@ async function executeMemberChangeTakeover(change: RosterStructuralChange): Prom
   await router.push({
     path: '/archives/production',
     query: {
-      applicationId: String(newId),
+      // 停旧建新后的归档必须走 EconomicReview：模板分类要含「经济复核」操作位、
+      // 打印权限走 PRINT_ECONOMICREVIEW（PrintExecuteService.PrintPermissionMap 按 businessType 查）。
+      // 对齐桌面 ApplicationReviewArchiveParameter(newId, 旧ID, "成员变更")
+      // → ArchiveProductionViewModel.InitializeFromApplicationReviewAsync L252-255。
+      // 旧档 ID 不用传：桌面那个参数本就没被消费，两边一律从 DB 的 original_application_id 读。
+      businessType: 'EconomicReview',
+      businessId: String(newId),
+      title: '成员变更',
       ...(returnTo.value ? { returnTo: returnTo.value } : {}),
     },
   })

@@ -36,6 +36,12 @@ export interface ArchiveProductionInfo {
 export interface ArchiveProductionQuery {
   businessType: string
   businessId: number
+  /**
+   * 展示标题（可选）：停旧建新后的复核归档传「经济复核 / 成员变更 / 户主变更」，
+   * 对齐桌面 `ApplicationReviewArchiveParameter.BusinessTitle`（仅控制展示文案，
+   * 模板分类与打印权限由 businessType=EconomicReview 决定）。
+   */
+  title?: string
 }
 
 export interface ArchiveOutputTemplatesQuery extends ArchiveProductionQuery {

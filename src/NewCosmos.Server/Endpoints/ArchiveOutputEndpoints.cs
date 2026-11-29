@@ -33,8 +33,11 @@ public static class ArchiveOutputEndpoints
     }
 
     /// <summary>
-    /// GET /api/archives/production?businessType=&amp;businessId=
-    /// 返回制作页摘要 + 侧边栏字段 + 分类（FamilyApplication / AssetVerification / TempRelief / Recovery）。
+    /// GET /api/archives/production?businessType=&amp;businessId=&amp;title=
+    /// 返回制作页摘要 + 侧边栏字段 + 分类。
+    /// businessType 支持 FamilyApplication / EconomicReview（停旧建新后的复核归档，数据同源、
+    /// 分类与打印权限不同）/ AssetVerification / TempRelief / Recovery；
+    /// title 仅展示（经济复核 / 成员变更 / 户主变更）。
     /// </summary>
     private static async Task<IResult> GetProductionAsync(
         HttpContext context,
@@ -42,7 +45,8 @@ public static class ArchiveOutputEndpoints
         ArchiveProductionDataService production,
         CancellationToken ct,
         string? businessType,
-        long? businessId)
+        long? businessId,
+        string? title)
     {
         var denied = await EndpointSecurity.RequirePermissionAsync(
             context, permissions, PermissionCodes.ARCHIVE_VIEW, ct);
@@ -67,7 +71,8 @@ public static class ArchiveOutputEndpoints
         }
 
         var result = await production.GetProductionAsync(
-            businessType.Trim(), businessId.Value, user.Id, ct);
+            businessType.Trim(), businessId.Value, user.Id, ct,
+            businessTitle: string.IsNullOrWhiteSpace(title) ? null : title.Trim());
 
         return result.IsFailure
             ? MapResult(context, result)

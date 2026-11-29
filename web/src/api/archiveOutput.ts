@@ -159,6 +159,7 @@ export function getArchiveProduction(
       params: {
         businessType: params.businessType,
         businessId: params.businessId,
+        ...(params.title ? { title: params.title } : {}),
       },
     })
     .then((response) => normalizeProduction(response.data, params))

@@ -88,7 +88,23 @@
 
 ### 修复
 
-- **动态管理详情显示英文枚举 key（`Head` / `SevereIllnessAndDisability`）——根因是 `params` 数组协变（P0）**：
+- **停旧建新后的档案制作走错业务类型（模板分类/打印权限错位）**：成员变更接管链收尾跳
+  `/archives/production?applicationId=newId` → `ArchiveProductionView.resolveContext()` 把它解析成
+  **`FamilyApplication`**，而桌面走 `ApplicationReviewArchiveParameter(newId, 旧ID, "成员变更")`
+  → `InitializeFromApplicationReviewAsync` 把 `_currentBusinessType` 切到 **`EconomicReview`**
+  （模板分类 `[分类代码, 经济复核]` + 变动分类集、打印权限 `PRINT_ECONOMICREVIEW`）。
+  结果 Web 少了「经济复核」操作位的模板、权限也走错映射。现已补齐：
+  - 服务端两个 switch 补 `EconomicReview` 分支（**复用 Family 的装配**——桌面也是同一套
+    `LoadApplicationDataAsync`，档案数据完全同源；`BusinessOutputContext` 不含 businessType，
+    由 `PrintNavigationData` 单独承载）；`NormalizeBusinessType` 补大小写归一；
+    `GET /archives/production` 新增可选 `title`（仅展示：经济复核/成员变更/户主变更）。
+  - 前端入口改传 `businessType=EconomicReview&businessId=&title=成员变更`；
+    `ArchiveProductionQuery` 加 `title?`。
+  - **旧档 ID 不用传**：桌面 `ApplicationReviewArchiveParameter.OriginalApplicationId` 根本没被
+    消费（`ArchiveProductionPage.xaml.cs:52` 只转发 `ApplicationId` + `BusinessTitle`，全仓无读取点），
+    两边一律从 DB 的 `app.OriginalApplicationId` 读——Web 的
+    `ArchiveProductionDataService.OutputFields.cs:430` 已在读，行为与桌面一致。
+
   `ChangeManagementQueryService.LoadDictionariesAsync` 的 `WHERE category = ANY($1)` 配 `categories.ToArray()`。
   `IDatabaseService` 签名是 `params object?[]? parameters`，C# 对 params **先试常规形式**：`string[]` 能经数组协变
   隐式转成 `object[]`，于是整个数组被当成「参数数组本身」，`$1` 只拿到首个元素 →

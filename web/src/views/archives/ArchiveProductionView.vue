@@ -30,6 +30,8 @@ function firstQuery(key: string): string {
 interface ProductionContext {
   businessType: string
   businessId: number
+  /** 展示标题（停旧建新后的复核归档：经济复核 / 成员变更 / 户主变更）。 */
+  title?: string
 }
 
 /**
@@ -37,13 +39,19 @@ interface ProductionContext {
  * - applicationId → FamilyApplication + applicationId
  * - businessType + businessId（工作流/资产核查/月报等通用入口）
  * 显式 businessType + businessId 优先，applicationId 作为回退。
+ *
+ * ⚠️ 停旧建新（经济复核 / 成员变更 / 户主变更）后**必须显式传 businessType=EconomicReview**，
+ * 否则回落成 FamilyApplication：模板分类会丢掉「经济复核」操作位、打印权限也走错映射
+ * （`PrintExecuteService.PrintPermissionMap` 按 businessType 查）。桌面对应
+ * `ArchiveProductionViewModel.InitializeFromApplicationReviewAsync` L252-255。
  */
 const context = computed<ProductionContext | null>(() => {
   const businessType = firstQuery('businessType')
   const businessIdText = firstQuery('businessId')
   const businessId = Number(businessIdText)
   if (businessType && businessIdText && Number.isFinite(businessId) && businessId > 0) {
-    return { businessType, businessId }
+    const title = firstQuery('title')
+    return title ? { businessType, businessId, title } : { businessType, businessId }
   }
 
   const applicationId = Number(firstQuery('applicationId'))
