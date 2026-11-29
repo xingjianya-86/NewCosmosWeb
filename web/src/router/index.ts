@@ -168,14 +168,14 @@ const router = createRouter({
         {
           path: 'social-assistance/remote-assistance/new',
           name: 'remote-assistance-new',
-          component: () => import('@/views/social-assistance/RemoteAssistanceFormView.vue'),
-          meta: { title: '新增异地协助' },
+          component: () => import('@/views/applications/ApplicationFormView.vue'),
+          meta: { title: '新增异地协助', applicationType: 'RemoteAssistance' },
         },
         {
           path: 'social-assistance/remote-assistance/:id/edit',
           name: 'remote-assistance-edit',
-          component: () => import('@/views/social-assistance/RemoteAssistanceFormView.vue'),
-          meta: { title: '异地协助' },
+          component: () => import('@/views/applications/ApplicationFormView.vue'),
+          meta: { title: '异地协助', applicationType: 'RemoteAssistance' },
         },
         {
           path: 'elderly',

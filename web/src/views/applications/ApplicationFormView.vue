@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowLeft, Delete, Document, Refresh } from '@element-plus/icons-vue'
+import { ArrowLeft, Delete, Document, Printer, Refresh } from '@element-plus/icons-vue'
 import {
   classifyApplication,
   createApplicationForm,
@@ -13,6 +13,8 @@ import {
   type ApplicationFormMode,
 } from '@/api/applicationForm'
 import { getErrorMessage } from '@/api/http'
+import { completeRemoteAssistance } from '@/api/remoteAssistance'
+import { useAuthStore } from '@/stores/auth'
 import {
   getEconomicReviewSnapshot,
   submitEconomicReview as submitEconomicReviewApi,
@@ -55,6 +57,7 @@ const STEPS: FormStep[] = [
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 
 const form = ref<ApplicationFormModel>(createEmptyForm())
 const loading = ref(false)
@@ -62,6 +65,8 @@ const loadError = ref('')
 const saving = ref(false)
 const classifying = ref(false)
 const submitting = ref(false)
+/** 异地协助办结中（终态不可回退）。 */
+const completing = ref(false)
 /**
  * 本次保存是否完成了数据补全（服务端同事务推进状态为已审批在保 + 删导入库源行）。
  * 补全完成后必须回动态管理页、**不进档案制作**——补全是把历史在享档案补进当前库，不是新办业务。
@@ -94,6 +99,18 @@ const isNew = computed(
 )
 
 const applicationId = computed(() => (isNew.value ? 0 : Number(rawId.value) || 0))
+
+/** 异地协助列表路径（新增/编辑/返回都落在这里，不走业务申请工作流）。 */
+const REMOTE_LIST_PATH = '/social-assistance/remote-assistance'
+
+/**
+ * 异地协助模式：路由 `meta.applicationType === 'RemoteAssistance'`。
+ * 复用同一套五步表单（与桌面复用 `ApplicationFormPage` + `FormOperationMode.RemoteAssistance` 对称），
+ * 仅出口不同——「提交归档」换成「办结」，并强制保存 applicationType。
+ */
+const isRemoteAssistance = computed(
+  () => String(route.meta.applicationType ?? '') === 'RemoteAssistance',
+)
 
 const assetCheckId = computed(() => {
   const value = route.query.assetCheckId
@@ -152,9 +169,12 @@ const formReady = computed(
 )
 
 /** 草稿可编辑；已提交等状态按旧版“查看”模式处理，仅隐藏编辑动作，步骤仍可回看。 */
-const isViewMode = computed(
-  () => !isNew.value && !!form.value.status && form.value.status !== 'Draft',
-)
+const isViewMode = computed(() => {
+  if (isNew.value) return false
+  // 异地协助：RemoteAssistanceDraft 可编辑，RemoteAssistanceCompleted 才是终态只读。
+  if (isRemoteAssistance.value) return form.value.status === 'RemoteAssistanceCompleted'
+  return !!form.value.status && form.value.status !== 'Draft'
+})
 /**
  * 数据补全模式（导入建档且未补全）：分类与保障金是建档时带过来的历史在享值，
  * **不因经济数据变动而重算**。服务端 ClassifyAsync 也会拒一次，前端只负责禁用与提示。
@@ -204,12 +224,16 @@ const isPlainReadonly = computed(
  * 先例降级为「保存」——Step5 分类判定与提交都会先 persist，且用户中途刷新需要可保存。
  */
 const saveButtonLabel = computed(() =>
-  isReviewRequest.value || isChangeEntryRequest.value || completionRequired.value
+  isRemoteAssistance.value ||
+  isReviewRequest.value ||
+  isChangeEntryRequest.value ||
+  completionRequired.value
     ? '保存'
     : '保存草稿',
 )
 
 const saveButtonTitle = computed(() => {
+  if (isRemoteAssistance.value) return '保存异地协助进度（办结前必须保存）'
   if (isReviewRequest.value) return '保存经济数据（提交复核前必须保存）'
   if (completionRequired.value) return '保存补全进度'
   if (isChangeEntryRequest.value) {
@@ -277,6 +301,7 @@ const reviewNoticeText = computed(() => {
 })
 
 const modeLabel = computed(() => {
+  if (isRemoteAssistance.value) return isReadonly.value ? '已办结' : '办理中'
   if (isReviewRequest.value) return '经济复核'
   if (isChangeEntryRequest.value) {
     return isFamilyCorrectionRequest.value ? '家庭信息修正' : '编辑家庭信息'
@@ -284,6 +309,12 @@ const modeLabel = computed(() => {
   return isReadonly.value ? '查看' : '编辑'
 })
 const statusLabel = computed(() => {
+  if (isRemoteAssistance.value) {
+    if (form.value.status === 'RemoteAssistanceCompleted') return '异地协助已办结'
+    if (form.value.status === 'RemoteAssistanceDraft') return '异地协助办理中'
+    // 新建未保存：与列表口径一致，不显示「草稿」。
+    if (isNew.value) return '异地协助办理中'
+  }
   if (form.value.statusText) return form.value.statusText
   if (!form.value.status || form.value.status === 'Draft') return '草稿'
   return form.value.status
@@ -293,7 +324,9 @@ const canDelete = computed(
     !isNew.value &&
     form.value.id > 0 &&
     !isReadonly.value &&
-    (form.value.status === 'Draft' || !form.value.status),
+    (form.value.status === 'Draft' ||
+      form.value.status === 'RemoteAssistanceDraft' ||
+      !form.value.status),
 )
 
 /** 提交前置：必须已有分类判定结果。 */
@@ -330,6 +363,16 @@ async function loadForm(): Promise<void> {
 
   if (isNew.value) {
     const empty = createEmptyForm()
+    if (isRemoteAssistance.value) {
+      // 异地协助：业务类型与状态从一开始就按远程口径，避免保存前显示「草稿」。
+      empty.applicationType = 'RemoteAssistance'
+      empty.status = 'RemoteAssistanceDraft'
+      empty.statusText = '异地协助办理中'
+      // 默认值对齐桌面 SetDefaultValues：调查日=今天、调查人=当前登录人、机构=所属机构。
+      empty.survey.surveyDate = todayString()
+      empty.survey.surveyorName = auth.displayName === '未登录' ? '' : auth.displayName
+      empty.survey.surveyorOrganization = auth.user?.organizationName ?? ''
+    }
     empty.members = [createHeadMember(empty.basic)]
     form.value = empty
     // 新建页清空名册基准：残留上一份档案的快照会在后续保存里误判增减。
@@ -376,7 +419,9 @@ function moveToEditRoute(id: number): void {
   const registered = router.getRoutes().some((record) => record.path.includes('/:id/edit'))
   if (!registered) return
   skipNextRouteLoad = true
-  void router.replace(`/applications/${id}/edit`)
+  void router.replace(
+    isRemoteAssistance.value ? `${REMOTE_LIST_PATH}/${id}/edit` : `/applications/${id}/edit`,
+  )
 }
 
 /** 保存结果：memberChangeTakeover=true 表示本次已转入成员变更接管链（提示与收尾导航在其内部完成）。 */
@@ -442,6 +487,9 @@ async function persist(options: { updateRoute?: boolean } = {}): Promise<Persist
   }
 
   const payload = cloneForm(form.value)
+  // 异地协助：新建必须带业务类型，服务端据此置 RemoteAssistanceDraft；
+  // 更新时服务端忽略该列，带上无害（与旧 RemoteAssistanceFormView 口径一致）。
+  if (isRemoteAssistance.value) payload.applicationType = 'RemoteAssistance'
   // 变更入口模式：第 1 步的 UI 归位只是导航（桌面 Initialization 同款），
   // current_step 是归档口径列（5=待归档 / 6=已归档），桌面「数据库 current_step 保持原值由保存时写回」
   // ——省略该字段即不写这一列，避免把已审批档案的步骤进度改写成 1。
@@ -468,8 +516,8 @@ async function persist(options: { updateRoute?: boolean } = {}): Promise<Persist
   if (result.statusText) form.value.statusText = result.statusText
   completionCompleted.value = Boolean(result.completionCompleted)
   if (creating && !result.status) {
-    form.value.status = 'Draft'
-    form.value.statusText = '草稿'
+    form.value.status = isRemoteAssistance.value ? 'RemoteAssistanceDraft' : 'Draft'
+    form.value.statusText = isRemoteAssistance.value ? '异地协助办理中' : '草稿'
   }
 
   if (creating && options.updateRoute !== false) moveToEditRoute(form.value.id)
@@ -612,13 +660,82 @@ async function handleGoArchive(): Promise<void> {
   }
 }
 
+/* ───────────── 异地协助：办结 / 出文书（替代「提交 → 档案制作」） ───────────── */
+
+/**
+ * 办结异地协助：先保存（办结前必须落库），再置终态 RemoteAssistanceCompleted。
+ * 与桌面 `CompleteRemoteAssistanceCommand` 同口径；办结后整表只读，仅可出文书。
+ */
+async function handleCompleteRemote(): Promise<void> {
+  if (completing.value || saving.value || isReadonly.value) return
+
+  if (!formReady.value) {
+    ElMessage.warning('表单尚未加载完成，请刷新后重试')
+    return
+  }
+
+  const label = form.value.basic.applicantName || form.value.applicationNo || form.value.id
+  try {
+    await ElMessageBox.confirm(
+      `确定办结「${label}」的异地协助吗？办结后不可再编辑。`,
+      '确认办结',
+      { type: 'warning', confirmButtonText: '确认办结', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+
+  completing.value = true
+  actionError.value = ''
+  try {
+    const saved = await persist({ updateRoute: false })
+    if (saved.memberChangeTakeover) return
+    if (form.value.id <= 0) throw new Error('保存后未取得申请编号，无法办结')
+
+    const result = await completeRemoteAssistance(form.value.id)
+    form.value.status = result.status || 'RemoteAssistanceCompleted'
+    form.value.statusText = '异地协助已办结'
+    ElMessage.success('异地协助已办结')
+  } catch (error) {
+    if (
+      error instanceof MemberChangeCancelledError ||
+      error instanceof CompletionReminderCancelledError
+    ) {
+      ElMessage.warning(error.message)
+      return
+    }
+    actionError.value = getErrorMessage(error, '办结失败')
+    ElMessage.error(actionError.value)
+  } finally {
+    completing.value = false
+  }
+}
+
+/** 出文书：只出《入户调查表》《邻里访问调查表》两张异地协助文书（与桌面 TemplateDocTypeFilter 一致）。 */
+function openRemoteDocuments(): void {
+  if (form.value.id <= 0) {
+    ElMessage.warning('请先保存记录后再出文书')
+    return
+  }
+  void router.push({
+    path: '/archives/output',
+    query: {
+      businessType: 'FamilyApplication',
+      businessId: String(form.value.id),
+      docTypes: '入户调查,邻里访问',
+    },
+  })
+}
+
 async function handleDelete(): Promise<void> {
   if (form.value.id <= 0) return
 
   try {
     await ElMessageBox.confirm(
-      `确定删除申请「${form.value.applicationNo || form.value.id}」吗？删除后不可恢复。`,
-      '删除申请',
+      isRemoteAssistance.value
+        ? `确定删除异地协助记录「${form.value.applicationNo || form.value.id}」吗？删除后不可恢复。`
+        : `确定删除申请「${form.value.applicationNo || form.value.id}」吗？删除后不可恢复。`,
+      isRemoteAssistance.value ? '删除记录' : '删除申请',
       {
         type: 'error',
         confirmButtonText: '删除',
@@ -632,8 +749,8 @@ async function handleDelete(): Promise<void> {
 
   try {
     await deleteApplication(form.value.id)
-    ElMessage.success('申请已删除')
-    await router.push('/applications')
+    ElMessage.success(isRemoteAssistance.value ? '记录已删除' : '申请已删除')
+    await router.push(isRemoteAssistance.value ? REMOTE_LIST_PATH : '/applications')
   } catch (error) {
     actionError.value = getErrorMessage(error, '删除申请失败')
     ElMessage.error(actionError.value)
@@ -641,7 +758,11 @@ async function handleDelete(): Promise<void> {
 }
 
 function backToWorkflow(): void {
-  // 从动态管理等入口进来时带 returnTo：优先回来源页，否则回落业务申请工作流。
+  // 异地协助固定回协助列表；其余入口优先 returnTo（动态管理等），否则回落业务申请工作流。
+  if (isRemoteAssistance.value) {
+    void router.push(REMOTE_LIST_PATH)
+    return
+  }
   void router.push(returnTo.value || '/applications')
 }
 
@@ -1184,20 +1305,31 @@ onMounted(() => {
           class="hero-back"
           :icon="ArrowLeft"
           circle
-          :aria-label="returnTo ? '返回来源页' : '返回工作流'"
-          :title="returnTo ? '返回来源页' : '返回工作流'"
+          :aria-label="isRemoteAssistance ? '返回异地协助列表' : returnTo ? '返回来源页' : '返回工作流'"
+          :title="isRemoteAssistance ? '返回异地协助列表' : returnTo ? '返回来源页' : '返回工作流'"
           @click="handleAbandon"
         />
         <el-icon class="hero-icon" :size="34"><Document /></el-icon>
         <div class="hero-text">
-          <h1 class="hero-title">低收入人口认定申请</h1>
-          <p class="hero-subtitle">家庭申请 · 信息录入 · 分类认定</p>
+          <h1 class="hero-title">
+            {{ isRemoteAssistance ? '异地协助' : '低收入人口认定申请' }}
+          </h1>
+          <p class="hero-subtitle">
+            {{
+              isRemoteAssistance
+                ? '入户调查 · 邻里走访 · 本地留存'
+                : '家庭申请 · 信息录入 · 分类认定'
+            }}
+          </p>
         </div>
       </div>
 
       <div class="form-hero__meta">
         <span v-if="!isNew" class="hero-no">{{ form.applicationNo || `#${form.id}` }}</span>
         <span class="hero-chip">{{ statusLabel }}</span>
+        <span v-if="isRemoteAssistance && form.remoteMarkerText" class="hero-chip hero-chip--marker">
+          {{ form.remoteMarkerText }}
+        </span>
         <span class="hero-chip hero-chip--mode">{{ modeLabel }}</span>
         <el-button
           v-if="!isNew"
@@ -1307,7 +1439,7 @@ onMounted(() => {
     </section>
 
     <!-- 回访记录独立区：旧版位于五步卡之后、内容区之前，所有步骤可见；新申请不显示 -->
-    <section v-if="form.id > 0" class="form-visit" aria-label="回访记录">
+    <section v-if="form.id > 0 && !isRemoteAssistance" class="form-visit" aria-label="回访记录">
       <VisitRecords
         :form="form"
         :busy="saving || classifying || submitting || isReadonly"
@@ -1315,7 +1447,7 @@ onMounted(() => {
     </section>
 
     <!-- 内容区：左侧当前步骤 + 右侧 320px 来源数据栏 -->
-    <div class="form-body">
+    <div class="form-body" :class="{ 'form-body--remote': isRemoteAssistance }">
       <section class="form-main" aria-live="polite">
         <el-alert
           v-if="assetCheckId && isNew"
@@ -1391,6 +1523,7 @@ onMounted(() => {
       </section>
 
       <SourceFieldPanel
+        v-if="!isRemoteAssistance"
         :asset-check-id="assetCheckId"
         :form="form"
         :disabled="isReadonly || loading || isChangeEntryRequest"
@@ -1407,7 +1540,7 @@ onMounted(() => {
     <footer class="form-actions">
       <div class="form-actions__cell">
         <el-button v-if="!isReadonly" class="action-abandon" plain @click="handleAbandon">
-          放弃申请
+          {{ isRemoteAssistance ? '返回列表' : '放弃申请' }}
         </el-button>
       </div>
       <div class="form-actions__cell">
@@ -1415,11 +1548,20 @@ onMounted(() => {
         <el-button
           v-if="!isReadonly || isReviewRequest"
           :loading="saving"
-          :disabled="classifying || submitting || !formReady"
+          :disabled="classifying || submitting || completing || !formReady"
           :title="saveButtonTitle"
           @click="saveDraft"
         >
           {{ saveButtonLabel }}
+        </el-button>
+        <el-button
+          v-if="isRemoteAssistance"
+          :icon="Printer"
+          :disabled="form.id <= 0 || loading"
+          title="出《入户调查表》《邻里访问调查表》"
+          @click="openRemoteDocuments"
+        >
+          出文书
         </el-button>
       </div>
       <div class="form-actions__cell">
@@ -1442,8 +1584,23 @@ onMounted(() => {
         </el-button>
       </div>
       <div class="form-actions__cell form-actions__cell--submit">
+        <!-- 异地协助：不走分类认定与归档，出口是「办结」；办结后仅可出文书 -->
+        <template v-if="isRemoteAssistance">
+          <span v-if="isReadonly" class="submit-hint readonly-note">已办结，仅可查看与出文书</span>
+          <el-button
+            v-else
+            class="action-submit"
+            type="success"
+            :loading="completing"
+            :disabled="saving || classifying || !formReady"
+            title="保存并办结异地协助（办结后不可再编辑）"
+            @click="handleCompleteRemote"
+          >
+            办结
+          </el-button>
+        </template>
         <!-- 经济复核：提交给 Core 判定是否停旧建新；与普通「提交 → 档案制作」互斥 -->
-        <template v-if="isReviewRequest">
+        <template v-else-if="isReviewRequest">
           <span v-if="!reviewSnapshot" class="submit-hint">
             {{ reviewLoading ? '正在固化复核旧值快照…' : '复核旧值快照未就绪，请刷新页面' }}
           </span>
@@ -1592,6 +1749,14 @@ onMounted(() => {
   border-color: #fff;
   background-color: #fff;
   color: var(--nc-seal);
+  font-weight: 700;
+}
+
+/* 异地协助标记（如「户籍迁出」）：与列表页 tone-amber 同色系 */
+.hero-chip--marker {
+  border-color: #f0d9a8;
+  background-color: #fdf3dd;
+  color: #8a5a00;
   font-weight: 700;
 }
 
@@ -1811,6 +1976,15 @@ onMounted(() => {
   font-size: 12px;
   line-height: 1.5;
   text-align: center;
+}
+
+/* 异地协助：无来源数据侧栏，内容区占满整行 */
+.form-body--remote {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.readonly-note {
+  color: var(--nc-muted);
 }
 
 .form-actions :deep(.action-abandon) {

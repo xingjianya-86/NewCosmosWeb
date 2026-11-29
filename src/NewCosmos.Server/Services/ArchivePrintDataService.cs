@@ -112,6 +112,32 @@ public sealed class ArchivePrintDataService(ApplicationFormService forms, IDatab
                 $"经入户调查和邻里走访，该家庭情况{conclusion}。");
         }
 
+        // ── 入户调查表(159) / 邻里访问调查表(162) 复合字段 ──
+        // 逐项对齐桌面 ArchiveProductionViewModel.DocumentFields 的构建器；
+        // DTO 缺块（如经济明细未加载）时按桌面同款输出 "-" 或跳过，不硬造。
+        var details = form.EconomicDetails;
+        Put(data.Fields, FieldKeys.APPLICANT_AGE,
+            AddressResolver.ExtractAgeFromIdCard(basic.ApplicantIdCard));
+        Put(data.Fields, FieldKeys.INCOME_SITUATION, BuildIncomeSituationText(basic, economy, details));
+        Put(data.Fields, FieldKeys.INCOME_SOURCE, BuildIncomeSourceSummary(economy, details));
+        Put(data.Fields, FieldKeys.INCOME_LABOR_DESC, BuildLaborIncomeDesc(details));
+        Put(data.Fields, FieldKeys.INCOME_BUSINESS_DESC, BuildBusinessIncomeDesc(details));
+        Put(data.Fields, FieldKeys.INCOME_BREEDING_DESC, BuildBreedingIncomeDesc(details));
+        Put(data.Fields, FieldKeys.PROPERTY_FARM_EQUIPMENT, BuildFarmEquipmentDesc(details));
+        Put(data.Fields, FieldKeys.PROPERTY_VEHICLE, BuildVehicleDesc(details));
+        Put(data.Fields, FieldKeys.PROPERTY_HOUSE_DESC, BuildHouseDesc(details));
+        Put(data.Fields, FieldKeys.RIGID_EXPENDITURE_DETAIL, BuildRigidExpenditureDetail(details));
+        Put(data.Fields, FieldKeys.GOVERNMENT_OPINION, BuildGovernmentOpinion(form.Survey));
+        Put(data.Fields, FieldKeys.FAMILY_MEMBER_INFO,
+            BuildFamilyMemberInfoText(basic, form.Members));
+        // 享受待遇类别（简称）：异地协助无分类时 ConvertFromCode 返回空 → Put 跳过，不硬造。
+        Put(data.Fields, FieldKeys.SURVEY_CLASSIFICATION,
+            ClassificationConstants.ConvertFromCode(
+                FirstNonEmpty(classification?.ClassificationResult, classification?.ClassificationText) ?? string.Empty));
+        Put(data.Fields, FieldKeys.APPLY_CLASSIFICATION,
+            ClassificationConstants.ConvertFromCode(
+                FirstNonEmpty(classification?.ClassificationResult, classification?.ClassificationText) ?? string.Empty));
+
         // ── 保障金 ──
         Put(data.Fields, FieldKeys.GUARANTEE_AMOUNT,
             FormatAmount(classification?.HouseholdMonthlyGuaranteeAmount));
@@ -318,6 +344,267 @@ public sealed class ArchivePrintDataService(ApplicationFormService forms, IDatab
 
         return safeName + extension;
     }
+
+    /// <summary>
+    /// 经济收入状况文本（模板10/入户调查表）：与桌面
+    /// <c>ArchiveProductionViewModel.BuildIncomeSituationText</c> 同口径——
+    /// 月值项×12、年值项原样，合计行始终输出。
+    /// </summary>
+    private static string? BuildIncomeSituationText(
+        ApplicationFormBasicDto basic,
+        ApplicationFormEconomyDto? economy,
+        ApplicationFormEconomicDetailsDto? details)
+    {
+        if (economy is null) return null;
+
+        var parts = new List<string>();
+
+        void AddMonthly(string label, decimal? value)
+        {
+            if (value is > 0) parts.Add($"{label}{FormatAmount(value * 12)}元/年");
+        }
+
+        void AddAnnual(string label, decimal? value, string note = "")
+        {
+            if (value is > 0) parts.Add($"{label}{FormatAmount(value)}元/年{note}");
+        }
+
+        AddMonthly("务工收入", economy.WorkIncome);
+        AddMonthly("经营收入", economy.BusinessIncome);
+        AddMonthly("财产性收入", economy.PropertyIncome);
+        AddMonthly("转移性收入", economy.TransferIncome);
+        AddAnnual("赡养收入", economy.AlimonyIncome);
+        AddMonthly("其他收入", economy.OtherIncome);
+        AddAnnual("土地收入", economy.LandIncome);
+        AddAnnual("农业补贴", economy.SubsidyTotal, SubsidyRatioHelper.BuildNote(details?.Subsidies));
+
+        parts.Add($"家庭月收入{FormatAmount(economy.TotalFamilyIncome)}元，家庭年收入{FormatAmount(economy.TotalAnnualIncome)}元");
+        parts.Add($"人均年收入{FormatAmount(economy.PerCapitaAnnualIncome)}元");
+        AddMonthly("刚性支出", economy.RigidExpenditure);
+
+        var hukouType = basic.HukouType?.ToLowerInvariant() switch
+        {
+            "rural" => "农村",
+            "urban" => "城市",
+            _ => basic.HukouType ?? string.Empty
+        };
+
+        return $"本人为{hukouType}户口，{string.Join("；", parts)}。";
+    }
+
+    /// <summary>主要收入来源逐条说明（邻里访问调查表）：具体来源 + 金额，无数据返回 "-"。</summary>
+    private static string BuildIncomeSourceSummary(
+        ApplicationFormEconomyDto? economy,
+        ApplicationFormEconomicDetailsDto? details)
+    {
+        var items = new List<string>();
+
+        foreach (var transfer in details?.TransferIncomes ?? [])
+        {
+            var type = string.IsNullOrWhiteSpace(transfer.IncomeType) ? "转移性收入" : transfer.IncomeType;
+            items.Add($"{type}{FormatAmount((transfer.MonthlyAmount ?? 0) * 12)}元/年");
+        }
+
+        foreach (var labor in details?.LaborIncomes ?? [])
+        {
+            items.Add($"务工收入{FormatAmount((labor.MonthlyIncome ?? 0) * 12)}元/年");
+        }
+
+        foreach (var business in details?.BusinessIncomes ?? [])
+        {
+            items.Add($"经营收入{FormatAmount((business.MonthlyIncome ?? 0) * 12)}元/年");
+        }
+
+        foreach (var breeding in details?.BreedingIncomes ?? [])
+        {
+            items.Add($"{Fallback(breeding.BreedingType, "种植")}收入{FormatAmount(breeding.AnnualIncome)}元/年");
+        }
+
+        foreach (var other in details?.OtherIncomes ?? [])
+        {
+            var type = string.IsNullOrWhiteSpace(other.IncomeType) ? "其他收入" : other.IncomeType;
+            items.Add($"{type}{FormatAmount(other.Amount * 12)}元/年");
+        }
+
+        if (economy is not null)
+        {
+            if (economy.AlimonyIncome is > 0) items.Add($"赡养费{FormatAmount(economy.AlimonyIncome)}元/年");
+            if (economy.LandIncome is > 0) items.Add($"土地收入{FormatAmount(economy.LandIncome)}元/年");
+            if (economy.SubsidyTotal is > 0)
+            {
+                items.Add($"农业补贴{FormatAmount(economy.SubsidyTotal)}元/年{SubsidyRatioHelper.BuildNote(details?.Subsidies)}");
+            }
+        }
+
+        return items.Count > 0 ? string.Join("、", items) : "-";
+    }
+
+    /// <summary>养殖/种植收入明细（邻里访问调查表）。</summary>
+    private static string BuildBreedingIncomeDesc(ApplicationFormEconomicDetailsDto? details)
+    {
+        if (details?.BreedingIncomes is not { Count: > 0 } breedingIncomes) return "-";
+
+        var items = breedingIncomes.Select(b =>
+            $"{Fallback(b.BreedingType, "种植")}：数量{b.Quantity}，收入{FormatAmount(b.AnnualIncome)}元");
+        return $"有：{string.Join("；", items)}";
+    }
+
+    /// <summary>经营收入明细（邻里访问调查表）。</summary>
+    private static string BuildBusinessIncomeDesc(ApplicationFormEconomicDetailsDto? details)
+    {
+        if (details?.BusinessIncomes is not { Count: > 0 } businessIncomes) return "-";
+
+        var items = businessIncomes.Select(b =>
+        {
+            var vendorType = b.VendorType ?? string.Empty;
+            var companyName = b.CompanyName ?? string.Empty;
+            var namePart = (!string.IsNullOrEmpty(companyName), !string.IsNullOrEmpty(vendorType)) switch
+            {
+                (true, true) => $"{vendorType}（{companyName}）",
+                (true, false) => companyName,
+                (false, true) => vendorType,
+                _ => "经营收入"
+            };
+            return $"经营{namePart}，月收入{FormatAmount(b.MonthlyIncome ?? 0)}元";
+        });
+        return $"有：{string.Join("；", items)}";
+    }
+
+    /// <summary>务工收入明细（邻里访问调查表；工资性收入并入务工口径，与桌面同源）。</summary>
+    private static string BuildLaborIncomeDesc(ApplicationFormEconomicDetailsDto? details)
+    {
+        var items = new List<string>();
+
+        foreach (var labor in details?.LaborIncomes ?? [])
+        {
+            var workUnit = labor.WorkUnit ?? string.Empty;
+            var incomeType = labor.IncomeSubType ?? string.Empty;
+            var desc = (!string.IsNullOrEmpty(workUnit), !string.IsNullOrEmpty(incomeType)) switch
+            {
+                (true, true) => $"在{workUnit}从事{incomeType}工作",
+                (true, false) => $"在{workUnit}工作",
+                (false, true) => $"从事{incomeType}工作",
+                _ => "务工收入"
+            };
+            items.Add($"{desc}，月收入{FormatAmount(labor.MonthlyIncome ?? 0)}元，工作{labor.MonthsWorked ?? 0}个月/年");
+        }
+
+        foreach (var transfer in details?.TransferIncomes ?? [])
+        {
+            var amount = transfer.MonthlyAmount ?? transfer.TotalAmount;
+            if (amount <= 0) continue;
+            var source = string.IsNullOrWhiteSpace(transfer.IncomeType) ? "转移性收入" : transfer.IncomeType;
+            var owner = string.IsNullOrWhiteSpace(transfer.MemberName) ? string.Empty : $"{transfer.MemberName}的";
+            items.Add($"{owner}{source}{FormatAmount(amount)}元/月（工资性收入并入务工收入）");
+        }
+
+        return items.Count > 0 ? $"有：{string.Join("；", items)}" : "-";
+    }
+
+    /// <summary>农机具情况（邻里访问调查表）：与桌面一致，取养殖/种植明细。</summary>
+    private static string? BuildFarmEquipmentDesc(ApplicationFormEconomicDetailsDto? details)
+    {
+        if (details?.BreedingIncomes is not { Count: > 0 } breedingIncomes) return null;
+
+        var items = breedingIncomes.Select(b =>
+            $"{Fallback(b.BreedingType, "种植")}，数量{b.Quantity}，年收入{FormatAmount(b.AnnualIncome)}元");
+        return string.Join("；", items);
+    }
+
+    /// <summary>车辆情况。</summary>
+    private static string? BuildVehicleDesc(ApplicationFormEconomicDetailsDto? details)
+    {
+        if (details?.Vehicles is not { Count: > 0 } vehicles) return null;
+
+        var items = vehicles.Select(v =>
+            $"{v.Brand} {v.Model}（{v.LicensePlate}），估值{FormatAmount(v.EstimatedValue)}元");
+        return string.Join("；", items);
+    }
+
+    /// <summary>房屋情况。</summary>
+    private static string? BuildHouseDesc(ApplicationFormEconomicDetailsDto? details)
+    {
+        if (details?.FamilyProperties is not { Count: > 0 } properties) return null;
+
+        var items = properties.Select(p =>
+            $"{Fallback(p.HousingStructure, "未知")}结构，面积{FormatAmount(p.Area)}㎡，{Fallback(p.HousingNature, "未知")}");
+        return string.Join("；", items);
+    }
+
+    /// <summary>刚性支出扣减明细。</summary>
+    private static string BuildRigidExpenditureDetail(ApplicationFormEconomicDetailsDto? details)
+    {
+        if (details?.RigidExpenditures is not { Count: > 0 } rigidExpenditures) return "-";
+
+        var parts = new List<string>();
+        foreach (var item in rigidExpenditures)
+        {
+            var typeName = RigidExpenditureConstants.GetDescription(item.ExpenditureType);
+            var person = !string.IsNullOrWhiteSpace(item.MemberName)
+                ? $"（{item.MemberName}）"
+                : item.PersonDescription;
+            var remark = string.IsNullOrEmpty(item.Remark) ? string.Empty : $"（{item.Remark}）";
+            parts.Add($"{typeName}{person}{FormatAmount(item.Amount * 12)}元{remark}");
+        }
+        return string.Join("；", parts) + "。";
+    }
+
+    /// <summary>政府意见：按入户调查结论生成（与桌面 BuildGovernmentOpinion 同口径）。</summary>
+    private static string? BuildGovernmentOpinion(ApplicationFormSurveyDto? survey)
+    {
+        if (survey is null) return null;
+
+        var conclusion = survey.SurveyConclusion ?? string.Empty;
+        if (conclusion == "属实") return "经入户调查，该家庭情况属实。";
+        if (conclusion is "不属实" or "部分属实")
+        {
+            var reason = survey.SurveyNotes ?? string.Empty;
+            return string.IsNullOrEmpty(reason)
+                ? $"经入户调查，{conclusion}。"
+                : $"经入户调查，{conclusion}。{reason}";
+        }
+        return conclusion;
+    }
+
+    /// <summary>户主及家庭成员状况文本（与桌面 BuildFamilyMemberInfoText 同口径）。</summary>
+    private static string BuildFamilyMemberInfoText(
+        ApplicationFormBasicDto basic,
+        IReadOnlyList<ApplicationFormMemberDto>? members)
+    {
+        var parts = new List<string>();
+
+        var headGender = AddressResolver.ExtractGenderFromIdCard(basic.ApplicantIdCard);
+        var headAge = AddressResolver.ExtractAgeFromIdCard(basic.ApplicantIdCard);
+        var headHealth = string.IsNullOrWhiteSpace(basic.HealthStatus)
+            ? string.Empty
+            : $"，{DictValueMapper.ToFormHealthStatus(basic.HealthStatus)}";
+        parts.Add($"户主{basic.ApplicantName}，{headGender}，{headAge}岁{headHealth}");
+
+        foreach (var member in members ?? [])
+        {
+            if (member.IsHouseholdHead
+                || string.Equals(member.IdCard, basic.ApplicantIdCard, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var gender = AddressResolver.ExtractGenderFromIdCard(member.IdCard);
+            var age = AddressResolver.ExtractAgeFromIdCard(member.IdCard);
+            var relation = DictValueMapper.ToFormRelationship(member.Relation);
+            var employment = string.IsNullOrWhiteSpace(member.EmploymentStatus)
+                ? string.Empty
+                : $"，{DictValueMapper.ToFormEmploymentStatus(member.EmploymentStatus)}";
+            var memberHealth = string.IsNullOrWhiteSpace(member.HealthStatus)
+                ? string.Empty
+                : $"，{DictValueMapper.ToFormHealthStatus(member.HealthStatus)}";
+            parts.Add($"{member.Name}（{relation}），{gender}，{age}岁{memberHealth}{employment}");
+        }
+
+        return parts.Count > 0 ? string.Join("；", parts) : "-";
+    }
+
+    private static string Fallback(string? value, string fallback)
+        => string.IsNullOrWhiteSpace(value) ? fallback : value;
 
     private static void Put(Dictionary<string, string> target, string key, string? value)
     {
