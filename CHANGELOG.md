@@ -44,7 +44,27 @@
   batch_json/batch_no` + `idx_print_jobs_target_pending`，DB 早已存在、YAML 落后）；桌面侧 3 处 `health_status`
   `VARCHAR(20)`→`VARCHAR(50)` 已同步（见 NewCosmos 仓库 `7cfd765`）。改后两边同名 Schema **SHA256 完全一致**。
 
-### 变更
+### 修复
+
+- **数据补全永远完不成 → 档案卡死在草稿 + 重复建档（P0）**：Web 的补全收尾三件套**一个都没接**——
+  Core 里 `MarkDataCompletedAsync`（`ApplicationService.cs:711`）与
+  `DeleteImportedFamilyByApplicationAsync`（`ImportedArchiveService.cs:599`）**零调用方**，
+  桌面调用点在 `ApplicationFormViewModel.ValidationAndSubmit.cs:549/556`。后果（生产实测）：
+  导入建档档案永远 `Draft`、`data_completed_at` 永远空 → `IsCompletionMode` 恒真 →
+  **上一批加的分类判定守卫变成永久锁，这些档案永远无法认定分类**；`first_approved_at` 空 →
+  不是「过去的在保档案」；导入库源行不删 + 幂等查重带 `AND deleted_at IS NULL`（软删不算）
+  → 每点一次「建档并办理」就多一条草稿（源行 2642 已产生 4 条，822/823 是当天删的）。
+  现已三处补齐：
+  ① `UpdateAsync` 在**同一事务**内接 `MarkDataCompletedAsync`（status=Approved、
+  `current_step=6`、`first_approved_at=COALESCE(created_at)` → **纳入时间保持建档时写的
+  导入库纳入月份，不被 NOW() 覆盖**）+ `DeleteImportedFamilyByApplicationAsync`，任一失败整体回滚；
+  ② 保存结果新增 `completionCompleted`，前端据此提示并**返回动态管理页、不进档案制作**
+  （桌面补全分支 `PopAsync` 返回变更页同款——补全是把历史在享档案补进当前库，不是新办业务）；
+  ③ `MigrateToCurrentAsync` 加「复活被放弃的软删草稿」守卫（只挑 `status='Draft'`），
+  同一来源行从此最多 1 条在用档案。
+  存量清理迁移 `014_cleanup_orphan_drafts.sql`（已执行）：删 5 条软删草稿 + 8 行成员，
+  备份 `nc_sys_impdraft_apps/members_bak_20261129`；**不动**佟淑华源行 21 的两条——
+  那是正常的停旧建新链（38 Stopped 旧档 ← 户主死亡 → 52 Approved 新档），新档复制溯源列所致。
 
 - 统一发布入口改为 `C:\Projects\publish-all.ps1`；发布工具不再执行数据库 SQL。
 - 发布工具支持 `.1` / `.2` 独立 SSH 密钥，并自动解析 `C:\Projects` Junction 的真实路径。
@@ -62,8 +82,6 @@
 - 表单默认值对齐：`formModel.createHeadMember` 与 `Step2Members.ensureHouseholdHead` 原先写 `'户主'`，而 `RELATION_OPTIONS` 的 value 是 `'本人/户主'`，导致户主关系下拉选不中、同一表单两种写法并存；现统一写 `'本人/户主'`（并把历史 `'户主'` 一并归一）。
 - 存量清洗迁移 `Migrations/008_relationship_cleanup.sql`（已执行）：`nc_biz_family_members` 89 行 + `nc_biz_death_records` 11 行的 `本人/户主`、`本人` 归一为 `Head`，备份表 `nc_sys_relfix_bak_20261128`。全库字典脏值由 13 类降到 2 类。
 - 存量清洗迁移 `Migrations/009_other_difficulty_relationship_cleanup.sql`（已执行）：`nc_biz_other_difficulty_persons.relationship` 剩余 3 行转出台账快照（`本人`×1、`本人/户主`×2，均 `id_card = head_id_card`）归一为 `Head`，备份表 `nc_sys_odrelfix_bak_20261128`；该列现 135 行全为字典 key。90 项字典脏值探针复扫仅剩 2 类共 13 行，均为按设计保留（大学生窄选项列、月报显示文本快照）。
-
-### 修复
 
 - **补全/新增档打印不再输出《档案_变更告知书》（按分类与流程出文书）**：根因两层——
   ① 模板 241 的 `categories` 挂了「新增」，而新增档分类集 = `[classification, 新增]`、

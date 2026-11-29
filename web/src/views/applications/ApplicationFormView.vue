@@ -51,6 +51,11 @@ const loadError = ref('')
 const saving = ref(false)
 const classifying = ref(false)
 const submitting = ref(false)
+/**
+ * 本次保存是否完成了数据补全（服务端同事务推进状态为已审批在保 + 删导入库源行）。
+ * 补全完成后必须回动态管理页、**不进档案制作**——补全是把历史在享档案补进当前库，不是新办业务。
+ */
+const completionCompleted = ref(false)
 const actionError = ref('')
 
 let loadTicket = 0
@@ -354,6 +359,8 @@ async function persist(options: { updateRoute?: boolean } = {}): Promise<number>
     throw new Error('表单尚未加载完成，请刷新后重试')
   }
 
+  completionCompleted.value = false
+
   const creating = form.value.id <= 0
   const payload = cloneForm(form.value)
   // 变更入口模式：第 1 步的 UI 归位只是导航（桌面 Initialization 同款），
@@ -369,6 +376,7 @@ async function persist(options: { updateRoute?: boolean } = {}): Promise<number>
   if (result.applicationNo) form.value.applicationNo = result.applicationNo
   if (result.status) form.value.status = result.status
   if (result.statusText) form.value.statusText = result.statusText
+  completionCompleted.value = Boolean(result.completionCompleted)
   if (creating && !result.status) {
     form.value.status = 'Draft'
     form.value.statusText = '草稿'
@@ -378,12 +386,27 @@ async function persist(options: { updateRoute?: boolean } = {}): Promise<number>
   return form.value.id
 }
 
+/**
+ * 补全完成后的去向：回动态管理页（桌面补全分支 PopAsync 返回变更页，
+ * **不进档案制作**）——补全是把历史在享档案补进当前库，不是新办业务。
+ * `returnTo` 优先（建档时从动态管理带过来），否则回落动态管理列表。
+ */
+async function backAfterCompletion(): Promise<void> {
+  const target = returnTo.value || '/social-assistance/change-management'
+  await router.replace(target)
+}
+
 async function saveDraft(): Promise<void> {
   if (saving.value) return
   saving.value = true
   actionError.value = ''
   try {
     await persist()
+    if (completionCompleted.value) {
+      ElMessage.success('数据补全完成：档案已转为在保，纳入时间保持原值，导入库数据已清理')
+      await backAfterCompletion()
+      return
+    }
     ElMessage.success(saveButtonLabel.value === '保存' ? '已保存' : '草稿已保存')
   } catch (error) {
     actionError.value = getErrorMessage(error, `${saveButtonLabel.value}失败`)
@@ -457,6 +480,12 @@ async function handleGoArchive(): Promise<void> {
   actionError.value = ''
   try {
     await persist({ updateRoute: false })
+    if (completionCompleted.value) {
+      // 补全完成：回动态管理，不进档案制作（桌面补全分支同款，ValidationAndSubmit.cs:545-564）
+      ElMessage.success('数据补全完成：档案已转为在保，纳入时间保持原值，导入库数据已清理')
+      await backAfterCompletion()
+      return
+    }
     if (form.value.id <= 0) throw new Error('保存后未取得申请编号，无法进入档案制作')
     ElMessage.success('已保存，正在进入档案制作')
     await router.push({

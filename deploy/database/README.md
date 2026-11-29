@@ -36,6 +36,7 @@
 | 011 | `011_economic_review_snapshots.sql` | 经济复核「覆写前旧值」快照表（幂等 CREATE，Review 模式固化/复核后清除） |
 | 012 | `012_change_category_cleanup.sql` | `nc_biz_change_records.change_category` 空串归一为 NULL（2 行历史脏值，备份表 `nc_sys_change_catfix_bak_20261129`） |
 | 013 | `013_web_migrations_registry.sql` | 建 Web 侧迁移登记表 `nc_sys_web_migrations` 并回填 001~013 |
+| 014 | `014_cleanup_orphan_drafts.sql` | 清理重复建档留下的 5 条软删草稿（备份 `nc_sys_impdraft_apps/members_bak_20261129`；含文件末尾自登记） |
 
 首次部署沿用 `NC_AUTO_MIGRATE=true` 跑完上述迁移后改回 `false`
 （见仓库根 `deploy/README.md` 第 5 节第 3 步）。

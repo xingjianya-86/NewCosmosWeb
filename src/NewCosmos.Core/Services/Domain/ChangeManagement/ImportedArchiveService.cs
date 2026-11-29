@@ -467,6 +467,35 @@ public class ImportedArchiveService : BaseService, IImportedArchiveService
             if (existing.Value is > 0)
                 return Result.Success(new ImportedMigrationResult(existing.Value.Value, true, 0));
 
+            // 兜底：存在被放弃的（软删）**草稿** → 复活复用，绝不为同一来源行新建第二条。
+            // 为什么需要：上面的查重带 `deleted_at IS NULL`，软删行不算数 —— 补全收尾
+            // （MarkDataCompleted + DeleteImportedFamily）修复前，用户「建档→发现还是草稿→
+            // 删除→再建档」会无限制造草稿（实测源行 2642 已产生 4 条）。
+            // 只复活 Draft：已完结/已停保的软删档案是历史事实，不能被悄悄复活。
+            var abandoned = await _db.ExecuteScalarAsync<long?>(
+                @"SELECT id FROM nc_biz_applications
+                   WHERE source_type = 'ImportedArchive' AND source_table = $1 AND source_id = $2
+                     AND deleted_at IS NOT NULL AND status = 'Draft'
+                   ORDER BY id DESC LIMIT 1",
+                ct, item.SourceTable, item.SourceId);
+            if (abandoned.IsFailure)
+                return Result.Failure<ImportedMigrationResult>(abandoned.ErrorCode!, abandoned.Message!);
+            if (abandoned.Value is > 0)
+            {
+                var resurrect = await _db.ExecuteNonQueryAsync(
+                    @"UPDATE nc_biz_applications
+                         SET deleted_at = NULL, updated_at = NOW()
+                       WHERE id = $1 AND deleted_at IS NOT NULL",
+                    ct, abandoned.Value.Value);
+                if (resurrect.IsFailure)
+                    return Result.Failure<ImportedMigrationResult>(resurrect.ErrorCode!, resurrect.Message!);
+
+                Logger.LogBusiness("复用被放弃的建档草稿（防重复建档）",
+                    ("ApplicationId", abandoned.Value.Value),
+                    ("SourceTable", item.SourceTable), ("SourceId", item.SourceId));
+                return Result.Success(new ImportedMigrationResult(abandoned.Value.Value, false, 0));
+            }
+
             await using var tx = await _db.BeginTransactionScopeAsync(ct);
 
             // 读取导入库家庭行

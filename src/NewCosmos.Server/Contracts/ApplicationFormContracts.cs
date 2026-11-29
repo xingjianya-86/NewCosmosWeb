@@ -480,7 +480,17 @@ public sealed record ApplicationFormSaveRequest(
     string? ApplicationType = null);
 
 /// <summary>新建/保存草稿返回。</summary>
-public sealed record ApplicationFormSaveResult(long Id, string ApplicationNo);
+public sealed record ApplicationFormSaveResult(
+    long Id,
+    string ApplicationNo,
+    /// <summary>
+    /// 本次保存是否**完成了数据补全**（导入建档档案的首次补全落库）。
+    /// 服务端在同一事务里做了两件事：`MarkDataCompletedAsync`（status=Approved、
+    /// current_step=6、first_approved_at=created_at 过去式）+ `DeleteImportedFamilyByApplicationAsync`
+    /// （删导入库源行，从源头杜绝重复建档）。前端据此提示并返回动态管理页——
+    /// 补全是「把历史在享档案补进当前库」，不是新办业务，不进档案制作。
+    /// </summary>
+    bool CompletionCompleted = false);
 
 /// <summary>归档完成返回。</summary>
 public sealed record ApplicationFormCompleteResult(string Status, int CurrentStep);

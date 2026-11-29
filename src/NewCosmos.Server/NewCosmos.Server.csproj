@@ -53,6 +53,9 @@
     <None Update="Migrations\013_web_migrations_registry.sql"
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Migrations\014_cleanup_orphan_drafts.sql"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
     <!-- 数据中心 Schema 状态/修复的权威表定义（来自 PC Resources/Schema）。 -->
     <Content Include="Resources\Schema\**\*.yaml">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

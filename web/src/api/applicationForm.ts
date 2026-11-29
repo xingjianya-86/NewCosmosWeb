@@ -11,6 +11,13 @@ export interface SaveApplicationFormResult {
   applicationNo: string
   status?: string
   statusText?: string
+  /**
+   * 本次保存是否**完成了数据补全**（导入建档档案的首次补全落库）。
+   * 服务端同事务做了两件事：状态推进为已审批在保（first_approved_at=建档时写的纳入时间，
+   * 保持过去式）+ 删除导入库源行。前端据此提示并返回动态管理页——
+   * 补全是「把历史在享档案补进当前库」，不是新办业务，不进档案制作。
+   */
+  completionCompleted?: boolean
 }
 
 /** 完成认定返回。 */

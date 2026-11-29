@@ -56,6 +56,10 @@ public sealed class ApplicationFormService(
     // 本服务只做编排与文案，不重抄任何业务规则。
     IChangeService changes,
     IBusinessTimelineService businessTimelines,
+    // 补全收尾：标记补全完成 + 删导入库源行（桌面 ValidationAndSubmit.cs:549/556 同款）。
+    // 不接这两个，导入建档档案会永远停在 Draft、data_completed_at 永远空 →
+    // IsCompletionMode 恒真 → 分类判定被永久锁死，且导入库行不删导致反复可建档（重复建档）。
+    IImportedArchiveService importedArchives,
     ILoggerService logger)
 {
     private static readonly CultureInfo DateCulture = CultureInfo.InvariantCulture;
@@ -494,6 +498,11 @@ public sealed class ApplicationFormService(
                 requestedStep, WorkflowSteps.ENTRY_START, WorkflowSteps.PENDING_ARCHIVE);
         }
 
+        // 补全模式必须在保存前捕获：MarkDataCompletedAsync 会写 data_completed_at，
+        // 保存后再判 IsCompletionMode 就永远是 false 了。
+        var completionMode = IsCompletionMode(application);
+        var lockedDate = completionMode ? application.CreatedAt.Date : (DateTime?)null;
+
         application.UpdatedBy = operatorName;
 
         var saveResult = await applications.ExecuteInTransactionForResultAsync(async token =>
@@ -506,9 +515,49 @@ public sealed class ApplicationFormService(
                 return updateResult;
             }
 
-            return await SaveRelatedAsync(
+            var related = await SaveRelatedAsync(
                 applicationId, request, familySize, operatorName, token,
-                lockedSurveyDate: IsCompletionMode(application) ? application.CreatedAt.Date : null);
+                lockedSurveyDate: lockedDate);
+            if (related.IsFailure)
+            {
+                return related;
+            }
+
+            // 补全收尾（与保存同事务，原子）——对齐桌面
+            // ApplicationFormViewModel.ValidationAndSubmit.cs:549/556：
+            //   ① MarkDataCompletedAsync：status=Approved + current_step=6(ARCHIVED)
+            //      + first_approved_at=COALESCE(created_at) → 补全后就是「过去的在保档案」，
+            //      纳入时间保持建档时写的导入库纳入月份，不被 NOW() 覆盖（否则月报
+            //      「新增救助」会把存量导入户计成当期新增）。
+            //   ② DeleteImportedFamilyByApplicationAsync：删导入库家庭+人员行。
+            //      不删则源行一直在，配合幂等查重 `AND deleted_at IS NULL`（软删不算）
+            //      → 每点一次「建档并办理」就新建一条草稿（实测源行 2642 已产生 4 条）。
+            // 失败即整体回滚：宁可这次保存失败重试，也不留半成品状态。
+            if (completionMode)
+            {
+                var markResult = await applications.MarkDataCompletedAsync(applicationId, token);
+                if (markResult.IsFailure)
+                {
+                    logger.Error($"标记数据补全完成失败（已回滚本次保存）: ApplicationId={applicationId}, " +
+                                 $"{markResult.ErrorCode} {markResult.Message}");
+                    return Result.Failure(
+                        markResult.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
+                        markResult.Message ?? "标记数据补全完成失败");
+                }
+
+                var deleteResult = await importedArchives.DeleteImportedFamilyByApplicationAsync(
+                    applicationId, token);
+                if (deleteResult.IsFailure)
+                {
+                    logger.Error($"删除导入库家庭失败（已回滚本次保存，否则存在重复建档风险）: " +
+                                 $"ApplicationId={applicationId}, {deleteResult.ErrorCode} {deleteResult.Message}");
+                    return Result.Failure(
+                        deleteResult.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
+                        deleteResult.Message ?? "删除导入库家庭失败");
+                }
+            }
+
+            return Result.Success();
         }, ct);
 
         if (saveResult.IsFailure)
@@ -519,11 +568,19 @@ public sealed class ApplicationFormService(
             return Result.Failure<ApplicationFormSaveResult>(saveResult.ErrorCode, saveResult.Message);
         }
 
+        if (completionMode)
+        {
+            logger.LogBusiness(
+                "数据补全完成（状态推进为已审批在保 + 删除导入库源行）",
+                ("ApplicationId", applicationId), ("Operator", operatorName));
+        }
+
         logger.LogBusiness(
             changeEntry ? "低收入表单保存（变更入口模式）" : "低收入表单保存草稿",
             ("ApplicationId", applicationId), ("Operator", operatorName), ("Mode", mode ?? string.Empty));
 
-        return Result.Success(new ApplicationFormSaveResult(applicationId, application.ApplicationNo ?? string.Empty));
+        return Result.Success(new ApplicationFormSaveResult(
+            applicationId, application.ApplicationNo ?? string.Empty, completionMode));
     }
 
     // ───────────────────────────── 分类判定 ─────────────────────────────
