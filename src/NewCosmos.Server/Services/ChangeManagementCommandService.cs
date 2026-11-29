@@ -619,9 +619,10 @@ public static class ChangeManagementCommandService
         }
     }
 
-    // ───────────────────────────── 核验停止 ─────────────────────────────
+    // ───────────────────────────── 只停不建新档（核验停止 / 整户停保·户籍迁出） ─────────────────────────────
 
-    public static async Task<Result<ChangeOperationResultDto>> VerifyStopAsync(
+    /// <summary>核验停止（动态管理「拒绝配合核验工作」）。</summary>
+    public static Task<Result<ChangeOperationResultDto>> VerifyStopAsync(
         IDatabaseService database,
         DataScopeFilterBuilder dataScope,
         IChangeService changes,
@@ -631,6 +632,54 @@ public static class ChangeManagementCommandService
         long applicationId,
         VerifyStopRequest request,
         CancellationToken ct = default)
+        => StopOnlyAsync(database, dataScope, changes, logger, userId, operatorName,
+            applicationId, request, ct,
+            stopReason: null, changeType: null, reasonType: null,
+            failureMessage: "核验停止失败", operationName: "核验停止");
+
+    /// <summary>
+    /// 整户停保（户籍迁出）：全家迁出本县 → 只停旧档、不建新档，与核验停止**同一条 Core 链路**
+    /// （<c>ExecuteVerifyStopAsync</c>），差别只有理由 / change_type / reason_type 三个参数。
+    /// <para><c>change_category=NULL</c>（不入《增减员调整表》——整户停保是**档案级**事件，
+    /// 人随档案一起退出，月报走「停保汇总表」）；<c>triggered_stop=true</c>（渐退审批表分支 D 需要）。</para>
+    /// </summary>
+    public static Task<Result<ChangeOperationResultDto>> HouseholdMoveOutStopAsync(
+        IDatabaseService database,
+        DataScopeFilterBuilder dataScope,
+        IChangeService changes,
+        ILoggerService logger,
+        int userId,
+        string operatorName,
+        long applicationId,
+        VerifyStopRequest request,
+        CancellationToken ct = default)
+        => StopOnlyAsync(database, dataScope, changes, logger, userId, operatorName,
+            applicationId, request, ct,
+            stopReason: DictionaryConstants.StopReason.HOUSEHOLD_MOVE_OUT,
+            changeType: DictionaryConstants.ChangeType.HOUSEHOLD_MOVE_OUT,
+            reasonType: ChangeReasonTypeConstants.HouseholdMoveOut,
+            failureMessage: "整户停保（户籍迁出）失败",
+            operationName: "整户停保（户籍迁出）");
+
+    /// <summary>
+    /// 「只停不建新档」共用编排：数据范围校验 → 在保状态预检 → Core <c>ExecuteVerifyStopAsync</c>。
+    /// 理由/类型不传即为核验停止原行为。
+    /// </summary>
+    private static async Task<Result<ChangeOperationResultDto>> StopOnlyAsync(
+        IDatabaseService database,
+        DataScopeFilterBuilder dataScope,
+        IChangeService changes,
+        ILoggerService logger,
+        int userId,
+        string operatorName,
+        long applicationId,
+        VerifyStopRequest request,
+        CancellationToken ct,
+        string? stopReason,
+        string? changeType,
+        string? reasonType,
+        string failureMessage,
+        string operationName)
     {
         var stopDate = ParseDate(request.StopDate) ?? DateTime.Today;
         if (stopDate > DateTime.Today)
@@ -660,14 +709,17 @@ public static class ChangeManagementCommandService
             {
                 ApplicationId = applicationId,
                 StopDate = stopDate,
-                OperatorName = operatorName
+                OperatorName = operatorName,
+                StopReason = stopReason ?? DictionaryConstants.StopReason.VERIFY_STOP,
+                ChangeType = changeType ?? DictionaryConstants.ChangeType.VERIFY_STOP,
+                ChangeReasonType = reasonType ?? ChangeReasonTypeConstants.VerifyStop
             }, ct);
 
-            return MapChangeResult(result, "核验停止失败");
+            return MapChangeResult(result, failureMessage);
         }
         catch (Exception ex)
         {
-            logger.Error($"核验停止异常: ApplicationId={applicationId}, {ex.Message}");
+            logger.Error($"{operationName}异常: ApplicationId={applicationId}, {ex.Message}");
             return Result.Failure<ChangeOperationResultDto>(
                 ErrorCodes.DB_QUERY_ERROR, ex.Message);
         }

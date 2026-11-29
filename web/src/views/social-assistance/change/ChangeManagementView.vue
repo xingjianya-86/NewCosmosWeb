@@ -10,6 +10,7 @@ import {
   listChangeManagement,
   migrateImportedArchive,
   searchImportedArchives,
+  submitHouseholdMoveOutStop,
   submitResumeGuarantee,
   submitVerifyStop,
 } from '@/api/changeManagement'
@@ -482,6 +483,48 @@ function handleFamilyCorrection(): void {
 
 function handleEditFamilyInfo(): void {
   goToChangeEntryMode('edit-family-info')
+}
+
+/**
+ * 整户停保（户籍迁出）：全家迁出本县 → 只停旧档、不建新档。
+ * 与核验停止**同一条服务端链路**，理由 / change_type / reason_type 由服务端参数化；
+ * `change_category=NULL`（不入《增减员调整表》——整户停保是档案级事件，人随档案一起退出，
+ * 月报走「停保汇总表」）。停保后由「恢复保障」无损逆向。
+ */
+async function handleHouseholdMoveOutStop(): Promise<void> {
+  const current = requireDetail()
+  if (!current) return
+
+  try {
+    await ElMessageBox.confirm(
+      `确定以「户籍迁出本县」为由停止 ${current.applicantName} 的整户保障？` +
+        '停止后档案转为已停保，分类与保障金不变，可通过「恢复保障」恢复。',
+      '整户停保（户籍迁出）',
+      {
+        type: 'warning',
+        confirmButtonText: '停止保障',
+        cancelButtonText: '取消',
+      },
+    )
+  } catch {
+    return
+  }
+
+  actionBusy.value = true
+  try {
+    const result = await submitHouseholdMoveOutStop(current.applicationId, { stopDate: null })
+    ElMessage.success(
+      result.triggeredStop
+        ? '整户停保完成（户籍迁出），本户已停止保障'
+        : '整户停保已登记，请查看变更历史确认结果',
+    )
+    closeDetail()
+    await load()
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '整户停保（户籍迁出）失败'))
+  } finally {
+    actionBusy.value = false
+  }
 }
 
 async function handleVerifyStop(): Promise<void> {
@@ -960,6 +1003,7 @@ function handleRefresh(): void {
             @household-death="goHouseholdDeath"
             @grace-confirm="goGraceConfirm"
             @verify-stop="handleVerifyStop"
+            @household-move-out-stop="handleHouseholdMoveOutStop"
             @resume-guarantee="handleResumeGuarantee"
             @close="closeDetail"
           />
@@ -998,6 +1042,7 @@ function handleRefresh(): void {
         @household-death="goHouseholdDeath"
         @grace-confirm="goGraceConfirm"
         @verify-stop="handleVerifyStop"
+        @household-move-out-stop="handleHouseholdMoveOutStop"
         @resume-guarantee="handleResumeGuarantee"
         @close="detailDrawerVisible = false"
       />

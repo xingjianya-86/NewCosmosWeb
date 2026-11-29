@@ -24,6 +24,7 @@ const emit = defineEmits<{
   'household-death': []
   'grace-confirm': []
   'verify-stop': []
+  'household-move-out-stop': []
   'resume-guarantee': []
   close: []
 }>()
@@ -283,6 +284,19 @@ function memberMeta(member: ChangeMember): string {
           @click="emit('verify-stop')"
         >
           核验停止
+        </el-button>
+        <!-- 整户停保（户籍迁出）：与核验停止同为「只停不建新档」，单人户/多人口户都能办
+             （整户迁出与人口数无关）；停保后由「恢复保障」无损逆向。 -->
+        <el-button
+          v-if="!detail.isStopped"
+          class="action"
+          type="danger"
+          plain
+          :disabled="!detail.canManage || Boolean(busy)"
+          :loading="Boolean(busy)"
+          @click="emit('household-move-out-stop')"
+        >
+          整户停保（户籍迁出）
         </el-button>
       </div>
       <p v-if="detail.familySize <= 1" class="action-note">

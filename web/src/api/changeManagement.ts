@@ -151,6 +151,24 @@ export function submitVerifyStop(
     .then((response) => response.data)
 }
 
+/**
+ * 整户停保（户籍迁出）：全家迁出本县 → 只停旧档、不建新档，与核验停止**同一条服务端链路**
+ * （Core `ExecuteVerifyStopAsync`），差别只有理由 / change_type / reason_type 三个参数。
+ * `change_category=NULL`（不入《增减员调整表》——整户停保是**档案级**事件，人随档案一起退出，
+ * 月报走「停保汇总表」）；停保后可用 `submitResumeGuarantee` 无损恢复。
+ */
+export function submitHouseholdMoveOutStop(
+  applicationId: number | string,
+  request: VerifyStopRequest = {},
+): Promise<ChangeOperationResult> {
+  return apiHttp
+    .post<ChangeOperationResult>(
+      `${BASE}/${encodeURIComponent(String(applicationId))}/household-move-out-stop`,
+      request,
+    )
+    .then((response) => response.data)
+}
+
 /** 恢复保障（核验停止的逆操作）：已停保档案 → 在保，Core 校验状态机与停旧建新链守卫。 */
 export function submitResumeGuarantee(
   applicationId: number | string,

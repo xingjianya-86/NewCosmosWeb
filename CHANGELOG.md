@@ -10,6 +10,24 @@
 
 ### 新增
 
+- **整户停保（户籍迁出）**：动态管理详情新增入口 —— 全家迁出本县时，双方系统此前都没有可办的路径
+  （多人口户只能一个个减员、减到剩 1 人被「变更后家庭共同生活成员不能为空」卡死；单人户详情明写
+  「家庭成员变更与户主变更不可用」）。实现**复用核验停止的同一条 Core 链路** `ExecuteVerifyStopAsync`，
+  把原先写死的三处 `"拒绝配合核验工作"` 参数化（`VerifyStopContext.StopReason/ChangeType/ChangeReasonType`，
+  默认值即原核验停止行为、不传时零变化），新增：
+  - `ChangeType.HOUSEHOLD_MOVE_OUT` + `ChangeTypeDisplay` →「整户停保（户籍迁出）」
+  - `ChangeReasonTypeConstants.HouseholdMoveOut = "户籍迁出停保"` —— **故意不复用 `VerifyStop`**，
+    因为 `GetLatestGraceExitChangeAsync` / `GetLatestReviewChangeRecordAsync` 按 reason_type 取「最近一条」，
+    复用会让渐退/复核文书把它误读成核验停止
+  - `DictionaryConstants.StopReason.HOUSEHOLD_MOVE_OUT = "户籍迁出本县"`（与高龄域同词；
+    特困取消备案表 `ResolveKeyFromText` 含「迁出/户籍」→ `MovedOut`，自由文本口径兼容）
+  - `POST …/change-management/{id}/household-move-out-stop` + 详情面板按钮（与「核验停止」并列，
+    **单人户/多人口户都能办**——整户迁出与人口数无关），确认框走二次确认
+  - 落库：`status=Stopped`、`change_category=NULL`（**不入《增减员调整表》**——整户停保是档案级事件，
+    人随档案一起退出，月报走「停保汇总表」）、`triggered_stop=true`（渐退审批表分支 D 需要）、
+    可经既有「恢复保障」无损逆向
+  - 《档案_变更告知书》：`GetLatestVerifyStopRecordAsync` 的 `change_type` 改为 `ANY($2)` 认两种类型，
+    否则整户迁出不出告知书、装配不出「停止」字段
 - **「家庭信息修正」「编辑家庭信息」入口按钮**：动态管理详情面板办理入口区新增两枚（与「经济状况复核」同区、
   按「在保」门控）。不做前端预检——准入（状态闸 + 家庭信息修正的当前复核周期校验）由表单页 `GET ?mode=` 的
   服务端判定并回显桌面同款文案，避免两处口径漂移；跳转带 `returnTo` 以便返回动态管理。

@@ -347,7 +347,10 @@ public class HouseholdDeathContext
 }
 
 /// <summary>
-/// 核验停止上下文（动态管理「拒绝配合核验工作」：核验失败直接停止保障，只停不建新档）
+/// 「只停不建新档」上下文 —— 两个入口共用：
+/// ① 核验停止（动态管理「拒绝配合核验工作」：核验失败直接停止保障）
+/// ② 整户停保（户籍迁出）：全家迁出本县，同样只停旧档、不建新档
+/// <para>三者（理由 / change_type / reason_type）都可参数化，**不传即保持核验停止原行为**。</para>
 /// </summary>
 public class VerifyStopContext
 {
@@ -365,6 +368,26 @@ public class VerifyStopContext
     /// 操作人
     /// </summary>
     public string OperatorName { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 停保理由（自由文本，落 <c>stop_reason</c> 与 <c>change_reason</c>）。
+    /// 默认「拒绝配合核验工作」；整户停保（户籍迁出）传
+    /// <see cref="DictionaryConstants.StopReason.HOUSEHOLD_MOVE_OUT"/>。
+    /// </summary>
+    public string StopReason { get; set; } = DictionaryConstants.StopReason.VERIFY_STOP;
+
+    /// <summary>
+    /// 变更记录类型。默认 <c>VerifyStop</c>；整户停保（户籍迁出）传
+    /// <see cref="DictionaryConstants.ChangeType.HOUSEHOLD_MOVE_OUT"/>。
+    /// 变更历史显示名与《档案_变更告知书》的「停止」场景都按它收窄取数。
+    /// </summary>
+    public string ChangeType { get; set; } = DictionaryConstants.ChangeType.VERIFY_STOP;
+
+    /// <summary>
+    /// 变更原因类型。默认 <c>核验停止</c>；整户停保传
+    /// <see cref="ChangeReasonTypeConstants.HouseholdMoveOut"/>。
+    /// </summary>
+    public string ChangeReasonType { get; set; } = ChangeReasonTypeConstants.VerifyStop;
 }
 
 /// <summary>
@@ -629,6 +652,7 @@ public class ChangeRecord
         DictionaryConstants.ChangeType.CLASSIFIED_SUBSIDY_REDUCE => "分类施保减除",
         DictionaryConstants.ChangeType.CLASSIFIED_SUBSIDY_ADD => "分类施保增加",
         DictionaryConstants.ChangeType.VERIFY_STOP => "核验停止",
+        DictionaryConstants.ChangeType.HOUSEHOLD_MOVE_OUT => "整户停保（户籍迁出）",
         _ => ChangeType
     };
 

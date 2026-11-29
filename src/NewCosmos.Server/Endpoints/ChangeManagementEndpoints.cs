@@ -33,6 +33,11 @@ public static class ChangeManagementEndpoints
         app.MapPost("/api/social-assistance/change-management/{applicationId:long}/household-death", HouseholdDeathAsync);
         app.MapPost("/api/social-assistance/change-management/{applicationId:long}/grace-confirm", GraceConfirmAsync);
         app.MapPost("/api/social-assistance/change-management/{applicationId:long}/verify-stop", VerifyStopAsync);
+        // 整户停保（户籍迁出）：与 verify-stop 同一条 Core 链路（ExecuteVerifyStopAsync），
+        // 只把理由 / change_type / reason_type 换成户籍迁出口径；只停旧档、不建新档。
+        app.MapPost(
+            "/api/social-assistance/change-management/{applicationId:long}/household-move-out-stop",
+            HouseholdMoveOutStopAsync);
         // 恢复保障（核验停止的逆操作）：已停保 → 在保，业务判定在 Core IApplicationStatusService.ResumeAsync。
         app.MapPost(
             "/api/social-assistance/change-management/{applicationId:long}/resume",
@@ -500,6 +505,49 @@ public static class ChangeManagementEndpoints
         }
 
         var result = await ChangeManagementCommandService.VerifyStopAsync(
+            database,
+            dataScope,
+            changes,
+            logger,
+            user.Id,
+            OperatorName(user),
+            applicationId,
+            request ?? new VerifyStopRequest(null),
+            ct);
+
+        return result.IsFailure
+            ? MapResult(context, result)
+            : Results.Json(result.Value);
+    }
+
+    /// <summary>
+    /// POST …/household-move-out-stop：整户停保（户籍迁出）。与 verify-stop 同一 Core 链路，
+    /// 只停旧档、不建新档；停保后可经 …/resume 无损逆向。
+    /// </summary>
+    private static async Task<IResult> HouseholdMoveOutStopAsync(
+        long applicationId,
+        VerifyStopRequest? request,
+        HttpContext context,
+        INewPermissionService permissions,
+        IDatabaseService database,
+        DataScopeFilterBuilder dataScope,
+        IChangeService changes,
+        ILoggerService logger,
+        CancellationToken ct)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.CHANGE_MANAGE, ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        if (context.GetCurrentUser() is not { } user)
+        {
+            return Unauthorized(context);
+        }
+
+        var result = await ChangeManagementCommandService.HouseholdMoveOutStopAsync(
             database,
             dataScope,
             changes,

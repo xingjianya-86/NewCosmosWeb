@@ -37,8 +37,9 @@ public sealed class ChangeDocumentFacts
     /// <summary>单人户户主死亡整户停止</summary>
     public bool IsHouseholdDeathStop { get; init; }
 
-    /// <summary>核验停止（动态管理「拒绝配合核验工作」：核验失败直接停止保障，只停不建新档、分类不变）。
-    /// 停保是真实事件，与死亡同款不受单人保排除限制。</summary>
+    /// <summary>「只停不建新档」事件（change_type ∈ VerifyStop / HouseholdMoveOut）：
+    /// 核验停止（拒绝配合核验工作）与整户停保（户籍迁出），停保是真实事件，
+    /// 与死亡同款不受单人保排除限制。</summary>
     public bool IsVerifyStop { get; init; }
 
     /// <summary>链上有经济复核类记录（change_type ∈ FundChange/CategoryStop/CategoryAdd——
@@ -71,7 +72,8 @@ public sealed class ChangeDocumentFacts
     /// <summary>
     /// 《档案_变更告知书》适用门（与装配端四个方向逐一对齐，**模板唯一、方向由装配端决定**）：
     ///  ① 户主死亡整户停 → IsHouseholdDeathStop；
-    ///  ①' 核验停止（拒绝配合核验工作）→ IsVerifyStop（同为客观停保事件，不受单人保排除限制）；
+    ///  ①' 只停不建新档（核验停止 VerifyStop / 整户停保·户籍迁出 HouseholdMoveOut）→ IsVerifyStop
+    ///      （同为客观停保事件，不受单人保排除限制）；
     ///  ② 停保/不予认定 → IsIncomeStopChange，或归档终结拒保兜底 IsArchiveRefusedStop
 ///     （本门只管出不出模板；方向由装配端按链上前分类判：有在保前分类=停止、无=不予认定）；
     ///  ③ 待遇调整——两个**互斥**子场景，装配端按 **登记优先** 顺序判定：
@@ -164,7 +166,7 @@ public class ChangeDocumentApplicabilityService : IChangeDocumentApplicabilitySe
             if (deathRes.IsFailure)
                 return Result.Failure<ChangeDocumentFacts>(deathRes.ErrorCode!, deathRes.Message!);
 
-            // 5'. 核验停止（拒绝配合核验工作；告知书"停止"场景依据）
+            // 5'. 只停不建新档（核验停止 / 整户停保·户籍迁出；告知书"停止"场景依据）
             var verifyRes = await _changeService.GetLatestVerifyStopRecordAsync(applicationId, ct);
             if (verifyRes.IsFailure)
                 return Result.Failure<ChangeDocumentFacts>(verifyRes.ErrorCode!, verifyRes.Message!);
