@@ -7,6 +7,7 @@ import NcStat from '@/components/NcStat.vue'
 import CaregiverList from './CaregiverList.vue'
 import { formatDate } from '../format'
 import { apiHttp, getErrorMessage } from '@/api/http'
+import type { ApplicationFormMode } from '@/api/applicationForm'
 import type {
   ApplicationFormClassification,
   ApplicationFormModel,
@@ -23,6 +24,11 @@ const props = defineProps<{
    * （分类是建档时带过来的历史在享值，不因经济数据变动而重算）。
    */
   classifyLocked?: boolean
+  /**
+   * 表单入口模式（query `mode`）：家庭信息修正 / 编辑家庭信息下档案已是已审批状态，
+   * 服务端据此放行「供养方式写回 + 重新判定」（桌面 allowNonEditable 同口径）。
+   */
+  mode?: ApplicationFormMode
 }>()
 
 const emit = defineEmits<{ (e: 'classify'): void }>()
@@ -357,8 +363,9 @@ async function saveSupportMode(): Promise<void> {
 
   savingSupportMode.value = true
   try {
+    const modeQuery = props.mode ? `?mode=${encodeURIComponent(props.mode)}` : ''
     const { data } = await apiHttp.post<ApplicationFormClassification>(
-      `/applications/${props.form.id}/support-mode`,
+      `/applications/${props.form.id}/support-mode${modeQuery}`,
       {
         supportType: supportType.value,
         institutionId: isCentralizedSupport.value

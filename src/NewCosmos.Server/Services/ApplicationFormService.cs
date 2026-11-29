@@ -2,6 +2,7 @@ using System.Globalization;
 using NewCosmos.Constants;
 using NewCosmos.Helpers;
 using NewCosmos.Models.Entities;
+using NewCosmos.Models.Enums;
 using NewCosmos.Models.Requests;
 using NewCosmos.Models.Results;
 using NewCosmos.Server.Contracts;
@@ -9,8 +10,10 @@ using NewCosmos.Server.Infrastructure;
 using NewCosmos.Services.Core;
 using NewCosmos.Services.Database;
 using NewCosmos.Services.Domain.BankFlow;
+using NewCosmos.Services.Domain.ChangeManagement;
 using NewCosmos.Services.Domain.SocialAssistance;
 using NewCosmos.Services.System;
+using NewCosmos.Services.Utilities;
 
 namespace NewCosmos.Server.Services;
 
@@ -49,6 +52,10 @@ public sealed class ApplicationFormService(
     DataScopeFilterBuilder dataScope,
     IDatabaseService database,
     IRegionService regions,
+    // 变更入口准入（家庭信息修正/编辑家庭信息）：周期校验走 Core 的变更历史与业务时间轴，
+    // 本服务只做编排与文案，不重抄任何业务规则。
+    IChangeService changes,
+    IBusinessTimelineService businessTimelines,
     ILoggerService logger)
 {
     private static readonly CultureInfo DateCulture = CultureInfo.InvariantCulture;
@@ -58,7 +65,8 @@ public sealed class ApplicationFormService(
     public async Task<Result<ApplicationFormDto>> GetFormAsync(
         long applicationId,
         int userId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? mode = null)
     {
         var appResult = await LoadInScopeAsync(applicationId, userId, ct);
         if (appResult.IsFailure)
@@ -67,6 +75,14 @@ public sealed class ApplicationFormService(
         }
 
         var app = appResult.Value;
+
+        // 变更入口准入（复刻桌面 ChangeViewModel 的入口前置）：不满足时明确失败，
+        // 不允许「打开后才发现不能改」——前端会把这条 message 原样显示在表单加载错误位。
+        var entryCheck = await ValidateChangeEntryAsync(app, mode, checkPeriod: true, ct);
+        if (entryCheck is not null)
+        {
+            return Result.Failure<ApplicationFormDto>(entryCheck.ErrorCode!, entryCheck.Message!);
+        }
 
         var membersResult = await familyMembers.GetByApplicationIdAsync(applicationId, ct);
         if (membersResult.IsFailure)
@@ -167,6 +183,103 @@ public sealed class ApplicationFormService(
         => string.Equals(
                app.SourceType, ChainTypeConstants.IMPORTED_ARCHIVE, StringComparison.OrdinalIgnoreCase)
            && app.DataCompletedAt is null;
+
+    // ───────────────────────────── 变更入口准入 ─────────────────────────────
+
+    /// <summary>
+    /// 变更入口模式（家庭信息修正 / 编辑家庭信息）准入校验，逐条复刻桌面
+    /// <c>ChangeViewModel</c> 的入口前置：
+    /// <list type="number">
+    /// <item><c>ResolveChangeEntryModeAsync</c>：导入建档未补全 → 桌面转补全模式，此处放行
+    /// （DTO 的 <c>CompletionRequired</c> 已让前端按补全模式渲染）；</item>
+    /// <item><c>EnsureChangeableStatusAsync</c>：仅已审批/已完成档案可进入，否则给出桌面同款提示；</item>
+    /// <item><c>ValidateCurrentPeriodAsync</c>（仅家庭信息修正）：必须已审批 + 最近一次变更落在
+    /// 当前经济复核周期内。</item>
+    /// </list>
+    /// 返回 null 表示通过；<paramref name="checkPeriod"/> 只在「进入表单（GET）」时为 true——
+    /// 与桌面一致，周期是**入口闸**，保存/判定不再重复校验（否则编辑到一半跨周期会被拒，进度全丢）。
+    /// </summary>
+    private async Task<Result?> ValidateChangeEntryAsync(
+        ApplicationEntity app,
+        string? mode,
+        bool checkPeriod,
+        CancellationToken ct)
+    {
+        if (!ApplicationFormModes.IsChangeEntry(mode))
+        {
+            return null;
+        }
+
+        // 导入建档且未补全：桌面 ResolveChangeEntryModeAsync 把模式换成 Completion，放行。
+        if (IsCompletionMode(app))
+        {
+            return null;
+        }
+
+        var status = (app.Status ?? string.Empty).Trim();
+        if (!IsApprovedOrCompleted(status))
+        {
+            // 导入建档未补全的分支已由上面放行，这里只会落到「未归档/已停保/不予受理」三种文案。
+            return Result.Failure(
+                ErrorCodes.INVALID_TRANSITION,
+                status switch
+                {
+                    var s when string.Equals(s, ApplicationStatusCodes.STOPPED, StringComparison.OrdinalIgnoreCase)
+                        => "已停保档案不可变更。请先办理「恢复保障」。",
+                    var s when string.Equals(s, ApplicationStatusCodes.REFUSED, StringComparison.OrdinalIgnoreCase)
+                        => "不予受理的档案不可变更。",
+                    _ => "档案尚未完成归档（仍在草稿阶段），请先完成建档归档后再办理变更。"
+                });
+        }
+
+        if (!checkPeriod
+            || !string.Equals(mode, ApplicationFormModes.FamilyCorrection, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        // 家庭信息修正只对「已审批」档案开放（桌面 ValidateCurrentPeriodAsync 的第一道闸）。
+        if (!string.Equals(status, ApplicationStatusCodes.APPROVED, StringComparison.OrdinalIgnoreCase))
+        {
+            return Result.Failure(
+                ErrorCodes.ECONOMIC_REVIEW_INVALID_STATUS, "只能修正已批准状态的档案");
+        }
+
+        try
+        {
+            var timeline = await businessTimelines.GetCurrentTimelineAsync(TimelineType.EconomicReview);
+            var history = await changes.GetChangeHistoryAsync(app.Id, ct);
+            if (history.IsFailure)
+            {
+                return Result.Failure(
+                    ErrorCodes.VALIDATION_FAILED, "变更历史查询失败，请稍后重试");
+            }
+
+            // 无变更记录 = 新档案/本周期内未办过变更，放行（与桌面同口径）。
+            var latest = (history.Value ?? [])
+                .OrderByDescending(c => c.ChangedAt)
+                .FirstOrDefault();
+            if (latest is not null
+                && (latest.ChangedAt < timeline.CycleStartDate || latest.ChangedAt > timeline.CycleEndDate))
+            {
+                return Result.Failure(
+                    ErrorCodes.ECONOMIC_REVIEW_OUT_OF_PERIOD,
+                    $"该档案最近一次变更不在当前复核周期内（{timeline.CycleStartDate:MM月dd日}-{timeline.CycleEndDate:MM月dd日}）");
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.Warn($"家庭信息修正周期校验失败: ApplicationId={app.Id}, {ex.Message}");
+            return Result.Failure(ErrorCodes.VALIDATION_FAILED, "周期校验失败，请稍后重试");
+        }
+
+        return null;
+    }
+
+    /// <summary>在保状态闸：已审批/已完结（与桌面 EnsureChangeableStatusAsync 同口径）。</summary>
+    private static bool IsApprovedOrCompleted(string status)
+        => string.Equals(status, ApplicationStatusCodes.APPROVED, StringComparison.OrdinalIgnoreCase)
+           || string.Equals(status, ApplicationStatusCodes.COMPLETED, StringComparison.OrdinalIgnoreCase);
 
     // ───────────────────────────── 新建草稿 ─────────────────────────────
 
@@ -294,7 +407,8 @@ public sealed class ApplicationFormService(
         ApplicationFormSaveRequest request,
         int userId,
         string operatorName,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? mode = null)
     {
         var appResult = await LoadInScopeAsync(applicationId, userId, ct);
         if (appResult.IsFailure)
@@ -303,7 +417,21 @@ public sealed class ApplicationFormService(
         }
 
         var application = appResult.Value;
-        if (!IsDraft(application.Status))
+
+        // 变更入口模式（家庭信息修正/编辑家庭信息）：按桌面放行已建档档案直接更新原档
+        // （桌面 SaveApplicationCoreAsync 传 allowNonEditable=IsChangeMode），状态保持原值不降级；
+        // 其余模式维持原闸「仅草稿可保存」不动。
+        var changeEntry = ApplicationFormModes.IsChangeEntry(mode);
+        if (changeEntry)
+        {
+            var entryCheck = await ValidateChangeEntryAsync(application, mode, checkPeriod: false, ct);
+            if (entryCheck is not null)
+            {
+                return Result.Failure<ApplicationFormSaveResult>(
+                    entryCheck.ErrorCode!, entryCheck.Message!);
+            }
+        }
+        else if (!IsDraft(application.Status))
         {
             return Result.Failure<ApplicationFormSaveResult>(
                 ErrorCodes.VALIDATION_FAILED, "仅草稿状态的申请可以保存");
@@ -370,7 +498,9 @@ public sealed class ApplicationFormService(
 
         var saveResult = await applications.ExecuteInTransactionForResultAsync(async token =>
         {
-            var updateResult = await applications.UpdateAsync(application, token);
+            // changeEntry=true：Core 放行非草稿（ApplicationStateMachine.IsEditable 之外的在保档案），
+            // 与桌面 SaveApplicationCoreAsync 的 allowNonEditable 同口径。
+            var updateResult = await applications.UpdateAsync(application, token, changeEntry);
             if (updateResult.IsFailure)
             {
                 return updateResult;
@@ -389,8 +519,9 @@ public sealed class ApplicationFormService(
             return Result.Failure<ApplicationFormSaveResult>(saveResult.ErrorCode, saveResult.Message);
         }
 
-        logger.LogBusiness("低收入表单保存草稿",
-            ("ApplicationId", applicationId), ("Operator", operatorName));
+        logger.LogBusiness(
+            changeEntry ? "低收入表单保存（变更入口模式）" : "低收入表单保存草稿",
+            ("ApplicationId", applicationId), ("Operator", operatorName), ("Mode", mode ?? string.Empty));
 
         return Result.Success(new ApplicationFormSaveResult(applicationId, application.ApplicationNo ?? string.Empty));
     }
@@ -401,7 +532,8 @@ public sealed class ApplicationFormService(
         long applicationId,
         int userId,
         string operatorName,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? mode = null)
     {
         var appResult = await LoadInScopeAsync(applicationId, userId, ct);
         if (appResult.IsFailure)
@@ -427,6 +559,20 @@ public sealed class ApplicationFormService(
             return Result.Failure<ApplicationFormDto>(
                 ErrorCodes.VALIDATION_FAILED,
                 "数据补全模式下禁止修改分类认定结果，请完成数据补全后再认定");
+        }
+
+        // 变更入口模式（家庭信息修正/编辑家庭信息）：桌面 SaveClassificationResultAsync 传
+        // allowNonEditable = IsCompletionMode || IsChangeMode，否则已审批档案在 Step5 判定
+        // 写回时报「当前状态不允许编辑」。准入闸与保存同一套（状态口径，不含周期）。
+        var changeEntry = ApplicationFormModes.IsChangeEntry(mode);
+        if (changeEntry)
+        {
+            var entryCheck = await ValidateChangeEntryAsync(application, mode, checkPeriod: false, ct);
+            if (entryCheck is not null)
+            {
+                return Result.Failure<ApplicationFormDto>(
+                    entryCheck.ErrorCode!, entryCheck.Message!);
+            }
         }
 
         // 重新加载成员/赡养人，避免使用前端缓存的旧快照参与判定。
@@ -665,7 +811,8 @@ public sealed class ApplicationFormService(
         ApplicationFormSupportModeRequest request,
         int userId,
         string operatorName,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? mode = null)
     {
         var appResult = await LoadInScopeAsync(applicationId, userId, ct);
         if (appResult.IsFailure)
@@ -681,6 +828,20 @@ public sealed class ApplicationFormService(
                 ErrorCodes.VALIDATION_FAILED, "供养方式无效，只能选择集中供养或分散供养");
         }
 
+        // 变更入口模式：已审批档案按桌面同口径放行（桌面 UpdateSupportModeAsync →
+        // DetermineClassificationAsync + SaveClassificationResultAsync 均带 allowNonEditable）。
+        var changeEntry = ApplicationFormModes.IsChangeEntry(mode);
+        if (changeEntry)
+        {
+            var entryCheck = await ValidateChangeEntryAsync(
+                appResult.Value, mode, checkPeriod: false, ct);
+            if (entryCheck is not null)
+            {
+                return Result.Failure<ApplicationFormClassificationDto>(
+                    entryCheck.ErrorCode!, entryCheck.Message!);
+            }
+        }
+
         var application = appResult.Value;
         application.DestituteSupportType = supportType;
         application.SupportInstitutionId = request.InstitutionId is > 0
@@ -688,7 +849,7 @@ public sealed class ApplicationFormService(
             : 0;
         application.UpdatedBy = operatorName;
 
-        var updateResult = await applications.UpdateAsync(application, ct);
+        var updateResult = await applications.UpdateAsync(application, ct, changeEntry);
         if (updateResult.IsFailure)
         {
             logger.Warn(
@@ -704,7 +865,8 @@ public sealed class ApplicationFormService(
             ("InstitutionId", application.SupportInstitutionId),
             ("Operator", operatorName));
 
-        var classifyResult = await ClassifyAsync(applicationId, userId, operatorName, ct);
+        // mode 透传：变更入口模式下本次判定同样要放行已审批档案写回。
+        var classifyResult = await ClassifyAsync(applicationId, userId, operatorName, ct, mode);
         return classifyResult.IsFailure
             ? Result.Failure<ApplicationFormClassificationDto>(
                 classifyResult.ErrorCode, classifyResult.Message)

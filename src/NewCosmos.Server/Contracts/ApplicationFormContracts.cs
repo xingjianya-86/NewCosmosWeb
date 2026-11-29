@@ -485,4 +485,35 @@ public sealed record ApplicationFormSaveResult(long Id, string ApplicationNo);
 /// <summary>归档完成返回。</summary>
 public sealed record ApplicationFormCompleteResult(string Status, int CurrentStep);
 
+/// <summary>
+/// 表单入口模式（query <c>mode</c>）白名单，与桌面 <c>FormOperationMode</c> 一一对应。
+/// <para>未知值必须显式拒绝：拼错的模式名若被静默忽略，会按普通编辑打开，
+/// 锁定矩阵与准入校验全部落空（已审批档案会被当成草稿编辑）。</para>
+/// </summary>
+public static class ApplicationFormModes
+{
+    /// <summary>经济复核（桌面 <c>FormOperationMode.Review</c>）：锁 Step1/2，放行 Step3/4/5。</summary>
+    public const string Review = "review";
+
+    /// <summary>
+    /// 家庭信息修正（桌面 <c>ReviewWithFamilyCorrection</c>）：全步骤可编辑、仅锁申请人姓名/身份证，
+    /// 仅限当前经济复核周期内的已审批档案。
+    /// </summary>
+    public const string FamilyCorrection = "family-correction";
+
+    /// <summary>
+    /// 编辑家庭信息（桌面 <c>EditFamilyInfo</c>）：与家庭信息修正同一锁定矩阵，无周期限制。
+    /// </summary>
+    public const string EditFamilyInfo = "edit-family-info";
+
+    /// <summary>是否为两个变更入口模式（区别于普通编辑与经济复核）。</summary>
+    public static bool IsChangeEntry(string? mode)
+        => string.Equals(mode, FamilyCorrection, StringComparison.Ordinal)
+           || string.Equals(mode, EditFamilyInfo, StringComparison.Ordinal);
+
+    /// <summary>是否为白名单内的已知模式（null = 未指定，按普通编辑处理）。</summary>
+    public static bool IsKnown(string? mode)
+        => mode is null or Review or FamilyCorrection or EditFamilyInfo;
+}
+
 #endregion

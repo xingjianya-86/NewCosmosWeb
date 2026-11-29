@@ -37,6 +37,20 @@ const props = defineProps<{
   form: ApplicationFormModel
   /** 查看/复核模式：即使状态仍为草稿（mode=review）也整步禁用。 */
   readonly?: boolean
+  /**
+   * 变更入口模式（家庭信息修正 / 编辑家庭信息）：档案已是已审批状态，
+   * 但桌面 `IsStep2Editable` 对这两个模式放行整步编辑——此时「非草稿」不再是禁用理由。
+   */
+  nonDraftEditable?: boolean
+  /**
+   * 禁用「成员 / 赡养人增减」这两个结构操作（属性修改不受影响）。
+   *
+   * 桌面在这两个模式里增删成员会被 `TryTakeOverMemberChangeAsync` 自动接管成
+   * **家庭成员变更**（停旧建新 + 写变更记录），绝不会把结构变更原地写进在保档案；
+   * Web 表单没有这条接管链，放行会静默改原档且不留痕。故改为禁用并引导到
+   * 动态管理的「家庭成员变更」入口（该流程 Web 已实现）。
+   */
+  memberChangeLocked?: boolean
 }>()
 
 /**
@@ -271,7 +285,19 @@ const visibleMembers = computed<MemberRow[]>(() =>
 )
 
 /** 非草稿（已提交/审批中/已通过等）或查看/复核模式只读，禁用全部输入。 */
-const isReadonly = computed(() => props.form.status !== 'Draft' || Boolean(props.readonly))
+const isReadonly = computed(
+  () => (props.form.status !== 'Draft' && !props.nonDraftEditable) || Boolean(props.readonly),
+)
+
+/** 成员 / 赡养人增减（结构操作）：只读态或变更入口模式下禁用，属性修改不受影响。 */
+const structuralLocked = computed(() => isReadonly.value || Boolean(props.memberChangeLocked))
+
+/** 结构操作被禁时的悬浮提示。 */
+const structuralLockedTitle = computed(() =>
+  props.memberChangeLocked
+    ? '成员增减请在动态管理「家庭成员变更」办理（停旧建新并留变更记录）'
+    : undefined,
+)
 
 // ── 身体状况即时派生（残疾证号 / 疾病分类 / 重病勾选 / 年龄）────────
 // 成员与赡养人同构：程序化赋值必须函数直调，@change 只覆盖用户手选；
@@ -660,11 +686,11 @@ onMounted(() => {
   <div class="step-members">
     <NcCard title="共同生活成员">
       <template #actions>
-        <el-button type="primary" :icon="Plus" :disabled="isReadonly" @click="addMember">新增人员</el-button>
+        <el-button type="primary" :icon="Plus" :disabled="structuralLocked" :title="structuralLockedTitle" @click="addMember">新增人员</el-button>
       </template>
 
       <el-empty v-if="visibleMembers.length === 0" description="暂无共同生活成员，点击右上角“新增人员”添加">
-        <el-button type="primary" :icon="Plus" :disabled="isReadonly" @click="addMember">新增人员</el-button>
+        <el-button type="primary" :icon="Plus" :disabled="structuralLocked" :title="structuralLockedTitle" @click="addMember">新增人员</el-button>
       </el-empty>
 
       <div v-else class="member-list">
@@ -687,7 +713,8 @@ onMounted(() => {
                 text
                 type="danger"
                 :icon="Delete"
-                :disabled="isReadonly"
+                :disabled="structuralLocked"
+                :title="structuralLockedTitle"
                 @click="removeMember(member)"
               >
                 删除
@@ -1131,11 +1158,11 @@ onMounted(() => {
 
     <NcCard title="赡养抚养扶养">
       <template #actions>
-        <el-button type="primary" :icon="Plus" :disabled="isReadonly" @click="addSupporter">新增人员</el-button>
+        <el-button type="primary" :icon="Plus" :disabled="structuralLocked" :title="structuralLockedTitle" @click="addSupporter">新增人员</el-button>
       </template>
 
       <el-empty v-if="supporters.length === 0" description="暂无赡养抚养扶养人员，点击右上角“新增人员”添加">
-        <el-button type="primary" :icon="Plus" :disabled="isReadonly" @click="addSupporter">新增人员</el-button>
+        <el-button type="primary" :icon="Plus" :disabled="structuralLocked" :title="structuralLockedTitle" @click="addSupporter">新增人员</el-button>
       </el-empty>
 
       <div v-else class="supporter-list">
@@ -1156,7 +1183,8 @@ onMounted(() => {
               text
               type="danger"
               :icon="Delete"
-              :disabled="isReadonly"
+              :disabled="structuralLocked"
+              :title="structuralLockedTitle"
               @click="removeSupporter(supporter)"
             >
               删除

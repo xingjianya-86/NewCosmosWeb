@@ -39,9 +39,28 @@ function formUrl(id: number | string): string {
   return `/applications/${encodeURIComponent(String(id))}/form`
 }
 
+/**
+ * 表单入口模式（query `mode`），与桌面 `FormOperationMode` 对齐：
+ * - `review`：经济复核，锁 Step1/2；
+ * - `family-correction`：家庭信息修正，全步骤可编辑、仅锁申请人姓名/身份证，限当前复核周期；
+ * - `edit-family-info`：编辑家庭信息，与家庭信息修正同一锁定矩阵，无周期限制。
+ *
+ * 服务端按白名单校验（未知值 400），并据此放行「已审批档案直接保存/判定」。
+ */
+export type ApplicationFormMode = 'review' | 'family-correction' | 'edit-family-info'
+
+function modeQuery(mode?: ApplicationFormMode): string {
+  return mode ? `?mode=${encodeURIComponent(mode)}` : ''
+}
+
 /** 读取五步表单（编辑模式）。 */
-export function getApplicationForm(id: number | string): Promise<ApplicationFormModel> {
-  return apiHttp.get<ApplicationFormModel>(formUrl(id)).then((response) => response.data)
+export function getApplicationForm(
+  id: number | string,
+  mode?: ApplicationFormMode,
+): Promise<ApplicationFormModel> {
+  return apiHttp
+    .get<ApplicationFormModel>(`${formUrl(id)}${modeQuery(mode)}`)
+    .then((response) => response.data)
 }
 
 /**
@@ -63,13 +82,14 @@ export function createApplicationForm(
     .then((response) => response.data)
 }
 
-/** 更新草稿。 */
+/** 更新草稿；变更入口模式（家庭信息修正/编辑家庭信息）下放行已审批档案，状态保持原值。 */
 export function updateApplicationForm(
   id: number | string,
   form: ApplicationFormModel,
+  mode?: ApplicationFormMode,
 ): Promise<SaveApplicationFormResult> {
   return apiHttp
-    .put<SaveApplicationFormResult>(formUrl(id), form)
+    .put<SaveApplicationFormResult>(`${formUrl(id)}${modeQuery(mode)}`, form)
     .then((response) => response.data)
 }
 
@@ -77,8 +97,9 @@ export function updateApplicationForm(
 export function classifyApplication(
   id: number | string,
   form?: ApplicationFormModel,
+  mode?: ApplicationFormMode,
 ): Promise<ClassifyApplicationResult> {
-  const url = `/applications/${encodeURIComponent(String(id))}/classify`
+  const url = `/applications/${encodeURIComponent(String(id))}/classify${modeQuery(mode)}`
   return apiHttp
     .post<ClassifyApplicationResult>(url, form)
     .then((response) => response.data)

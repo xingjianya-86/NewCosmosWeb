@@ -10,6 +10,7 @@ import {
   getApplicationForm,
   isFullApplicationForm,
   updateApplicationForm,
+  type ApplicationFormMode,
 } from '@/api/applicationForm'
 import { getErrorMessage } from '@/api/http'
 import {
@@ -90,6 +91,31 @@ const isReviewRequest = computed(() => {
   return text === 'review'
 })
 
+/** 动态管理「家庭信息修正」入口（桌面 `FormOperationMode.ReviewWithFamilyCorrection`）。 */
+const isFamilyCorrectionRequest = computed(() => {
+  const value = route.query.mode
+  const text = Array.isArray(value) ? (value[0] ?? '') : (value ?? '')
+  return text === 'family-correction'
+})
+
+/** 动态管理「编辑家庭信息」入口（桌面 `FormOperationMode.EditFamilyInfo`）。 */
+const isEditFamilyInfoRequest = computed(() => {
+  const value = route.query.mode
+  const text = Array.isArray(value) ? (value[0] ?? '') : (value ?? '')
+  return text === 'edit-family-info'
+})
+
+/**
+ * 随请求带给服务端的入口模式（GET / 保存 / 分类判定共用；普通编辑为 undefined）。
+ * 服务端按白名单校验，并据此放行「已审批档案直接保存 / 判定」与家庭信息修正的周期准入。
+ */
+const requestMode = computed<ApplicationFormMode | undefined>(() => {
+  if (isReviewRequest.value) return 'review'
+  if (isFamilyCorrectionRequest.value) return 'family-correction'
+  if (isEditFamilyInfoRequest.value) return 'edit-family-info'
+  return undefined
+})
+
 const currentStep = computed(() => form.value.currentStep)
 const basicIssues = computed(() => validateBasic(form.value.basic))
 const step1Valid = computed(() => basicIssues.value.length === 0)
@@ -103,20 +129,41 @@ const isViewMode = computed(
   () => !isNew.value && !!form.value.status && form.value.status !== 'Draft',
 )
 /**
- * 骨架只读（顶栏按钮、来源面板、放弃/提交等）：非草稿或复核入口。
- * ⚠️ 经济复核的档案本身就是「已审批」→ isViewMode 恒为 true，
- * 因此**不能**用本值一刀切判步骤只读，步骤必须走 isStepReadonly 按步豁免。
- */
-const isReadonly = computed(() => isViewMode.value || isReviewRequest.value)
-
-/** 非复核的只读：查看模式才禁用可编辑步骤（复核模式放行 Step3/Step5）。 */
-const isPlainReadonly = computed(() => isViewMode.value && !isReviewRequest.value)
-
-/**
  * 数据补全模式（导入建档且未补全）：分类与保障金是建档时带过来的历史在享值，
  * **不因经济数据变动而重算**。服务端 ClassifyAsync 也会拒一次，前端只负责禁用与提示。
  */
 const completionRequired = computed(() => Boolean(form.value.completionRequired))
+
+/**
+ * 家庭信息修正 / 编辑家庭信息（两个变更入口模式）共用同一套锁定矩阵，
+ * 差别只有服务端准入（是否限当前经济复核周期）与横幅文案。
+ *
+ * ⚠️ 桌面 `ChangeViewModel.ResolveChangeEntryModeAsync`：导入建档且未补全的档案
+ * 走变更入口时会被换成 **Completion 补全模式**，故 `completionRequired` 为真时本标记必须为假
+ * ——横幅、锁定矩阵与保存文案全部回落补全分支。
+ * 另：新建页（`/applications/new`）带 mode 参数没有意义，直接忽略，避免锁死空白表单。
+ */
+const isChangeEntryRequest = computed(
+  () =>
+    !isNew.value &&
+    (isFamilyCorrectionRequest.value || isEditFamilyInfoRequest.value) &&
+    !completionRequired.value,
+)
+
+/**
+ * 骨架只读（顶栏按钮、来源面板、放弃/提交等）：非草稿或复核入口。
+ * ⚠️ 经济复核 / 家庭信息修正 / 编辑家庭信息的档案本身就是「已审批」→ isViewMode 恒为 true，
+ * 因此**不能**用本值一刀切判步骤只读，步骤必须走 isStepReadonly 按步豁免：
+ * 复核只放行「保存 / 提交复核」（骨架仍只读），两个变更入口模式整表可编辑（桌面 IsEditable=true）。
+ */
+const isReadonly = computed(
+  () => (isViewMode.value && !isChangeEntryRequest.value) || isReviewRequest.value,
+)
+
+/** 非复核、非变更入口的只读：查看模式才禁用 Step3 经济 / Step4 调查。 */
+const isPlainReadonly = computed(
+  () => isViewMode.value && !isReviewRequest.value && !isChangeEntryRequest.value,
+)
 
 /**
  * 保存按钮文案 / 提示。
@@ -125,14 +172,24 @@ const completionRequired = computed(() => Boolean(form.value.completionRequired)
  * Web 端不照抄：`nextStep()` 不自动保存，`persist()` 只有「保存草稿 / 分类判定 / 提交归档 /
  * 提交复核」四个调用点，而补全模式的分类判定又被锁死 —— 隐藏后补全过程将**没有任何保存路径**，
  * 刷新一次就丢进度。故改为降级文案：补全模式叫「保存」（补的是进度，不是草稿）。
+ *
+ * 两个变更入口模式同理：桌面隐藏「保存草稿」、只在「提交」时整单落库，Web 端按经济复核的
+ * 先例降级为「保存」——Step5 分类判定与提交都会先 persist，且用户中途刷新需要可保存。
  */
 const saveButtonLabel = computed(() =>
-  isReviewRequest.value || completionRequired.value ? '保存' : '保存草稿',
+  isReviewRequest.value || isChangeEntryRequest.value || completionRequired.value
+    ? '保存'
+    : '保存草稿',
 )
 
 const saveButtonTitle = computed(() => {
   if (isReviewRequest.value) return '保存经济数据（提交复核前必须保存）'
   if (completionRequired.value) return '保存补全进度'
+  if (isChangeEntryRequest.value) {
+    return isFamilyCorrectionRequest.value
+      ? '保存家庭信息修正进度（状态保持已审批，不降级为草稿）'
+      : '保存编辑进度（状态保持已审批，不降级为草稿）'
+  }
   return '保存草稿'
 })
 
@@ -140,6 +197,9 @@ const saveButtonTitle = computed(() => {
  * 某一步在当前模式下是否只读 —— 对齐桌面 `ApplicationFormViewModel`：
  * - 经济复核（Review）：**锁 Step1 户主 / Step2 家庭成员**，放行 Step3 经济 / Step4 调查 / Step5 认定
  *   （`IsStep1Editable` / `IsStep2Editable`；`IsEconomyEditable` 含 Review）
+ * - 家庭信息修正 / 编辑家庭信息：**五步全放行**（桌面 `IsStep1Editable` / `IsStep2Editable` /
+ *   `IsEconomyEditable` 对这两个模式恒为 true，`IsClassificationLocked` 因 IsChangeMode 解锁），
+ *   仅 Step1 的申请人姓名 / 身份证号单独锁（`IsApplicantIdentityLocked`，见下传给 Step1 的 prop）
  * - 其余：查看模式整表只读，草稿可编辑。
  *
  * ⚠️ Step5 在复核中可判定，会覆写 classification_result + total_guarantee_amount；
@@ -148,8 +208,20 @@ const saveButtonTitle = computed(() => {
  */
 function isStepReadonly(step: number): boolean {
   if (isReviewRequest.value) return step <= 2
+  if (isChangeEntryRequest.value) return false
   return isViewMode.value
 }
+
+/** 变更入口横幅文案：逐字对齐桌面 `ModeBannerText`。 */
+const changeEntryNoticeTitle = computed(() =>
+  isFamilyCorrectionRequest.value ? '家庭信息修正模式' : '编辑家庭信息模式',
+)
+
+const changeEntryNoticeText = computed(() =>
+  isFamilyCorrectionRequest.value
+    ? '可修正家庭信息并重新认定（户主姓名/身份证锁定）'
+    : '可编辑家庭信息（户主姓名/身份证锁定）',
+)
 
 /** 复核横幅状态（el-alert 的 description 会被 #default 覆盖，故统一走 computed）。 */
 const reviewNoticeType = computed<'warning' | 'error'>(() =>
@@ -179,6 +251,9 @@ const reviewNoticeText = computed(() => {
 
 const modeLabel = computed(() => {
   if (isReviewRequest.value) return '经济复核'
+  if (isChangeEntryRequest.value) {
+    return isFamilyCorrectionRequest.value ? '家庭信息修正' : '编辑家庭信息'
+  }
   return isReadonly.value ? '查看' : '编辑'
 })
 const statusLabel = computed(() => {
@@ -240,7 +315,7 @@ async function loadForm(): Promise<void> {
 
   loading.value = true
   try {
-    const data = await getApplicationForm(applicationId.value)
+    const data = await getApplicationForm(applicationId.value, requestMode.value)
     if (ticket !== loadTicket) return
     applyForm(data)
     if (!form.value.id) form.value.id = applicationId.value
@@ -248,6 +323,11 @@ async function loadForm(): Promise<void> {
     // 补全的主要工作就是核对导入数据后确认分类，服务端已锁判定，这里只是省掉逐级点过去。
     if (form.value.completionRequired && !isReviewRequest.value) {
       form.value.currentStep = 5
+    }
+    // 变更入口模式（家庭信息修正 / 编辑家庭信息）：桌面 Initialization 把 UI 归位到第 1 步
+    // （从户主信息开始）；数据库 current_step 保持原值，由 persist() 写回时省略该列。
+    if (isChangeEntryRequest.value) {
+      form.value.currentStep = 1
     }
     // 复核模式：表单加载成功即固化旧值快照（必须早于任何分类判定/经济覆写）
     if (isReviewRequest.value) void loadReviewSnapshot()
@@ -276,9 +356,14 @@ async function persist(options: { updateRoute?: boolean } = {}): Promise<number>
 
   const creating = form.value.id <= 0
   const payload = cloneForm(form.value)
+  // 变更入口模式：第 1 步的 UI 归位只是导航（桌面 Initialization 同款），
+  // current_step 是归档口径列（5=待归档 / 6=已归档），桌面「数据库 current_step 保持原值由保存时写回」
+  // ——省略该字段即不写这一列，避免把已审批档案的步骤进度改写成 1。
+  if (isChangeEntryRequest.value) Reflect.deleteProperty(payload, 'currentStep')
+
   const result = creating
     ? await createApplicationForm(payload)
-    : await updateApplicationForm(form.value.id, payload)
+    : await updateApplicationForm(form.value.id, payload, requestMode.value)
 
   if (result.id) form.value.id = result.id
   if (result.applicationNo) form.value.applicationNo = result.applicationNo
@@ -343,7 +428,7 @@ async function handleClassify(): Promise<void> {
     await persist()
     if (form.value.id <= 0) throw new Error('保存后未取得申请编号，无法分类认定')
 
-    const result = await classifyApplication(form.value.id, cloneForm(form.value))
+    const result = await classifyApplication(form.value.id, cloneForm(form.value), requestMode.value)
     if (isFullApplicationForm(result)) {
       applyForm(result)
     } else {
@@ -624,6 +709,23 @@ onMounted(() => {
       description="本档案由导入库建档，分类与保障金为建档时的历史在享值，不因经济数据变动而重算；第 5 步分类认定与一事一议已锁定。完成数据补全后方可重新认定。"
     />
 
+    <!-- 变更入口模式横幅（家庭信息修正 / 编辑家庭信息）：文案逐字对齐桌面 ModeBannerText -->
+    <el-alert
+      v-if="isChangeEntryRequest"
+      class="review-notice"
+      type="warning"
+      :closable="false"
+      show-icon
+      :title="changeEntryNoticeTitle"
+    >
+      <template #default>
+        <p class="review-desc">
+          {{ changeEntryNoticeText }}。五步全部可编辑，第 5 步可重新认定；保存不会把档案降级为草稿，
+          也不会新建档案（直接更新原档）。成员 / 赠养人增减不在本表单办理，请走动态管理的「家庭成员变更」。
+        </p>
+      </template>
+    </el-alert>
+
     <!-- 步骤卡片条：旧版横向 5 卡 + 连接线 -->
     <section class="form-steps" aria-label="办理步骤">
       <div class="step-scroll">
@@ -705,9 +807,17 @@ onMounted(() => {
             v-if="currentStep === 1"
             :form="form"
             :readonly="isStepReadonly(1)"
+            :non-draft-editable="isChangeEntryRequest"
+            :identity-locked="isChangeEntryRequest"
             @reload="reload"
           />
-          <Step2Members v-else-if="currentStep === 2" :form="form" :readonly="isStepReadonly(2)" />
+          <Step2Members
+            v-else-if="currentStep === 2"
+            :form="form"
+            :readonly="isStepReadonly(2)"
+            :non-draft-editable="isChangeEntryRequest"
+            :member-change-locked="isChangeEntryRequest"
+          />
           <Step3Economy
             v-else-if="currentStep === 3"
             :form="form"
@@ -725,6 +835,7 @@ onMounted(() => {
             :busy="saving || classifying || submitting"
             :readonly="isStepReadonly(5)"
             :classify-locked="completionRequired"
+            :mode="requestMode"
             @classify="handleClassify"
           />
         </template>
@@ -733,14 +844,17 @@ onMounted(() => {
       <SourceFieldPanel
         :asset-check-id="assetCheckId"
         :form="form"
-        :disabled="isReadonly || loading"
+        :disabled="isReadonly || loading || isChangeEntryRequest"
         @goto-step="goToStep"
       />
     </div>
 
     <!-- 底部按钮栏：放弃申请 / 保存 / 上一步 / 下一步 / 提交
          复核模式（mode=review）：隐藏放弃、保存改为「保存」、提交改为「提交经济复核」
-         （对齐桌面 FormOperationMode.Review：锁 Step1/2，放行 Step3/4/5） -->
+         （对齐桌面 FormOperationMode.Review：锁 Step1/2，放行 Step3/4/5）
+         家庭信息修正 / 编辑家庭信息：放弃照常显示（桌面 IsEditable=true）、保存降级文案为「保存」
+         （桌面隐藏保存草稿，Web 需要中途保存路径）、提交走普通「提交 → 档案制作」
+         （桌面 ExecuteSaveAsync 对这两个模式走普通保存，不走经济复核停旧建新） -->
     <footer class="form-actions">
       <div class="form-actions__cell">
         <el-button v-if="!isReadonly" class="action-abandon" plain @click="handleAbandon">

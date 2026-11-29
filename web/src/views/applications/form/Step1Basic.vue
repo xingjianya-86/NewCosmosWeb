@@ -25,6 +25,13 @@ const props = defineProps<{
   form: ApplicationFormModel
   /** 查看/复核模式：即使状态仍为草稿（mode=review）也整步禁用。 */
   readonly?: boolean
+  /**
+   * 变更入口模式（家庭信息修正 / 编辑家庭信息）：档案已是已审批状态，
+   * 但桌面 `IsStep1Editable` 对这两个模式放行整步编辑——此时「非草稿」不再是禁用理由。
+   */
+  nonDraftEditable?: boolean
+  /** 桌面 `IsApplicantIdentityLocked`：这两个模式下额外锁定申请人姓名 / 身份证号。 */
+  identityLocked?: boolean
 }>()
 
 const emit = defineEmits<{ reload: [] }>()
@@ -42,7 +49,12 @@ type BasicWithDiseaseFields = ApplicationFormBasic & {
 const diseaseFields = computed(() => props.form.basic as BasicWithDiseaseFields)
 
 /** 非草稿状态（旧版 IsStep1Editable 同口径）或查看/复核模式全部输入只读。 */
-const isLocked = computed(() => props.form.status !== 'Draft' || Boolean(props.readonly))
+const isLocked = computed(
+  () => (props.form.status !== 'Draft' && !props.nonDraftEditable) || Boolean(props.readonly),
+)
+
+/** 申请人姓名 / 身份证号：家庭信息修正与编辑家庭信息模式下锁定（其余 Step1 字段照常可编辑）。 */
+const isIdentityLocked = computed(() => isLocked.value || Boolean(props.identityLocked))
 
 const isSevereDisease = computed<boolean>({
   get: () => Boolean(diseaseFields.value.isSevereDisease),
@@ -430,7 +442,7 @@ defineExpose({ validate })
                 maxlength="30"
                 placeholder="请输入姓名"
                 clearable
-                :disabled="isLocked"
+                :disabled="isIdentityLocked"
               />
             </el-form-item>
 
@@ -440,7 +452,7 @@ defineExpose({ validate })
                 maxlength="18"
                 placeholder="请输入 18 位身份证号"
                 clearable
-                :disabled="isLocked"
+                :disabled="isIdentityLocked"
               />
             </el-form-item>
 

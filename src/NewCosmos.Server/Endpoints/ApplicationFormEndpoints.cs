@@ -63,7 +63,12 @@ public static class ApplicationFormEndpoints
             return InvalidId(context);
         }
 
-        var result = await forms.GetFormAsync(applicationId, userId, ct);
+        if (ReadMode(context, out var mode) is { } modeError)
+        {
+            return modeError;
+        }
+
+        var result = await forms.GetFormAsync(applicationId, userId, ct, mode);
         return result.IsFailure
             ? MapResult(context, result)
             : Results.Json(result.Value);
@@ -165,7 +170,12 @@ public static class ApplicationFormEndpoints
             return InvalidRequest(context, "请求体不能为空");
         }
 
-        var result = await forms.UpdateAsync(applicationId, request, user.Id, OperatorName(user), ct);
+        if (ReadMode(context, out var mode) is { } modeError)
+        {
+            return modeError;
+        }
+
+        var result = await forms.UpdateAsync(applicationId, request, user.Id, OperatorName(user), ct, mode);
         return result.IsFailure
             ? MapResult(context, result)
             : Results.Json(result.Value);
@@ -195,7 +205,12 @@ public static class ApplicationFormEndpoints
             return InvalidId(context);
         }
 
-        var result = await forms.ClassifyAsync(applicationId, user.Id, OperatorName(user), ct);
+        if (ReadMode(context, out var mode) is { } modeError)
+        {
+            return modeError;
+        }
+
+        var result = await forms.ClassifyAsync(applicationId, user.Id, OperatorName(user), ct, mode);
         return result.IsFailure
             ? MapResult(context, result)
             : Results.Json(result.Value);
@@ -235,8 +250,13 @@ public static class ApplicationFormEndpoints
             return InvalidRequest(context, "请求体不能为空");
         }
 
+        if (ReadMode(context, out var mode) is { } modeError)
+        {
+            return modeError;
+        }
+
         var result = await forms.UpdateSupportModeAsync(
-            applicationId, request, user.Id, OperatorName(user), ct);
+            applicationId, request, user.Id, OperatorName(user), ct, mode);
         return result.IsFailure
             ? MapResult(context, result)
             : Results.Json(result.Value);
@@ -569,6 +589,23 @@ public static class ApplicationFormEndpoints
         => long.TryParse(id, out var value) && value > 0 ? value : null;
 
     /// <summary>
+    /// 读取并校验表单入口模式（query <c>mode</c>）。null/空 = 普通编辑；
+    /// 白名单外的值一律 400——拼错的模式名若被静默忽略，会按普通编辑打开，
+    /// 锁定矩阵与准入校验全部落空。返回非 null 表示应直接以该结果响应。
+    /// </summary>
+    private static IResult? ReadMode(HttpContext context, out string? mode)
+    {
+        var raw = context.Request.Query["mode"].ToString();
+        mode = string.IsNullOrWhiteSpace(raw) ? null : raw.Trim();
+        if (ApplicationFormModes.IsKnown(mode))
+        {
+            return null;
+        }
+
+        return InvalidRequest(context, $"未知的表单模式：{mode}");
+    }
+
+    /// <summary>
     /// AssetVerificationQueryService 未注册进 DI（核对模块按请求从 RequestServices 组合），
     /// 表单侧沿用同一组合方式，避免为单个端点改共享注册。
     /// </summary>
@@ -603,6 +640,16 @@ public static class ApplicationFormEndpoints
             return ApiErrors.Write(
                 context, StatusCodes.Status409Conflict,
                 "CONFLICT", result.Message);
+        }
+
+        // 变更入口准入失败（家庭信息修正的周期/状态闸）：文案与桌面提示逐字对齐，
+        // 必须原样透传——ApiErrors.Map 对这两个未知码会替换成通用「服务器内部错误」。
+        if (result.ErrorCode is ErrorCodes.ECONOMIC_REVIEW_OUT_OF_PERIOD
+            or ErrorCodes.ECONOMIC_REVIEW_INVALID_STATUS)
+        {
+            return ApiErrors.Write(
+                context, StatusCodes.Status400BadRequest,
+                ApiErrorCodes.ValidationError, result.Message);
         }
 
         if (result.ErrorCode is ErrorCodes.APPLICATION_NOT_FOUND or ErrorCodes.FAMILY_MEMBER_NOT_FOUND)
