@@ -48,6 +48,19 @@ const keyword = ref('')
 const town = ref('')
 const classification = ref('')
 const page = ref(1)
+/**
+ * 列表作用域标签页：在享（默认）/ 已停保。
+ * 「已停保」是恢复保障（核验停止、整户停保的逆操作）的唯一入口 ——
+ * 默认列表只列 Approved/Completed，停保档进不来，功能做了也无处可点。
+ */
+const listScope = ref<'active' | 'stopped'>('active')
+
+function handleScopeChange(): void {
+  page.value = 1
+  selectedId.value = null
+  closeDetail()
+  void load()
+}
 const pageSize = ref(20)
 
 const items = ref<ChangeManagementListItem[]>([])
@@ -92,7 +105,12 @@ interface DisplayRow extends ChangeManagementListItem {
 }
 
 const displayRows = computed<DisplayRow[]>(() => {
-  const importedRows: DisplayRow[] = importedItems.value.map((item) => ({
+  // 「已停保」标签页只列停保档：待建档/已建档的导入库行与本页语义无关，
+  // 混进来会让经办人误以为停保档还能从导入库建档。
+  const importedRows: DisplayRow[] =
+    listScope.value === 'stopped'
+      ? []
+      : importedItems.value.map((item) => ({
     applicationId: item.existingApplicationId ?? 0,
     applicationNo: '',
     applicantName: item.applicantName,
@@ -136,10 +154,16 @@ const pageGraceCount = computed(
 
 const listSubtitle = computed(() => {
   if (loadError.value) return '数据加载失败'
-  if (loading.value && items.value.length === 0) return '正在读取在享保障对象…'
+  const stopped = listScope.value === 'stopped'
+  if (loading.value && items.value.length === 0) {
+    return stopped ? '正在读取已停保对象…' : '正在读取在享保障对象…'
+  }
   const suffix = hasFilters.value ? ' · 已应用筛选' : ''
-  const importedText = importedCount.value > 0 ? ` · 导入库 ${importedCount.value} 户` : ''
-  return `共 ${totalCount.value} 户在享对象${importedText}${suffix}`
+  const importedText =
+    !stopped && importedCount.value > 0 ? ` · 导入库 ${importedCount.value} 户` : ''
+  return stopped
+    ? `共 ${totalCount.value} 户已停保对象${suffix}`
+    : `共 ${totalCount.value} 户在享对象${importedText}${suffix}`
 })
 
 const emptyDescription = computed(() => {
@@ -184,7 +208,7 @@ function handleDeathChange(task: DeathStatementLinkageTask): void {
   }
 
   if (task.domain === 'ArchiveHead') {
-    void router.push(`${LIST_PATH}/death/${task.refApplicationId}`)
+    void router.push(`${LIST_PATH}/death/${task.refApplicationId}?linkage=1`)
     return
   }
 
@@ -220,6 +244,7 @@ async function load(): Promise<void> {
       keyword: keyword.value.trim() || undefined,
       town: town.value || undefined,
       classification: classification.value || undefined,
+      scope: listScope.value === 'stopped' ? 'stopped' : undefined,
     })
     if (ticket !== requestTicket) return
 
@@ -749,7 +774,20 @@ function handleRefresh(): void {
     </el-alert>
 
     <div class="workspace" :class="{ 'is-narrow': isNarrow }">
-      <NcCard title="在享对象" :subtitle="listSubtitle" padding="none" class="list-card">
+      <NcCard
+        :title="listScope === 'stopped' ? '已停保对象' : '在享对象'"
+        :subtitle="listSubtitle"
+        padding="none"
+        class="list-card"
+      >
+        <template #actions>
+          <!-- 「已停保」是恢复保障（核验停止 / 整户停保的逆操作）的唯一入口：
+               默认列表只列 Approved/Completed，停保档进不来。 -->
+          <el-radio-group v-model="listScope" size="small" @change="handleScopeChange">
+            <el-radio-button value="active">在享</el-radio-button>
+            <el-radio-button value="stopped">已停保</el-radio-button>
+          </el-radio-group>
+        </template>
         <div v-loading="(loading && items.length > 0) || importedLoading" class="list-area">
           <el-skeleton
             v-if="(loading || importedLoading) && displayRows.length === 0"

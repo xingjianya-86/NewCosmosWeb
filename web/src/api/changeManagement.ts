@@ -26,6 +26,12 @@ export interface ListChangeManagementParams {
   keyword?: string
   town?: string
   classification?: string
+  /**
+   * 列表作用域：缺省 = 在享（Approved/Completed）；`stopped` = 已停保（Stopped）。
+   * 已停保是「恢复保障」的唯一入口 —— 默认列表只列在享，停保档进不来，
+   * 功能做了也无处可点，故用显式标签页对齐桌面「搜索全状态可见」的可达性。
+   */
+  scope?: 'active' | 'stopped'
 }
 
 /** 在享对象分页列表（CHANGE_VIEW + 申请数据范围）。 */

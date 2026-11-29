@@ -85,7 +85,8 @@ public static class ChangeManagementEndpoints
         int? pageSize,
         string? keyword,
         string? town,
-        string? classification)
+        string? classification,
+        string? scope)
     {
         var denied = await EndpointSecurity.RequirePermissionAsync(
             context, permissions, PermissionCodes.CHANGE_VIEW, ct);
@@ -109,7 +110,8 @@ public static class ChangeManagementEndpoints
             keyword,
             town,
             classification,
-            ct);
+            ct,
+            scope);
 
         return result.IsFailure
             ? MapResult(context, result)

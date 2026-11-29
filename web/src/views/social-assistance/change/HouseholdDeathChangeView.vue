@@ -9,6 +9,7 @@ import {
   submitHouseholdDeath,
 } from '@/api/changeManagement'
 import { getErrorMessage } from '@/api/http'
+import { listDeathLinkageTasks } from '@/api/deathStatement'
 import NcCard from '@/components/NcCard.vue'
 import NcPageHeader from '@/components/NcPageHeader.vue'
 import type {
@@ -190,8 +191,53 @@ function goBack(): void {
   void router.push(LIST_PATH)
 }
 
+/** 是否从死亡联动待办「去处理」进入（只带一个标记，不把 PII 放进 URL）。 */
+const isFromLinkage = computed(() => {
+  const raw = route.query.linkage
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return value === '1'
+})
+
+/**
+ * 按已申报的死亡信息预填（桌面 `HouseholdDeathPrefill` 同款语义）：
+ * 动态管理的死亡联动「去处理」只 push 一个 `linkage=1` 标记，数据由本函数从
+ * **服务端既有** `GET /death-statements/linkage-tasks` 取回——姓名/身份证等 PII 不进 URL
+ * （URL 会留在浏览器历史与访问日志里），且该接口自带账号权限与数据范围过滤。
+ * 日期 `YYYY-MM-DD`、时间 `HH24:MI`，与本页 `value-format="YYYY-MM-DD HH:mm"` 逐字对齐。
+ * 预填失败一律静默降级：不阻断办理，经办人手填即可。
+ */
+async function applyLinkagePrefill(): Promise<void> {
+  if (!isFromLinkage.value) return
+
+  try {
+    const tasks = await listDeathLinkageTasks(['ArchiveHead'])
+    const task = tasks.find((item) => item.refApplicationId === applicationId.value)
+    if (!task) return
+
+    if (task.deathDateText) {
+      deathDateTime.value = task.deathTimeText
+        ? `${task.deathDateText} ${task.deathTimeText}`
+        : task.deathDateText
+    }
+    if (task.deathCertNo) deathCertificateNo.value = task.deathCertNo
+    if (task.deathReason) {
+      const option = filters.value?.deathReasons.find((item) => item.name === task.deathReason)
+      if (option) {
+        deathReasonCode.value = option.code
+        deathReasonName.value = option.name
+      }
+    }
+
+    ElMessage.success('已按死亡申报信息预填，请核对后办理')
+  } catch {
+    // 预填是增强，不是前置：取不到就让经办人手填，不弹错误打扰。
+  }
+}
+
 onMounted(() => {
-  void load()
+  void load().then(() => {
+    if (isFromLinkage.value) void applyLinkagePrefill()
+  })
 })
 </script>
 

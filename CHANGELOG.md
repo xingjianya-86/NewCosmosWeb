@@ -88,7 +88,22 @@
 
 ### 修复
 
-- **动态管理成员行性别露英文 key（`Male`）**：`ChangeMemberDto` 有 `Relationship/HealthStatus/EmploymentStatus/
+- **恢复保障「门没开」**：动态管理列表的状态集是 `ActiveStatuses = [Approved, Completed]`，
+  **停保档根本进不来** —— 于是核验停止 / 整户停保的逆操作「恢复保障」在页面上无处可点
+  （桌面搜索是全状态可见的）。列表新增**「在享 / 已停保」标签页**：
+  服务端 `ListAsync` 加 `listScope`（`stopped` → 只列 `Stopped`；参数名避让同方法内的数据范围局部变量 `scope`），
+  端点透传 `?scope=`；前端 `el-radio-group` 切标签、切页时重置页码并关详情，
+  「已停保」页**不混入待建档/已建档的导入库行**（避免误以为停保档还能从导入库建档），
+  副标题与卡片标题随作用域切换。`canManage` 只看权限不看状态，故停保档的恢复保障按钮可正常点按。
+- **死亡联动「去处理」丢失死亡预填**：桌面 `ChangeViewModel.HandleDeathChangeAsync` 会把
+  `HouseholdDeathPrefill`（死亡日期/时刻/原因/证明编号）带进户主死亡变更页，Web 只
+  `router.push('/death/{id}')`，经办人要照着死亡申报重录一遍、时刻还容易录错。
+  现改为 push 一个 `?linkage=1` 标记 + 页面加载完后从**服务端既有**
+  `GET /death-statements/linkage-tasks?domains=ArchiveHead` 按 `refApplicationId` 取回预填
+  —— **不把姓名/身份证等 PII 放进 URL**（URL 会留在浏览器历史与访问日志），
+  且该接口自带账号权限与数据范围过滤；日期 `YYYY-MM-DD`、时间 `HH24:MI` 与本页
+  `value-format="YYYY-MM-DD HH:mm"` 逐字对齐。预填失败静默降级，不阻断办理。
+`ChangeMemberDto` 有 `Relationship/HealthStatus/EmploymentStatus/
   WorkCapacity/EducationLevel/MaritalStatus/PoliticalStatus/MemberCategory` 共 8 个 `*Text`，**唯独漏了 `GenderText`**，
   于是 `ChangeDetailPanel` / `HeadChangeView` / `HouseholdDeathChangeView` / `MemberChangeDialog` 四处的
   `member.gender` 直接把落库的 `Male` 渲染出来。已补 `GenderText`（服务端 `DictValueMapper.ToFormGender`）

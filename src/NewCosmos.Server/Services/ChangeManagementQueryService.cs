@@ -28,6 +28,13 @@ public static class ChangeManagementQueryService
         ApplicationStatusCodes.COMPLETED
     ];
 
+    /// <summary>「已停保」标签页的状态集（与 <see cref="ActiveStatuses"/> 互斥）。</summary>
+    private static readonly string[] StoppedStatuses = [ApplicationStatusCodes.STOPPED];
+
+    /// <summary>列表作用域：缺省/其它值 = 在享；<c>stopped</c> = 已停保（恢复保障入口）。</summary>
+    private static bool IsStoppedScope(string? scope)
+        => string.Equals(scope?.Trim(), "stopped", StringComparison.OrdinalIgnoreCase);
+
     private static readonly string[] DetailDictionaryCategories =
     [
         DictionaryTypeCodes.FamilyRelationships,
@@ -66,7 +73,8 @@ public static class ChangeManagementQueryService
         string? keyword,
         string? town,
         string? classification,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? listScope = null)
     {
         try
         {
@@ -74,12 +82,17 @@ public static class ChangeManagementQueryService
             var effectivePageSize = Math.Clamp(
                 pageSize <= 0 ? DefaultPageSize : pageSize, 1, MaxPageSize);
 
+            // listScope=stopped → 「已停保」标签页：只列 Stopped。
+            // 为什么需要它：本列表默认只列在享（ActiveStatuses），**停保档根本进不来**，
+            // 导致「恢复保障」（核验停止/整户停保的逆操作）在页面上无处可点 ——
+            // 功能做了但门没开。桌面搜索是全状态可见的，这里用显式标签页对齐其可达性。
+            var statuses = IsStoppedScope(listScope) ? StoppedStatuses : ActiveStatuses;
             var conditions = new List<string>
             {
                 "a.deleted_at IS NULL",
                 "a.status = ANY($1)"
             };
-            var parameters = new List<object?> { ActiveStatuses };
+            var parameters = new List<object?> { statuses };
 
             var keywordValue = Normalize(keyword);
             if (keywordValue is not null)
