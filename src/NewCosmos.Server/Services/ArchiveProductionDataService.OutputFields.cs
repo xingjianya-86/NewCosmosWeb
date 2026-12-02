@@ -73,15 +73,23 @@ public sealed partial class ArchiveProductionDataService
     {
         var fields = new Dictionary<string, string>(baseFields, StringComparer.Ordinal);
 
-        // 文书分类 = 复核前旧分类（停旧建新链 / 同档复核变更记录），取不到回落传入分类。
-        var documentClassification = await ResolveDocumentClassificationAsync(
-            businessType, businessId, classification, ct);
-        fields[FieldKeys.COVER_CLASSIFICATION] =
-            ClassificationConstants.ConvertToFullName(documentClassification);
+        // 业务装配阶段已写入封面专用值时优先保留（临时救助：分类「临时救助（大额/小额救助）」
+        // + 申请编号），避免被通用 B 线口径覆盖。
+        if (string.IsNullOrWhiteSpace(GetField(fields, FieldKeys.COVER_CLASSIFICATION)))
+        {
+            // 文书分类 = 复核前旧分类（停旧建新链 / 同档复核变更记录），取不到回落传入分类。
+            var documentClassification = await ResolveDocumentClassificationAsync(
+                businessType, businessId, classification, ct);
+            fields[FieldKeys.COVER_CLASSIFICATION] =
+                ClassificationConstants.ConvertToFullName(documentClassification);
+        }
 
-        // 档案编号 = B 线结算日次月 1 日（与目录卷号同源）。
-        fields[FieldKeys.ARCHIVE_NUMBER] =
-            await CalculateBLineVolumeDateAsync(businessType, businessId, ct);
+        if (string.IsNullOrWhiteSpace(GetField(fields, FieldKeys.ARCHIVE_NUMBER)))
+        {
+            // 档案编号 = B 线结算日次月 1 日（与目录卷号同源）。
+            fields[FieldKeys.ARCHIVE_NUMBER] =
+                await CalculateBLineVolumeDateAsync(businessType, businessId, ct);
+        }
 
         fields[FieldKeys.COPYRIGHT_INFO] = CopyrightHelper.BuildCopyrightInfo(
             FirstNonEmpty(

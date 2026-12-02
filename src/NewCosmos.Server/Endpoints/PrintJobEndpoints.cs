@@ -972,6 +972,7 @@ public static class PrintJobEndpoints
             {
                 TemplateId = part.TemplateId,
                 FileName = part.FileName,
+                Copies = part.Copies,
                 Fields = part.Fields,
                 TableRows = part.TableRows,
             }).ToList(),
@@ -1743,6 +1744,9 @@ public sealed class AgentBatchPart
     public long TemplateId { get; set; }
 
     public string? FileName { get; set; }
+
+    /// <summary>本页实际打印份数（服务端已算好；0 表示沿用任务份数）。</summary>
+    public int Copies { get; set; }
 
     public Dictionary<string, string> Fields { get; set; } = new(StringComparer.Ordinal);
 

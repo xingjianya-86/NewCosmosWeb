@@ -361,6 +361,23 @@ async function submit(mode: ArchiveOutputMode): Promise<void> {
     return
   }
 
+  // 封面需先插入牛皮纸：与桌面端一致，仅真正打印时确认，预览/保存不提示。
+  if (mode === 'print' && selectedTemplates.value.some((template) => template.docType === '封面')) {
+    try {
+      await ElMessageBox.confirm(
+        '请确认已插入牛皮纸，是否开始打印封面？',
+        '打印确认',
+        {
+          type: 'warning',
+          confirmButtonText: '继续',
+          cancelButtonText: '取消',
+        },
+      )
+    } catch {
+      return
+    }
+  }
+
   submitting.value = true
   submittingMode.value = mode
   jobError.value = ''

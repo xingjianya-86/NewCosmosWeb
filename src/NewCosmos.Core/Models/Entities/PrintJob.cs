@@ -333,6 +333,12 @@ public sealed class PrintBatchPart
     /// <summary>输出文件名（含扩展名，Agent 保存/预览时使用）。</summary>
     public string? FileName { get; set; }
 
+    /// <summary>
+    /// 本页实际打印份数（服务端已按模板配置份数 × 任务份数算好；0 表示沿用任务份数）。
+    /// 仅打印模式使用，预览/保存忽略。
+    /// </summary>
+    public int Copies { get; set; }
+
     public Dictionary<string, string> Fields { get; set; } = new(StringComparer.Ordinal);
 
     public List<Dictionary<string, string>> TableRows { get; set; } = new();

@@ -188,6 +188,9 @@ public sealed class AgentBatchPart
     /// <summary>保存到输出目录时的文件名（不含扩展名或带扩展名均可；为空时按任务号兜底）。</summary>
     public string? FileName { get; set; }
 
+    /// <summary>本页实际打印份数（服务端已算好；0 表示沿用任务份数）。</summary>
+    public int Copies { get; set; }
+
     public Dictionary<string, string> Fields { get; set; } = new(StringComparer.Ordinal);
 
     public List<Dictionary<string, string>> TableRows { get; set; } = new();

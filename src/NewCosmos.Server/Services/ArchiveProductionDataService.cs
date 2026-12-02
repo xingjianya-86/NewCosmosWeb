@@ -672,6 +672,7 @@ public sealed partial class ArchiveProductionDataService(
         var context = contextResult.Value;
         var period = DateTime.Now.ToString("yyyyMM", CultureInfo.InvariantCulture);
         var orderedTemplates = SortTemplates(templatesResult.Value);
+        var jobCopies = Math.Clamp(request.Copies ?? 1, 1, 99);
 
         // 目录行需要本次勾选的模板清单（名称/排序/日期字段/份数），
         // 与旧版 BuildDirectoryRows 的 Templates 集合同口径。
@@ -689,6 +690,11 @@ public sealed partial class ArchiveProductionDataService(
                     copies);
             })
             .ToList();
+
+        // 模板配置份数（copiesByClassification → copies → 1）与本次任务份数相乘，
+        // 与桌面端 file.BaseCopies * Copies 同口径；Agent 按 part.Copies 逐模板打印。
+        var copiesByTemplateId = directoryTemplates.ToDictionary(
+            template => template.Id, template => template.Copies);
 
         var batch = new PrintBatchDefinition
         {
@@ -730,6 +736,8 @@ public sealed partial class ArchiveProductionDataService(
                 TemplateId = template.Id,
                 TemplateName = template.Name,
                 FileName = BuildFileName(template.Name, extension),
+                Copies = Math.Clamp(
+                    copiesByTemplateId.GetValueOrDefault(template.Id, 1) * jobCopies, 1, 99),
                 Fields = fields,
                 TableRows = (isDirectory || TemplateDocTypes.IsCover(template.DocType))
                     ? tableRows
@@ -752,7 +760,7 @@ public sealed partial class ArchiveProductionDataService(
             TargetUserId = target.UserId,
             TargetDeviceId = target.DeviceId,
             TargetPrinter = target.PrinterName,
-            Copies = Math.Clamp(request.Copies ?? 1, 1, 99),
+            Copies = jobCopies,
             IsDuplex = request.IsDuplex ?? true,
             Fields = new Dictionary<string, string>(StringComparer.Ordinal),
             TableRows = [],
