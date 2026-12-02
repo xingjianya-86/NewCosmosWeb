@@ -359,8 +359,9 @@ public static class PrintJobEndpoints
 
         var target = targetResult.Value;
 
-        // 批量月报口径：preview/print/save 必须有绑定；open-folder 只打开输出目录，不强制绑定。
-        if (useBatch && !isOpenFolder
+        // preview/print/save 必须有绑定：target 为空时认领协议永远轮不到该任务，
+        // 只会产出永久 Pending 的僵尸（12-02 实测）。open-folder 只打开输出目录，不强制绑定。
+        if (!isOpenFolder
             && (target is null || target.DeviceId <= 0 || string.IsNullOrWhiteSpace(target.PrinterName)))
         {
             return InvalidRequest(context,
@@ -585,17 +586,33 @@ public static class PrintJobEndpoints
             job.ErrorMessage,
             job.CreatedAt,
             job.ClaimedAt,
-            job.CompletedAt)).ToList();
+            job.CompletedAt,
+            job.TargetDeviceId,
+            IsOrphaned(job))).ToList();
 
         return Results.Json(new PrintJobListResponse(
             items, paged.PageIndex, paged.PageSize, paged.TotalCount, paged.TotalPages));
     }
 
-    /// <summary>POST /api/print/jobs/{id}/retry —— 仅 Failed 可重试。</summary>
+    /// <summary>
+    /// 「无定向僵尸任务」判定：认领协议按 <c>target_device_id</c> 过滤，target 为空的任务
+    /// 没有任何 Agent 会领取（手机链路/推送 target 解析失败会落 NULL），Pending 超 10 分钟即标红告警。
+    /// <c>created_at</c> 与 <c>DateTime.Now</c> 同为本地墙钟（库里 timestamp without time zone）。
+    /// </summary>
+    private static bool IsOrphaned(PrintJob job)
+        => job.TargetDeviceId is null
+           && string.Equals(job.Status, PrintJobConstants.StatusPending, StringComparison.Ordinal)
+           && job.CreatedAt < DateTime.Now.AddMinutes(-10);
+
+    /// <summary>
+    /// POST /api/print/jobs/{id}/retry —— Failed 可重试；Pending 的「无定向僵尸任务」
+    /// 先补固化 target 再放行（否则认领协议永远轮不到它）。
+    /// </summary>
     private static async Task<IResult> RetryJobAsync(
         string id,
         HttpContext context,
         ArchivePrintQueueService queue,
+        PrinterBindingService printers,
         INewPermissionService permissions,
         CancellationToken ct)
     {
@@ -628,15 +645,49 @@ public static class PrintJobEndpoints
             return denied;
         }
 
-        if (!string.Equals(job.Status, PrintJobConstants.StatusFailed, StringComparison.Ordinal))
+        // 无定向任务（手机链路入队时解析不到设备 / web 推送 target 为 null）：认领协议按 target 过滤，
+        // 不补目标它永远轮不到认领 —— 先按发起人的默认绑定固化，再按状态走重试。
+        var retargeted = false;
+        if (job.TargetDeviceId is null or <= 0)
         {
-            return Conflict(context, "仅失败任务可以重试");
+            var targetResult = await printers.ResolveTargetAsync(userId, null, null, ct);
+            if (targetResult.IsFailure)
+            {
+                return MapResult(context, targetResult);
+            }
+
+            var target = targetResult.Value;
+            if (target is null || target.DeviceId <= 0 || string.IsNullOrWhiteSpace(target.PrinterName))
+            {
+                return InvalidRequest(
+                    context, "当前账号未绑定打印机，请先在「我的打印机」中生成绑定码并完成绑定");
+            }
+
+            var assignResult = await queue.AssignTargetAsync(
+                jobId, target.UserId, target.DeviceId, target.PrinterName, ct);
+            if (assignResult.IsFailure)
+            {
+                return MapResult(context, assignResult);
+            }
+
+            retargeted = true;
         }
 
-        var retryResult = await queue.RetryAsync(jobId, ct);
-        return retryResult.IsFailure
-            ? MapResult(context, retryResult)
-            : Results.Json(new PrintJobRetryResponse(jobId, PrintJobConstants.StatusPending));
+        if (string.Equals(job.Status, PrintJobConstants.StatusFailed, StringComparison.Ordinal))
+        {
+            var retryResult = await queue.RetryAsync(jobId, ct);
+            return retryResult.IsFailure
+                ? MapResult(context, retryResult)
+                : Results.Json(new PrintJobRetryResponse(jobId, PrintJobConstants.StatusPending));
+        }
+
+        // Pending + 刚补上目标：状态本就是待打印，Agent 下个轮询即可认领，无需重置状态。
+        if (retargeted && string.Equals(job.Status, PrintJobConstants.StatusPending, StringComparison.Ordinal))
+        {
+            return Results.Json(new PrintJobRetryResponse(jobId, PrintJobConstants.StatusPending));
+        }
+
+        return Conflict(context, "仅失败任务或无定向的待打印任务可以重试");
     }
 
     /// <summary>DELETE /api/print/jobs/{id} —— 软删除，打印中不可删。</summary>
@@ -1661,7 +1712,11 @@ public sealed record PrintJobListItem(
     string? ErrorMessage,
     DateTime CreatedAt,
     DateTime? ClaimedAt,
-    DateTime? CompletedAt);
+    DateTime? CompletedAt,
+    // 定向目标设备（nc_sys_print_devices.id）；NULL = 无定向，没有任何 Agent 会按目标领取它。
+    long? TargetDeviceId,
+    // 无定向且 Pending 超 10 分钟：认领协议轮不到它，界面上必须标红提示。
+    bool Orphaned);
 
 /// <summary>GET /api/print/jobs 分页响应。</summary>
 public sealed record PrintJobListResponse(

@@ -75,6 +75,26 @@ function printerText(job: PrintJobListItem): string {
 function jobError(job: PrintJobListItem): { text: string; isError: boolean } {
   return describePrintJobError(job)
 }
+
+/**
+ * 「无定向」僵尸任务提示：认领协议按 target_device_id 过滤（定向给设备 / 或为空由任意 Agent 兜底），
+ * 服务端判定 orphaned（无定向 + Pending 超 10 分钟）时标红；点「补发」由服务端按默认绑定补写目标。
+ */
+const ORPHAN_TIP =
+  '无定向任务：没有绑定目标设备，任何打印 Agent 都不会认领它。点「补发」按默认绑定补写目标后重新入队。'
+
+function orphanTip(job: PrintJobListItem): string {
+  return job.orphaned ? ORPHAN_TIP : ''
+}
+
+/** 重试入口：Failed 可重试；无定向的 Pending 任务走「补发」（服务端补 target 后放行）。 */
+function canResend(job: PrintJobListItem): boolean {
+  return job.status === 'Failed' || job.orphaned
+}
+
+function resendText(job: PrintJobListItem): string {
+  return job.orphaned && job.status !== 'Failed' ? '补发' : '重试'
+}
 </script>
 
 <template>
@@ -128,11 +148,19 @@ function jobError(job: PrintJobListItem): { text: string; isError: boolean } {
           </template>
         </el-table-column>
 
-        <el-table-column label="状态" width="104">
+        <el-table-column label="状态" width="146">
           <template #default="{ row }">
             <span class="job-status" :class="{ 'is-failed': row.status === 'Failed' }">
               <NcStatusDot :status="statusDot(row as PrintJobListItem)" :label="statusText(row as PrintJobListItem)" />
             </span>
+            <el-tooltip
+              v-if="(row as PrintJobListItem).orphaned"
+              :content="ORPHAN_TIP"
+              placement="top"
+              effect="dark"
+            >
+              <span class="orphan-chip">无定向</span>
+            </el-tooltip>
           </template>
         </el-table-column>
 
@@ -163,14 +191,15 @@ function jobError(job: PrintJobListItem): { text: string; isError: boolean } {
         <el-table-column label="操作" width="132" align="right">
           <template #default="{ row }">
             <el-button
-              v-if="row.status === 'Failed'"
+              v-if="canResend(row as PrintJobListItem)"
               link
               type="primary"
               :icon="RefreshRight"
               :loading="busyId === row.id"
+              :title="(row as PrintJobListItem).orphaned ? ORPHAN_TIP : undefined"
               @click="emit('retry', row as PrintJobListItem)"
             >
-              重试
+              {{ resendText(row as PrintJobListItem) }}
             </el-button>
             <el-button
               link
@@ -203,6 +232,9 @@ function jobError(job: PrintJobListItem): { text: string; isError: boolean } {
             <span class="mode-chip" :class="`mode-chip--${job.mode}`">{{ modeText(job) }}</span>
             <span class="job-chip">{{ job.copies }} 份 · {{ duplexText(job) }}</span>
             <span class="job-chip">{{ applicantText(job) }}</span>
+            <el-tooltip v-if="job.orphaned" :content="orphanTip(job)" placement="top" effect="dark">
+              <span class="orphan-chip">无定向</span>
+            </el-tooltip>
           </div>
 
           <dl class="job-card__meta">
@@ -226,13 +258,14 @@ function jobError(job: PrintJobListItem): { text: string; isError: boolean } {
 
           <footer class="job-card__actions">
             <el-button
-              v-if="job.status === 'Failed'"
+              v-if="canResend(job)"
               size="small"
               :icon="RefreshRight"
               :loading="busyId === job.id"
+              :title="job.orphaned ? ORPHAN_TIP : undefined"
               @click="emit('retry', job)"
             >
-              重试
+              {{ resendText(job) }}
             </el-button>
             <el-button
               size="small"
@@ -350,6 +383,23 @@ function jobError(job: PrintJobListItem): { text: string; isError: boolean } {
   border-color: rgba(171, 50, 39, 0.22);
   background-color: var(--nc-seal-soft);
   color: var(--nc-seal-dark);
+}
+
+/* 无定向僵尸任务（orphaned）：认领协议按 target 过滤，这类任务没有任何 Agent 会领取，
+   与失败同色系标红，悬停给出「补发」说明。 */
+.orphan-chip {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid rgba(171, 50, 39, 0.28);
+  border-radius: var(--nc-radius-xs);
+  background-color: var(--nc-seal-soft);
+  color: var(--nc-seal-dark);
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: nowrap;
+  cursor: help;
 }
 
 .job-status {

@@ -51,6 +51,10 @@ export interface PrintJobListItem {
   errorMessage: string
   createdAt: string
   completedAt: string
+  /** 定向目标设备；null = 无定向（认领协议按 target 过滤，任何 Agent 都不会领取）。 */
+  targetDeviceId: number | null
+  /** 无定向且 Pending 超 10 分钟的僵尸任务，界面标红提示。 */
+  orphaned: boolean
 }
 
 export interface PrintJobPage {
@@ -172,6 +176,8 @@ function normalizeJob(value: unknown): PrintJobListItem | null {
     errorMessage: toText(raw.errorMessage) || toText(raw.error),
     createdAt: toText(raw.createdAt) || toText(raw.createdAtDisplay),
     completedAt: toText(raw.completedAt),
+    targetDeviceId: toNullableNumber(raw.targetDeviceId),
+    orphaned: Boolean(raw.orphaned),
   }
 }
 

@@ -935,12 +935,16 @@ public sealed class ArchivePrintQueueService(IDatabaseService database, ILoggerS
             logger.Warn($"打印任务超时回收: 置失败 {failExpired.Value} 个（重试已达 {MaxRetryCount} 次），重新排队 {recycled.Value} 个");
         }
 
+        // 认领口径：定向任务只给目标设备；target_device_id IS NULL =「无定向」（手机链路入队时
+        // 解析不到设备、web 照片推送 target 为 null 都会落 NULL），由任意在线 Agent 兜底消费——
+        // 否则这些任务永远轮不到认领（12-02 实测 3 条手机推送的证明任务卡 Pending 3.5 小时）。
+        // 与 MAUI 本机代理（只认 IS NULL）并存时靠 FOR UPDATE SKIP LOCKED 保证只有一方认领。
         const string sql = @"UPDATE nc_biz_print_jobs
                 SET status = $4, agent_machine = $1, claimed_at = NOW()
                 WHERE id IN (
                     SELECT id FROM nc_biz_print_jobs
                     WHERE status = ANY($3::text[]) AND deleted_at IS NULL
-                      AND target_device_id = $5
+                      AND (target_device_id = $5 OR target_device_id IS NULL)
                     ORDER BY created_at
                     LIMIT $2
                     FOR UPDATE SKIP LOCKED
@@ -1033,6 +1037,41 @@ public sealed class ArchivePrintQueueService(IDatabaseService database, ILoggerS
         return Result.Success();
     }
 
+    /// <summary>
+    /// 固化「无定向」任务的目标设备（<c>target_device_id IS NULL</c> 的僵尸任务自愈入口）。
+    /// <para>
+    /// 这类任务由手机链路（本机机器名查不到设备）或 web 推送（target 解析失败）入队，
+    /// 认领协议按 target 过滤，不补目标永远轮不到；补写后即按正常定向任务消费。
+    /// </para>
+    /// <para>幂等：只在当前为 NULL 时写入；已定向/已删除时命中 0 行，按成功返回（并发补写无害）。</para>
+    /// </summary>
+    public async Task<Result> AssignTargetAsync(
+        long id,
+        int userId,
+        long deviceId,
+        string printerName,
+        CancellationToken ct = default)
+    {
+        const string sql = @"UPDATE nc_biz_print_jobs
+                SET target_user_id = $2, target_device_id = $3, target_printer = $4
+                WHERE id = $1 AND target_device_id IS NULL AND deleted_at IS NULL";
+        var result = await database.ExecuteNonQueryAsync(
+            sql, ct, id, userId, deviceId, printerName);
+        if (result.IsFailure)
+        {
+            return Result.Failure(result.ErrorCode!, result.Message!);
+        }
+
+        if (result.Value <= 0)
+        {
+            logger.Warn($"打印任务定向补写跳过（已定向或已删除）: Id={id}");
+            return Result.Success();
+        }
+
+        logger.Info($"打印任务定向补写: Id={id} → Device={deviceId} / {printerName}");
+        return Result.Success();
+    }
+
     public async Task<Result> DeleteAsync(long id, CancellationToken ct = default)
     {
         const string sql = @"UPDATE nc_biz_print_jobs
@@ -1062,6 +1101,7 @@ public sealed class ArchivePrintQueueService(IDatabaseService database, ILoggerS
         const string sql = @"SELECT id, job_no, business_type, business_id, classification, template_id, template_name,
                                     applicant_name, applicant_id_card, printer_name, copies, is_duplex,
                                     job_kind, photo_category, retry_count,
+                                    target_user_id, target_device_id, target_printer,
                                     status, error_message, requested_by, requested_by_name, agent_machine,
                                     created_at, claimed_at, completed_at
                              FROM nc_biz_print_jobs
@@ -1094,6 +1134,7 @@ public sealed class ArchivePrintQueueService(IDatabaseService database, ILoggerS
         const string sql = @"SELECT id, job_no, batch_no, business_type, business_id, classification, template_id, template_name,
                                     applicant_name, applicant_id_card, printer_name, copies, is_duplex,
                                     job_kind, photo_data, photo_layout, photo_category, retry_count,
+                                    target_user_id, target_device_id, target_printer,
                                     fields_json::text AS FieldsJson,
                                     table_rows_json::text AS TableRowsJson,
                                     supporter_table_data_json::text AS SupporterTableDataJson,

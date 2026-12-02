@@ -216,6 +216,25 @@
 
 ### 修复
 
+- **打印任务「无定向僵尸」链路收口**（手机端推 3 个任务全部卡 Pending、Agent 从未领取）：
+  - **根因**：手机 MAUI 入队时 `PrintJobFactory.ResolveAgentDeviceIdAsync` 按 `machine_name = 本机名`
+    查 `nc_sys_print_devices`，手机机器名查不到 → `target_device_id` 落 NULL **仍入队**；
+    而 Web Agent 认领 SQL 是 `AND target_device_id = $5`（11-25 起），NULL 永不匹配，
+    唯一消费者（MAUI 桌面本机代理，`target_device_id IS NULL`）现网不跑 → 任务永久 Pending。
+    web 自己的照片推送（`PhotoPrintService` 的 `target?.DeviceId`）同样会落 NULL。
+  - **P1-1 认领兜底**：`ArchivePrintQueueService.ClaimPendingAsync` 改
+    `(target_device_id = $5 OR target_device_id IS NULL)` —— 无定向任务由任意在线 Agent 兜底消费，
+    与 MAUI 本机代理并存靠 `FOR UPDATE SKIP LOCKED` 保证只有一方认领。
+  - **P1-2 重试自愈**：`POST /api/print/jobs/{id}/retry` 对 `target IS NULL` 的任务先按发起人
+    默认绑定补写 `target_user_id/target_device_id/target_printer`（新增 `AssignTargetAsync`，幂等），
+    Pending 补完即放行（原逻辑只认 Failed，Pending 僵尸连重试入口都没有）；
+    `GetByIdAsync`/`GetPagedAsync` 补查三个 target 列（此前实体里恒为 null）。
+  - **P1-3 堵源头**：`POST /api/print/jobs` 的绑定拦截从 `useBatch` 放宽到**全部非 open-folder 模式**
+    （preview/print/save 无绑定一律 400），不再产出新的僵尸任务。
+  - **P3 告警**：任务列表新增 `targetDeviceId` + `orphaned`（无定向且 Pending 超 10 分钟），
+    `PrintJobPanel` 桌面表格与窄屏卡片标红「无定向」chip + 悬停说明，按钮由「重试」变为「补发」。
+  - **止血实录**：卡住的 282/283/284（证明_死亡情况说明）已按默认绑定固化到设备 7，
+    15:32 由「民政办」逐条领取并全部 Completed。
 - **异地协助表单 Step5 隐藏「执行判定」入口**：异地协助不走分类认定，原先第 5 步仍显示判定按钮，点了被服务端拦下、而出口「办结」不在同屏，形成死路；改为提示卡「异地协助不走分类认定——请填写基本信息与入户调查，完成后点击底部『办结』」（父组件层拦截渲染，`Step5Classification` 组件不动；与桌面端同口径）。
 - **特困供养人员取消备案表审批时间口径修正**：业务审批时间（村委会/乡镇两处共用同键）原取首次审批时间（= 纳入时间），改为**停发办理日**（`stop_date`），与取消时间同口径；`DestitutePrintDataBuilder` 单点修正，退出直出与档案制作中心同时生效。
 - **恢复保障「门没开」**：动态管理列表的状态集是 `ActiveStatuses = [Approved, Completed]`，
