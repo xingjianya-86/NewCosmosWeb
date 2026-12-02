@@ -289,17 +289,38 @@ function normalizePrediction(value: unknown): LotteryPrediction | null {
   const raw = asRecord(value)
   if (!raw) return null
 
-  const redNumbers = toNumberArray(raw.redNumbers ?? raw.redNumbersJson ?? raw.reds)
-  const blueNumbers = toNumberArray(raw.blueNumbers ?? raw.blueNumbersJson ?? raw.blues)
+  // 两套字段名都要认：服务端购彩记录/历史接口是 camelCase（redNumbers/reds），
+  // 而 Worker（legacy lstm_entry）的 result 是 snake_case（red_numbers/blue_numbers）
+  // 且 Server 原样透传——只认 camelCase 时解析结果恒为空，页面会提示
+  // 「任务已完成，但未返回预测号码」（2026-12-02 实测：任务 succeeded、入库 1 注，页面却不显示）。
+  const redNumbers = toNumberArray(
+    raw.redNumbers ?? raw.redNumbersJson ?? raw.reds ?? raw.red_numbers,
+  )
+  const blueNumbers = toNumberArray(
+    raw.blueNumbers ?? raw.blueNumbersJson ?? raw.blues ?? raw.blue_numbers,
+  )
   if (redNumbers.length === 0 && blueNumbers.length === 0) return null
 
+  const algorithm = toText(raw.algorithm)
   return {
     redNumbers,
     blueNumbers,
     confidence: toConfidence(raw.confidence ?? raw.confidenceScore ?? raw.score),
-    algorithm: toText(raw.algorithm),
-    algorithmName: toText(raw.algorithmName ?? raw.algorithm) || '机器学习(LSTM)',
+    algorithm,
+    algorithmName: toText(raw.algorithmName) || algorithmLabel(algorithm),
   }
+}
+
+/** 算法代号 → 展示名：Worker 只给 "lstm" 这类代号，直接展示不人读。 */
+function algorithmLabel(code: string): string {
+  if (!code) return '机器学习(LSTM)'
+  if (!/^[a-z0-9_+-]+$/i.test(code)) return code
+  const known: Record<string, string> = {
+    lstm: '机器学习(LSTM)',
+    gru: '机器学习(GRU)',
+    cnn: '机器学习(CNN)',
+  }
+  return known[code.toLowerCase()] ?? code.toUpperCase()
 }
 
 function extractPredictions(value: unknown): LotteryPrediction[] {

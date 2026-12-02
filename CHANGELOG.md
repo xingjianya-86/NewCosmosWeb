@@ -216,6 +216,16 @@
 
 ### 修复
 
+- **彩票预测结果页面不显示号码（日志停在子进程最后一行）**：Worker 的 `result.predictions[]` 是
+  snake_case（`red_numbers`/`blue_numbers`，legacy `lstm_entry` 输出），Server 把 `result` **原样透传**
+  给前端，而 `normalizePrediction` 只认 camelCase（`redNumbers ?? redNumbersJson ?? reds`）→
+  解析恒为空 → `predictions=[]` → 页面走「任务已完成，但未返回预测号码」分支，不渲染任何号码，
+  `logTail` 自然停在子进程最后一行（用户以为日志断了）。**数据其实早已入库**，实测链路全绿：
+  Worker `succeeded`（8.5s，红 3 9 15 18 20 28 / 蓝 16 / 置信度 90.3）、
+  Server `19:18:39 彩票购彩入库` + `彩票预测结果入库 Count=1`、`err_20261202.log` 无错误。
+  修复：`web/src/api/lottery.ts` 的 `normalizePrediction` 补 `red_numbers`/`blue_numbers` 兜底
+  （沿用该函数既有的多形态兼容写法），顺带把算法代号 `lstm` 的展示名映射为「机器学习(LSTM)」
+  （原逻辑把代号本身当 `algorithmName` 显示）。
 - **打印任务「无定向僵尸」链路收口**（手机端推 3 个任务全部卡 Pending、Agent 从未领取）：
   - **根因**：手机 MAUI 入队时 `PrintJobFactory.ResolveAgentDeviceIdAsync` 按 `machine_name = 本机名`
     查 `nc_sys_print_devices`，手机机器名查不到 → `target_device_id` 落 NULL **仍入队**；
