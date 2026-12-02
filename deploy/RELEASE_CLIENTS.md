@@ -359,6 +359,12 @@ $cms.CheckSignature($true)
 Agent 走**独立清单**（`agent-latest.json`），不复用 Shell 的 `latest.json`——
 这样"只装了 Agent 的机器"和"Shell + Agent 同机"各自升级，互不干扰：
 
+> **统一发布入口已自动化**：`C:\Projects\publish-all.ps1` 的 Windows 步骤会随
+> `latest.json` 一并生成 `agent-latest.json`（+ `.sig`）并上传，Verify 步骤也会校验
+> 它在线上可达——**下面的手动命令只在单独补发 Agent 清单时才需要**。
+> 历史坑：早期发布只生成 Shell 清单，导致线上 `agent-latest.json` 长期 404、
+> Agent 后台自动更新一直检测不到新版本。
+
 ```powershell
 powershell -File deploy\scripts\write-update-manifest.ps1 `
   -InstallerPath publish\installers\NewCosmosAgentSetup_2.0.20261130.exe `
@@ -381,9 +387,12 @@ powershell -File deploy\scripts\write-update-manifest.ps1 `
 
 - Agent 侧用 `?t=<毫秒>` 穿透 nginx 的 1 小时缓存（见 §8 注意事项）。
 
-> Shell 托盘菜单已内置“检查更新”（`src/NewCosmos.Shell/Services/UpdateService.cs`）：
+> Shell 启动时会**静默检查更新**（`src/NewCosmos.Shell/Services/UpdateService.cs`
+> 的 `CheckOnStartupAsync`，`shell.json` 的 `checkOnStartup` 默认 `true`）：
+> 只有发现新版本才弹窗询问，已是最新/断网一律静默，不打断启动。
 > - 读取 `%APPDATA%\NewCosmos\shell.json` 的 `updateManifestUrl`；未配置时只提示，不会自动升级。
-> - 示例：`{ "updateManifestUrl": "https://cosmos-static.sua17.cn:20000/downloads/windows/latest.json" }`
+> - 示例：`{ "updateManifestUrl": "https://cosmos-static.sua17.cn:20000/downloads/windows/latest.json", "checkOnStartup": true }`
+> - 托盘菜单「检查更新」为手动触发（同一条链路，但"已是最新"也会提示）。
 > - 比较清单 `version` 与当前 `InformationalVersion`；下载后校验 SHA256，再以
 >   `/SILENT /NORESTART` 启动 Inno 安装包。
 > - **Agent 已有独立自动更新**（`agent-latest.json`，见 §6.3 与 `src/NewCosmos.Agent/README.md` §13）：
@@ -617,6 +626,7 @@ curl -sSI https://cosmos-static.sua17.cn:20000/downloads/windows/NewCosmosShellS
 [ ] Shell 在无 WebView2 的机器上有明确引导
 [ ] latest.json 的 version/url/sha256 与实际文件一致
 [ ] agent-latest.json 的 version/url/sha256 与实际文件一致，且已上传到 downloads/windows/
+    （走统一发布入口时自动生成+上传+Verify 校验；手动补发才需要自己 scp）
 [ ] 上传后 curl 能下载，sha256sum 与清单一致
 [ ] 保留上一版安装包和清单，便于回滚
 ```
@@ -625,7 +635,8 @@ curl -sSI https://cosmos-static.sua17.cn:20000/downloads/windows/NewCosmosShellS
 
 ## 12. 已知限制
 
-- Shell 只有托盘菜单“检查更新”，不是后台自动轮询；**Agent 是后台自动轮询**（`agent-latest.json`，
+- Shell 启动时**静默检查一次**（`checkOnStartup`，发现新版才弹窗），非后台轮询——常驻期间要靠
+  托盘菜单「检查更新」再查；**Agent 是后台自动轮询**（`agent-latest.json`，
   默认 6 小时一次，见 §6.3 与 `src/NewCosmos.Agent/README.md` §13）。
   `latest.json` 同时可供 Web 页面提示或其他客户端复用。
 - Agent 自动更新要求安装包已签名且机器已导入 `NewCosmosCodeSign.cer`（§2.2）：

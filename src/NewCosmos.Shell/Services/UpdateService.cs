@@ -44,6 +44,63 @@ public sealed class UpdateService
         }
     }
 
+    /// <summary>
+    /// 启动时静默检查更新：拉清单 → 版本比较，**只有发现新版本才弹窗**询问是否下载安装。
+    /// 与托盘手动检查的区别：已是最新 / 清单不可达 / 网络失败一律静默返回（只写返回值，不弹框），
+    /// 绝不打扰启动过程；复用 <see cref="CheckAndInstallAsync"/> 的 IsBusy 防重入。
+    /// </summary>
+    /// <returns>true=已弹出更新询问（或正在处理）；false=静默（无新版/失败/未启用）。</returns>
+    public async Task<bool> CheckOnStartupAsync(Window? owner, CancellationToken cancellationToken = default)
+    {
+        if (IsBusy) return false;
+        if (string.IsNullOrWhiteSpace(_options.UpdateManifestUrl)) return false;
+
+        IsBusy = true;
+        try
+        {
+            var manifest = await FetchManifestAsync(_options.UpdateManifestUrl, cancellationToken)
+                .ConfigureAwait(true);
+
+            // 无新版：静默（手动检查路径在此会弹"已是最新"，启动检查不能弹）
+            if (!IsNewer(manifest.Version, CurrentVersion))
+                return false;
+
+            var notes = string.IsNullOrWhiteSpace(manifest.Notes)
+                ? string.Empty
+                : "\r\n\r\n更新说明：\r\n" + Truncate(manifest.Notes.Trim(), 800);
+
+            var answer = Ask(owner,
+                $"发现新版本 {manifest.Version}（当前 {CurrentVersion}）。{notes}\r\n\r\n是否下载并安装？",
+                MessageBoxImage.Question);
+            if (answer != MessageBoxResult.Yes) return true;
+
+            var installer = await DownloadAsync(manifest, cancellationToken).ConfigureAwait(true);
+            LaunchInstaller(installer);
+
+            var exit = Ask(owner,
+                "安装程序已启动。\r\n\r\n是否立即退出 NewCosmos 以完成安装？",
+                MessageBoxImage.Information);
+            if (exit == MessageBoxResult.Yes && System.Windows.Application.Current is App app)
+                app.ExitApp();
+
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false; // 用户取消/退出
+        }
+        catch (Exception)
+        {
+            // 启动检查失败静默放行：断网、清单不可达、验签/JSON 错误都不打断使用，
+            // 用户仍可从托盘菜单「检查更新」手动触发（那里会弹具体错误）。
+            return false;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
     /// <param name="owner">可见主窗口（用于消息框居中）；隐藏时可为 null。</param>
     /// <param name="notify">托盘气泡提示（下载进度）。</param>
     public async Task CheckAndInstallAsync(Window? owner, Action<string>? notify = null,

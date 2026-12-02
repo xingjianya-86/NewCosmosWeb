@@ -124,7 +124,14 @@ const router = createRouter({
         {
           path: 'social-assistance/temp-relief/:id/output',
           name: 'social-assistance-temp-relief-output',
-          component: () => import('@/views/social-assistance/temp-relief/TempReliefOutputView.vue'),
+          redirect: (to) => ({
+            name: 'archive-output',
+            query: {
+              businessType: 'TempRelief',
+              businessId: String(to.params.id),
+              returnTo: '/social-assistance/temp-relief',
+            },
+          }),
           meta: { title: '临时救助档案输出' },
         },
         {

@@ -22,22 +22,13 @@ import NcStat from '@/components/NcStat.vue'
 const WEEKLY_SWITCH_YEAR = 2026
 const WEEKLY_SWITCH_MONTH = 8
 
-interface WeekOption {
-  /** ISO 周序号；过渡周为 0。 */
-  weekNumber: number
-  startDate: Date
-  /** 排他上界（下周一 00:00）。 */
-  endDateExclusive: Date
-  displayText: string
-}
-
 const router = useRouter()
 const today = new Date()
 
 const selectedYear = ref(today.getFullYear())
 const selectedMonth = ref(today.getMonth() + 1)
-const selectedWeek = ref<number | null>(null)
-const weekOptions = ref<WeekOption[]>([])
+/** 周报模式下自选的起止日期（含当天），[start, end]，YYYY-MM-DD；月报模式不使用。 */
+const range = ref<string[] | null>(null)
 /** 两个导出区共用，与旧版 OnlyCurrentStatusPersons 一致。 */
 const onlyCurrentStatusPersons = ref(false)
 
@@ -110,31 +101,40 @@ const isWeeklyMode = computed(() =>
 )
 const reportTypeLabel = computed(() => (isWeeklyMode.value ? '周报' : '月报'))
 const pageTitle = computed(() => `核查${reportTypeLabel.value}表`)
-const totalLabel = computed(() => (isWeeklyMode.value ? '本周合计' : '本月合计'))
 
-const activeWeek = computed(
-  () => weekOptions.value.find((item) => item.weekNumber === selectedWeek.value) ?? null,
-)
+const isWholeWeekRange = computed(() => {
+  if (!isWeeklyMode.value) return false
+  const current = period.value
+  return isWholeWeek(current.startDate, current.endDate)
+})
+
+const totalLabel = computed(() => {
+  if (!isWeeklyMode.value) return '本月合计'
+  return isWholeWeekRange.value ? '本周合计' : '区间合计'
+})
 
 const period = computed<MonthlyReportPeriod>(() => {
   const year = selectedYear.value
   const month = selectedMonth.value
 
-  if (isWeeklyMode.value && activeWeek.value) {
-    const week = activeWeek.value
-    const weekEnd = addDays(week.endDateExclusive, -1)
-    const label =
-      week.weekNumber === 0
-        ? `${year}年过渡周(${week.startDate.getMonth() + 1}.${week.startDate.getDate()}~${weekEnd.getMonth() + 1}.${weekEnd.getDate()})`
-        : `${year}年第${week.weekNumber}周`
+  if (isWeeklyMode.value) {
+    // 区间为空时回退到该月第一周，保证首屏统计口径稳定。
+    const fallback = firstNaturalWeek(year, month)
+    const startDate = range.value?.[0] ?? fallback[0]
+    const endDate = range.value?.[1] ?? fallback[1]
+    const wholeWeek = isWholeWeek(startDate, endDate)
+    const weekNumber = isoWeekNumber(parseIsoDate(startDate))
+    const label = wholeWeek
+      ? `${isoWeekYear(parseIsoDate(startDate))}年第${weekNumber}周`
+      : `${startDate}~${endDate}`
 
     return {
       mode: 'weekly',
       year,
       month,
-      weekNumber: week.weekNumber,
-      startDate: formatDate(week.startDate),
-      endDate: formatDate(weekEnd),
+      weekNumber: wholeWeek ? weekNumber : null,
+      startDate,
+      endDate,
       label,
     }
   }
@@ -154,8 +154,7 @@ const period = computed<MonthlyReportPeriod>(() => {
 const periodText = computed(() => {
   const current = period.value
   if (current.mode === 'weekly') {
-    const prefix =
-      current.weekNumber === 0 ? 'A线 核查周期（过渡周）' : 'A线 核查周期（周报）'
+    const prefix = isWholeWeekRange.value ? 'A线 核查周期（周报）' : '自定义区间'
     return `${prefix}：${current.startDate} ~ ${current.endDate}`
   }
   return `A线 核查周期：${current.startDate} ~ ${current.endDate}`
@@ -163,7 +162,7 @@ const periodText = computed(() => {
 
 const periodHint = computed(() =>
   isWeeklyMode.value
-    ? '2026 年 8 月起按周报送，请选择需要导出的自然周；过渡周单独列出。'
+    ? '2026 年 8 月起按周报送：请选择统计起止日期（默认所选月第一周，可跨月）。'
     : '按月报送期间，统计区间为 A 线核查周期（上月 11 日至本月 10 日）。',
 )
 
@@ -202,18 +201,21 @@ function formatDate(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
-function formatMonthDay(date: Date): string {
-  return `${date.getMonth() + 1}月${date.getDate()}日`
-}
-
 function addDays(date: Date, days: number): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days)
 }
 
-/** 周一为一周起点。 */
-function startOfWeek(date: Date): Date {
-  const offset = (date.getDay() + 6) % 7
-  return addDays(date, -offset)
+/** 解析 YYYY-MM-DD 为本地时间零点，避免 `new Date('YYYY-MM-DD')` 按 UTC 解析导致偏移。 */
+function parseIsoDate(value: string): Date {
+  const [year, month, day] = value.split('-').map(Number)
+  return new Date(year, month - 1, day)
+}
+
+/** 起止是否恰为一个自然周（周一 ~ 周日）。 */
+function isWholeWeek(startDate: string, endDate: string): boolean {
+  if (!startDate || !endDate) return false
+  const start = parseIsoDate(startDate)
+  return start.getDay() === 1 && formatDate(addDays(start, 6)) === endDate
 }
 
 function isoWeekNumber(date: Date): number {
@@ -222,6 +224,14 @@ function isoWeekNumber(date: Date): number {
   target.setUTCDate(target.getUTCDate() + 4 - day)
   const yearStart = Date.UTC(target.getUTCFullYear(), 0, 1)
   return Math.ceil(((target.getTime() - yearStart) / 86_400_000 + 1) / 7)
+}
+
+/** ISO 周所属年份（跨年周与自然年可能不同，与服务器 ISOWeek.GetYear 对齐）。 */
+function isoWeekYear(date: Date): number {
+  const target = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()))
+  const day = target.getUTCDay() || 7
+  target.setUTCDate(target.getUTCDate() + 4 - day)
+  return target.getUTCFullYear()
 }
 
 function isWeeklyMonth(year: number, month: number): boolean {
@@ -245,58 +255,26 @@ function firstMondayOfMonth(year: number, month: number): Date {
   return cursor
 }
 
-/**
- * 与旧版 ReportPeriodHelper.GetWeeksInMonth 一致：只取周一起始日落在本月的自然周；
- * 切换月额外追加过渡周（上月 11 日 ~ 本月第一个周一前一日）。
- */
-function buildWeeksInMonth(year: number, month: number): WeekOption[] {
-  const weeks: WeekOption[] = []
-  const monthStart = new Date(year, month - 1, 1)
-  const monthEnd = new Date(year, month, 1)
-  let cursor = startOfWeek(monthStart)
-
-  while (cursor < monthEnd) {
-    const weekStart = cursor
-    const weekEndExclusive = addDays(weekStart, 7)
-
-    if (weekStart >= monthStart && weekStart < monthEnd) {
-      const weekNumber = isoWeekNumber(weekStart)
-      weeks.push({
-        weekNumber,
-        startDate: weekStart,
-        endDateExclusive: weekEndExclusive,
-        displayText: `第${weekNumber}周: ${formatMonthDay(weekStart)}~${formatMonthDay(addDays(weekEndExclusive, -1))}`,
-      })
-    }
-
-    cursor = weekEndExclusive
-  }
-
-  if (year === WEEKLY_SWITCH_YEAR && month === WEEKLY_SWITCH_MONTH) {
-    const transitionStart = new Date(year, month - 2, 11)
-    const firstMonday = firstMondayOfMonth(year, month)
-    weeks.push({
-      weekNumber: 0,
-      startDate: transitionStart,
-      endDateExclusive: firstMonday,
-      displayText: `过渡周: ${formatMonthDay(transitionStart)}~${formatMonthDay(addDays(firstMonday, -1))}`,
-    })
-  }
-
-  return weeks
+/** 默认区间 = 所选月第一个自然周（周一 ~ 周日），与旧版默认选周一致。 */
+function firstNaturalWeek(year: number, month: number): [string, string] {
+  const start = firstMondayOfMonth(year, month)
+  return [formatDate(start), formatDate(addDays(start, 6))]
 }
 
-function syncWeeks(): void {
-  if (!isWeeklyMode.value) {
-    weekOptions.value = []
-    selectedWeek.value = null
-    return
-  }
+/** 切年/切月时重置区间；月报模式清空（不参与请求）。 */
+function resetRange(): void {
+  range.value = isWeeklyMode.value
+    ? firstNaturalWeek(selectedYear.value, selectedMonth.value)
+    : null
+}
 
-  const options = buildWeeksInMonth(selectedYear.value, selectedMonth.value)
-  weekOptions.value = options
-  // 旧版默认选中第一周（自然周）；过渡周保留在列表末尾供手动选择。
-  selectedWeek.value = options[0]?.weekNumber ?? null
+/** 周报模式导出/打印前的区间校验；返回提示文案，null 表示通过。 */
+function rangeError(): string | null {
+  if (!isWeeklyMode.value) return null
+  const value = range.value
+  if (!value || !value[0] || !value[1]) return '请选择起止日期'
+  if (value[0] > value[1]) return '起止日期顺序有误'
+  return null
 }
 
 /** 统计按人员记录聚合：列表接口的 totalCount，按各状态分别取数。 */
@@ -317,6 +295,11 @@ async function fetchStatusCount(
 async function loadStats(): Promise<void> {
   const ticket = ++requestTicket
   const current = period.value
+  if (isWeeklyMode.value && current.startDate > current.endDate) {
+    loading.value = false
+    loadError.value = '起止日期顺序有误'
+    return
+  }
   loading.value = true
   loadError.value = ''
 
@@ -352,11 +335,11 @@ async function loadStats(): Promise<void> {
 }
 
 function handlePeriodChange(): void {
-  syncWeeks()
+  resetRange()
   void loadStats()
 }
 
-function handleWeekChange(): void {
+function handleRangeChange(): void {
   void loadStats()
 }
 
@@ -365,11 +348,13 @@ async function handleExport(
   status: MonthlyReportStatus | null,
   label: string,
 ): Promise<void> {
-  const current = period.value
-  if (current.mode === 'weekly' && current.weekNumber === null) {
-    ElMessage.warning('请先选择周')
+  const invalid = rangeError()
+  if (invalid) {
+    ElMessage.warning(invalid)
     return
   }
+
+  const current = period.value
 
   exporting.value = true
   try {
@@ -401,12 +386,13 @@ async function loadPrinterBindings(): Promise<void> {
 }
 
 async function handleOutput(mode: 'preview' | 'print'): Promise<void> {
-  const current = period.value
-  if (current.mode === 'weekly' && current.weekNumber === null) {
-    ElMessage.warning('请先选择周')
+  const invalid = rangeError()
+  if (invalid) {
+    ElMessage.warning(invalid)
     return
   }
 
+  const current = period.value
   const printer = defaultPrinter.value
   if (!printer) {
     ElMessage.warning('当前账号未绑定打印机，请先在打印机绑定页生成绑定码并在本机 Agent 绑定')
@@ -450,8 +436,8 @@ function handleExportSource(): void {
   void handleExport('period', selectedOutputStatus.value, label)
 }
 
-/* 首帧即按当前年月确定月报/周报与默认周，避免先渲染月报再切周报。 */
-syncWeeks()
+/* 首帧即按当前年月确定月报/周报与默认区间，避免先渲染月报再切周报。 */
+resetRange()
 
 onMounted(() => {
   void loadStats()
@@ -504,20 +490,20 @@ onMounted(() => {
           />
         </el-select>
 
-        <el-select
+        <el-date-picker
           v-if="isWeeklyMode"
-          v-model="selectedWeek"
-          class="period-select"
-          aria-label="选择周"
-          @change="handleWeekChange"
-        >
-          <el-option
-            v-for="week in weekOptions"
-            :key="week.weekNumber"
-            :label="week.displayText"
-            :value="week.weekNumber"
-          />
-        </el-select>
+          v-model="range"
+          class="period-date-range"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          range-separator="至"
+          start-placeholder="开始日期"
+          end-placeholder="结束日期"
+          unlink-panels
+          :clearable="false"
+          aria-label="选择统计起止日期"
+          @change="handleRangeChange"
+        />
       </div>
       <p class="period-hint">{{ periodHint }}</p>
     </NcCard>
@@ -717,6 +703,10 @@ onMounted(() => {
   width: 100%;
 }
 
+.period-date-range {
+  width: 100%;
+}
+
 .period-hint {
   margin-top: 10px;
   color: var(--nc-muted);
@@ -897,6 +887,10 @@ onMounted(() => {
   .period-fields,
   .period-fields:not(.is-weekly) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .period-fields .period-date-range {
+    grid-column: 1 / -1;
   }
 
   .export-actions,

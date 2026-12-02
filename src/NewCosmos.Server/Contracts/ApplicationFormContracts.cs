@@ -420,7 +420,7 @@ public sealed record ApplicationFormSupportModeRequest(
     string? SupportType,
     long? InstitutionId);
 
-/// <summary>供养机构选项（Step5）。当前 Web 端无机构数据源时返回空数组，前端显示“暂无机构”。</summary>
+/// <summary>供养机构选项（Step5）。</summary>
 public sealed record ApplicationSupportInstitutionDto(
     long Id,
     string Name,

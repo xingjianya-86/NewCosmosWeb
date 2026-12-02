@@ -2034,7 +2034,14 @@ async function saveAndConfirm(): Promise<void> {
   try {
     await confirmTempReliefApplication(id)
     ElMessage.success('保存并确认成功')
-    await router.push(`/social-assistance/temp-relief/${id}/output`)
+    await router.push({
+      name: 'archive-output',
+      query: {
+        businessType: 'TempRelief',
+        businessId: String(id),
+        returnTo: '/social-assistance/temp-relief',
+      },
+    })
   } catch (error) {
     const message = getErrorMessage(error, '确认失败，已保存当前修改')
     saveError.value = message

@@ -18,7 +18,6 @@ import type {
   TempReliefPolicySnapshotResponse,
   TempReliefPopulationStatus,
   TempReliefPublicizePreview,
-  TempReliefPrintDataResponse,
   TempReliefReasonRequest,
   TempReliefRejectRequest,
   TempReliefReliefType,
@@ -28,21 +27,9 @@ import type {
   TempReliefSmallTiersResponse,
   TempReliefSummary,
 } from '@/types/tempRelief'
-import {
-  createPrintJob,
-  listDocumentTemplates,
-  type CreatedPrintJob,
-  type DocumentTemplate,
-  type PrintJobMode,
-} from './archivePrint'
 import { apiHttp } from './http'
 
-export type { CreatedPrintJob, DocumentTemplate, PrintJobMode }
-
 const BASE = '/social-assistance/temp-relief'
-
-/** 临时救助推送打印的业务类型键，与后端 PrintBusinessTypes.TempRelief 一致。 */
-export const TEMP_RELIEF_PRINT_BUSINESS_TYPE = 'TempRelief'
 
 export interface ListTempReliefParams {
   page?: number
@@ -102,13 +89,6 @@ export function getTempReliefSummary(): Promise<TempReliefSummary> {
 export function getTempReliefApplication(id: number | string): Promise<TempReliefDetail> {
   return apiHttp
     .get<TempReliefDetail>(`${BASE}/${encodeURIComponent(String(id))}`)
-    .then((response) => response.data)
-}
-
-/** 打印预览数据（模板 FieldKeys + 成员行 + 打印分类）。 */
-export function getTempReliefPrintData(id: number | string): Promise<TempReliefPrintDataResponse> {
-  return apiHttp
-    .get<TempReliefPrintDataResponse>(`${BASE}/${encodeURIComponent(String(id))}/print-data`)
     .then((response) => response.data)
 }
 
@@ -400,39 +380,4 @@ export function recognizeTempReliefIdCard(
       params: { category: options.category ?? 'ID_CARD' },
     })
     .then((response) => response.data)
-}
-
-// ── 推送打印（复用统一 /print/jobs） ────────────────────────────────────
-
-/** 临时救助可用打印模板（按业务域 TempRelief 筛选）。 */
-export function listTempReliefPrintTemplates(): Promise<DocumentTemplate[]> {
-  return listDocumentTemplates(TEMP_RELIEF_PRINT_BUSINESS_TYPE)
-}
-
-export interface CreateTempReliefPrintJobInput {
-  /** 临时救助申请 id。 */
-  applicationId: number
-  templateId: number
-  templateName?: string
-  /** 打印机绑定 id；打印模式必填，预览模式可省略。 */
-  bindingId?: number | null
-  mode?: PrintJobMode
-  copies?: number
-  isDuplex?: boolean
-}
-
-/** 推送临时救助打印 / 补打任务（预览 / 打印共用同一份数据快照）。 */
-export function createTempReliefPrintJob(
-  input: CreateTempReliefPrintJobInput,
-): Promise<CreatedPrintJob> {
-  return createPrintJob({
-    businessType: TEMP_RELIEF_PRINT_BUSINESS_TYPE,
-    businessId: input.applicationId,
-    templateId: input.templateId,
-    templateName: input.templateName,
-    bindingId: input.bindingId ?? undefined,
-    copies: Math.min(99, Math.max(1, input.copies ?? 1)),
-    isDuplex: input.isDuplex ?? false,
-    mode: input.mode ?? 'print',
-  })
 }

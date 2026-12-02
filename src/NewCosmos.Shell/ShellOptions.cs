@@ -35,6 +35,12 @@ public sealed class ShellOptions
     public string UpdateManifestUrl { get; set; } = DefaultUpdateManifestUrl;
 
     /// <summary>
+    /// 启动时是否自动检查更新（静默拉清单，仅发现新版本才弹窗询问）。
+    /// false = 只能从托盘菜单「检查更新」手动触发。
+    /// </summary>
+    public bool CheckOnStartup { get; set; } = true;
+
+    /// <summary>
     /// 可选：显式指定 NewCosmos.Agent.exe 路径。
     /// 空 = 依次查找注册表自启项、%LOCALAPPDATA%\Programs\NewCosmos Agent、壳目录及 Agent 子目录。
     /// </summary>

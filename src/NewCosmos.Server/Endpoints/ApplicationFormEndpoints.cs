@@ -8,6 +8,7 @@ using NewCosmos.Server.Services;
 using NewCosmos.Services.Database;
 using NewCosmos.Services.Domain.Reporting;
 using NewCosmos.Services.Domain.SocialAssistance;
+using NewCosmos.Services.Domain.UserManagement;
 using NewCosmos.Services.UserManagement;
 
 namespace NewCosmos.Server.Endpoints;
@@ -263,12 +264,19 @@ public static class ApplicationFormEndpoints
     }
 
     /// <summary>
-    /// 供养机构选项（Step5）。当前 Web 端尚无机构数据源（旧库 nc_biz_support_institutions 已不存在），
-    /// 按约定返回空数组，前端显示“暂无机构”，不硬编码任何机构数据。
+    /// 供养机构选项（Step5）。数据源 = 机构管理页勾了「特困供养机构」的机构
+    /// （<c>nc_sys_organizations.is_special_care_institution</c>）；旧表
+    /// <c>nc_biz_support_institutions</c> 已废弃，原实现恒返回空数组 → 集中供养时下拉永远为空。
+    /// <para>
+    /// 不做数据范围过滤：这是「把人送到哪家机构」的参照名录，跨乡镇/区县机构同样可选；
+    /// 仍要求 INCOME_VIEW 权限，且只回名称/地址/电话（费用与床位机构管理不维护，按 0 返回，
+    /// 前端只消费 id/name/address/phone）。
+    /// </para>
     /// </summary>
     private static async Task<IResult> GetSupportInstitutionsAsync(
         HttpContext context,
         INewPermissionService permissions,
+        IOrganizationService organizations,
         CancellationToken ct)
     {
         var denied = await EndpointSecurity.RequirePermissionAsync(
@@ -278,7 +286,20 @@ public static class ApplicationFormEndpoints
             return denied;
         }
 
-        return Results.Json(Array.Empty<ApplicationSupportInstitutionDto>());
+        var result = await organizations.GetSpecialCareInstitutionsAsync(ct);
+        if (result.IsFailure)
+        {
+            return MapResult(context, result);
+        }
+
+        var items = (result.Value ?? [])
+            .Select(org => new ApplicationSupportInstitutionDto(
+                org.Id, org.Name, org.Address, org.Phone,
+                BedFee: 0m, CareFee: 0m, TotalFee: 0m,
+                Capacity: 0, CurrentOccupancy: 0))
+            .ToList();
+
+        return Results.Json(items);
     }
 
     /// <summary>

@@ -27,7 +27,6 @@ import type {
   TempReliefStatus,
   TempReliefSummary,
 } from '@/types/tempRelief'
-import TempReliefPrintDialog from './TempReliefPrintDialog.vue'
 
 type PopulationFilter = '' | TempReliefPopulationStatus
 type CategoryFilter = '' | 'large-county' | 'large-reserve' | 'small'
@@ -128,9 +127,6 @@ const counts = ref<{ draft: number | null; confirmed: number | null; stopped: nu
   stopped: null,
 })
 const summary = ref<TempReliefSummary | null>(null)
-
-const printVisible = ref(false)
-const printTarget = ref<TempReliefListItem | null>(null)
 
 let requestTicket = 0
 let countsTicket = 0
@@ -389,8 +385,15 @@ function openPhotos(row: TempReliefListItem): void {
 }
 
 function openReprint(row: TempReliefListItem): void {
-  printTarget.value = row
-  printVisible.value = true
+  // 复用统一档案输出页：支持多模板勾选和批量打印，不再走单模板弹窗。
+  void router.push({
+    name: 'archive-output',
+    query: {
+      businessType: 'TempRelief',
+      businessId: String(row.id),
+      returnTo: '/social-assistance/temp-relief',
+    },
+  })
 }
 
 function isDialogCancel(error: unknown): boolean {
@@ -824,15 +827,6 @@ onMounted(() => {
         </div>
       </template>
     </NcCard>
-
-    <TempReliefPrintDialog
-      v-model="printVisible"
-      :application-id="printTarget?.id ?? null"
-      :application-no="printTarget?.applicationNo ?? ''"
-      :applicant-name="printTarget?.applicantName ?? ''"
-      :relief-type="printTarget?.reliefType"
-      mode="reprint"
-    />
   </div>
 </template>
 

@@ -531,14 +531,21 @@ public sealed class AssetMonthlyReportExportService(
             return "全部月份";
         }
 
-        if (request.WeekStart is { } weekStart)
+        if (request.WeekStart is { } weekStart && request.WeekEnd is { } weekEnd)
         {
-            return $"{ISOWeek.GetYear(weekStart)}年第{ISOWeek.GetWeekOfYear(weekStart)}周";
+            // 整周（周一~周日）沿用“年第X周”文案；自定义区间显示日期范围。
+            return IsWholeWeek(weekStart, weekEnd)
+                ? $"{ISOWeek.GetYear(weekStart)}年第{ISOWeek.GetWeekOfYear(weekStart)}周"
+                : $"{weekStart:yyyy-MM-dd}~{weekEnd:yyyy-MM-dd}";
         }
 
         var year = request.Year ?? DateTime.Now.Year;
         return request.Month is { } month ? $"{year}年{month}月" : $"{year}年";
     }
+
+    /// <summary>起止是否恰为一个自然周（周一 ~ 周日）。</summary>
+    private static bool IsWholeWeek(DateTime start, DateTime end)
+        => start.DayOfWeek == DayOfWeek.Monday && end.Date == start.Date.AddDays(6);
 
     private static string DescribeReportLabel(string? status)
         => status?.Trim() switch
@@ -640,12 +647,10 @@ public sealed class AssetMonthlyReportExportService(
         {
             var start = weekStart.Date;
             var end = weekEnd.Date;
-            var weekYear = ISOWeek.GetYear(start);
-            var weekNumber = ISOWeek.GetWeekOfYear(start);
-            return new MonthlyReportPeriodRange(
-                start,
-                end.AddDays(1),
-                $"核对周报表_{weekYear}年第{weekNumber}周.xlsx");
+            var fileName = IsWholeWeek(start, end)
+                ? $"核对周报表_{ISOWeek.GetYear(start)}年第{ISOWeek.GetWeekOfYear(start)}周.xlsx"
+                : $"核对报表_{start:yyyyMMdd}-{end:yyyyMMdd}.xlsx";
+            return new MonthlyReportPeriodRange(start, end.AddDays(1), fileName);
         }
 
         var year = request.Year ?? DateTime.Now.Year;

@@ -165,15 +165,10 @@ public sealed class AssetMonthlyReportPrintService(
             return null;
         }
 
-        if (request.WeekStart is { } weekStart)
-        {
-            return long.Parse(
-                $"{ISOWeek.GetYear(weekStart)}{ISOWeek.GetWeekOfYear(weekStart):D2}",
-                CultureInfo.InvariantCulture);
-        }
-
-        var year = request.Year ?? DateTime.Now.Year;
-        var month = request.Month ?? DateTime.Now.Month;
+        // 周报/自定义区间与月报统一按所选年月编码（yyyyMM），
+        // 避免旧的 yyyyWW 被按 6 位年月解析成“2026年47月”。
+        var year = request.Year ?? request.WeekStart?.Year ?? DateTime.Now.Year;
+        var month = request.Month ?? request.WeekStart?.Month ?? DateTime.Now.Month;
         return long.Parse($"{year}{month:D2}", CultureInfo.InvariantCulture);
     }
 }

@@ -9,7 +9,9 @@ namespace NewCosmos.Server.Endpoints;
 /// <summary>
 /// 档案制作中心 + 档案输出接口。
 /// <para>
-/// 读 <c>ARCHIVE_VIEW</c>；生成任务 / 完成归档 <c>ARCHIVE_MANAGE</c>
+/// 读 <c>ARCHIVE_VIEW</c>；生成任务 / 完成归档 <c>ARCHIVE_MANAGE</c>。
+/// 临时救助（TempRelief）复用本入口时改走 <c>TEMP_VIEW</c>（查看/打印）和
+/// <c>TEMP_EDIT</c>（完成归档），避免要求临时救助账号额外具备档案管理权限。
 /// （打印任务按业务类型的 <c>PRINT_*</c> 权限在本期放宽为 <c>ARCHIVE_MANAGE</c>，
 /// 由档案输出统一入口承担，避免同一操作要求两套权限）。
 /// </para>
@@ -49,7 +51,7 @@ public static class ArchiveOutputEndpoints
         string? title)
     {
         var denied = await EndpointSecurity.RequirePermissionAsync(
-            context, permissions, PermissionCodes.ARCHIVE_VIEW, ct);
+            context, permissions, ResolveReadPermission(businessType), ct);
         if (denied is not null)
         {
             return denied;
@@ -95,7 +97,7 @@ public static class ArchiveOutputEndpoints
         string? operationOverride)
     {
         var denied = await EndpointSecurity.RequirePermissionAsync(
-            context, permissions, PermissionCodes.ARCHIVE_VIEW, ct);
+            context, permissions, ResolveReadPermission(businessType), ct);
         if (denied is not null)
         {
             return denied;
@@ -130,8 +132,18 @@ public static class ArchiveOutputEndpoints
         ArchiveProductionDataService production,
         CancellationToken ct)
     {
+        if (request is null)
+        {
+            return InvalidRequest(context, "请求体不能为空");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.BusinessType))
+        {
+            return InvalidRequest(context, "businessType 不能为空");
+        }
+
         var denied = await EndpointSecurity.RequirePermissionAsync(
-            context, permissions, PermissionCodes.ARCHIVE_MANAGE, ct);
+            context, permissions, ResolvePrintPermission(request.BusinessType), ct);
         if (denied is not null)
         {
             return denied;
@@ -140,11 +152,6 @@ public static class ArchiveOutputEndpoints
         if (context.GetCurrentUser() is not { } user)
         {
             return Unauthorized(context);
-        }
-
-        if (request is null)
-        {
-            return InvalidRequest(context, "请求体不能为空");
         }
 
         var result = await production.CreateOutputJobAsync(request, user, ct);
@@ -166,18 +173,6 @@ public static class ArchiveOutputEndpoints
         ArchiveProductionDataService production,
         CancellationToken ct)
     {
-        var denied = await EndpointSecurity.RequirePermissionAsync(
-            context, permissions, PermissionCodes.ARCHIVE_MANAGE, ct);
-        if (denied is not null)
-        {
-            return denied;
-        }
-
-        if (context.GetCurrentUser() is not { } user)
-        {
-            return Unauthorized(context);
-        }
-
         if (request is null)
         {
             return InvalidRequest(context, "请求体不能为空");
@@ -193,6 +188,18 @@ public static class ArchiveOutputEndpoints
             return InvalidRequest(context, "businessId 必须为正整数");
         }
 
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, ResolveCompletePermission(request.BusinessType), ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        if (context.GetCurrentUser() is not { } user)
+        {
+            return Unauthorized(context);
+        }
+
         var result = await production.CompleteArchiveAsync(
             request.BusinessType.Trim(), request.BusinessId.Value, user, ct);
 
@@ -202,6 +209,23 @@ public static class ArchiveOutputEndpoints
     }
 
     // ───────────────────────────── 工具 ─────────────────────────────
+
+    /// <summary>
+    /// 临时救助复用档案输出接口时沿用临时救助自身权限：
+    /// 查看/打印 TEMP_VIEW，完成归档 TEMP_EDIT；其他业务保持档案权限。
+    /// </summary>
+    private static bool IsTempRelief(string? businessType)
+        => string.Equals(
+            businessType?.Trim(), PrintBusinessTypes.TempRelief, StringComparison.OrdinalIgnoreCase);
+
+    private static string ResolveReadPermission(string? businessType)
+        => IsTempRelief(businessType) ? PermissionCodes.TEMP_VIEW : PermissionCodes.ARCHIVE_VIEW;
+
+    private static string ResolvePrintPermission(string? businessType)
+        => IsTempRelief(businessType) ? PermissionCodes.TEMP_VIEW : PermissionCodes.ARCHIVE_MANAGE;
+
+    private static string ResolveCompletePermission(string? businessType)
+        => IsTempRelief(businessType) ? PermissionCodes.TEMP_EDIT : PermissionCodes.ARCHIVE_MANAGE;
 
     private static IResult MapResult(HttpContext context, Result result)
     {

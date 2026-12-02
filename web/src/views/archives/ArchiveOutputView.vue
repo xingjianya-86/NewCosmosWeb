@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -86,6 +86,23 @@ const context = computed<OutputContext | null>(() => {
 
   return null
 })
+
+/** 临时救助复用档案输出页，但保留独立入口和返回路径。 */
+const isTempRelief = computed(
+  () =>
+    (context.value?.businessType ?? firstQuery('businessType')).toLowerCase() === 'temprelief',
+)
+
+const returnPath = computed(() => {
+  const raw = firstQuery('returnTo')
+  if (raw.startsWith('/') && !raw.startsWith('//')) return raw
+  return isTempRelief.value ? '/social-assistance/temp-relief' : ''
+})
+
+const pageTitle = computed(() => (isTempRelief.value ? '临时救助档案输出' : '档案输出'))
+const pageKicker = computed(() =>
+  isTempRelief.value ? '社会救助 / 临时救助 / 档案输出' : '档案制作中心 / 档案输出',
+)
 
 /* ───────────────────────── 制作信息（副标题/分类回退） ───────── */
 
@@ -482,9 +499,12 @@ async function completeArchive(): Promise<void> {
     })
     ElMessage.success('已完成归档，本次办理结束')
     stopPolling()
-    await router.push(
-      current.businessType === 'FamilyApplication' ? '/applications' : '/archives/query',
-    )
+    const fallback = current.businessType === 'FamilyApplication'
+      ? '/applications'
+      : isTempRelief.value
+        ? '/social-assistance/temp-relief'
+        : '/archives/query'
+    await router.push(returnPath.value || fallback)
   } catch (completeError) {
     ElMessage.error(getErrorMessage(completeError, '完成归档失败'))
   } finally {
@@ -496,6 +516,10 @@ async function completeArchive(): Promise<void> {
 
 function goBack(): void {
   stopPolling()
+  if (returnPath.value) {
+    void router.push(returnPath.value)
+    return
+  }
   if (window.history.length > 1) {
     router.back()
     return
@@ -526,6 +550,24 @@ function goPrinters(): void {
   void router.push('/printers')
 }
 
+// 同一路由内切换业务记录时组件不会重新挂载，需要手动重置页面状态。
+watch(
+  () => `${context.value?.businessType ?? ''}:${context.value?.businessId ?? 0}`,
+  () => {
+    stopPolling()
+    currentJob.value = null
+    jobError.value = ''
+    templatesInitialized = false
+    templates.value = []
+    selectedTemplateIds.value = []
+    previewTemplateId.value = null
+    templatesError.value = ''
+    info.value = null
+    void loadInfo()
+    void loadTemplates()
+  },
+)
+
 onMounted(() => {
   void loadInfo()
   void loadTemplates()
@@ -540,9 +582,9 @@ onBeforeUnmount(() => {
 <template>
   <div class="nc-page archive-output">
     <NcPageHeader
-      title="档案输出"
+      :title="pageTitle"
       :description="subtitle"
-      kicker="救助档案管理 / 档案输出"
+      :kicker="pageKicker"
     >
       <template #actions>
         <el-button :icon="Refresh" :loading="templatesLoading" @click="refreshAll">刷新</el-button>
@@ -559,8 +601,17 @@ onBeforeUnmount(() => {
           档案输出需要 businessType + businessId 参数，或兼容的 applicationId 参数。
         </p>
         <div class="empty-state__actions">
-          <el-button type="primary" @click="goProduction">返回档案制作中心</el-button>
-          <el-button @click="goArchiveQuery">档案查询</el-button>
+          <el-button
+            v-if="isTempRelief"
+            type="primary"
+            @click="router.push('/social-assistance/temp-relief')"
+          >
+            返回临时救助列表
+          </el-button>
+          <template v-else>
+            <el-button type="primary" @click="goProduction">返回档案制作中心</el-button>
+            <el-button @click="goArchiveQuery">档案查询</el-button>
+          </template>
         </div>
       </div>
     </NcCard>

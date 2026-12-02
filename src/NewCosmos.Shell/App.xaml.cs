@@ -55,6 +55,13 @@ public partial class App : System.Windows.Application
         MainWindow = _window;
         _tray = new ShellTray(this, Agent, updates);
         _window.Show();
+
+        // 启动静默检查更新：只有发现新版本才弹窗询问（已是最新/断网一律静默，不打断启动）。
+        // 不 await——检查在后台跑，窗口照常加载；UpdateService.IsBusy 防重入。
+        if (Options.CheckOnStartup)
+        {
+            _ = updates.CheckOnStartupAsync(_window);
+        }
     }
 
     /// <summary>显示/还原主窗口（托盘双击、单实例唤醒、菜单项共用）。</summary>

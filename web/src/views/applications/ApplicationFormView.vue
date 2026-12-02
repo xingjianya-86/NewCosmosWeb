@@ -498,7 +498,11 @@ async function persist(options: { updateRoute?: boolean } = {}): Promise<Persist
   // 变更入口模式：名册结构变化 → 接管为家庭成员变更（对齐桌面 TryTakeOverMemberChangeAsync，
   // 桌面在 ExecuteSaveAsync L503 于普通保存前调用）。二次确认/调用/新档落单/导航全在此完成；
   // 用户取消则抛 MemberChangeCancelledError 中止本次保存（不写任何数据）。
-  if (isChangeEntryRequest.value && !creating) {
+  // 仅已进入保障（Approved/Completed）的档案才接管：草稿/异地协助没有旧档案可停
+  //（状态机禁止 Draft→Stopped），成员增减属于普通编辑——与服务端守卫（草稿不接管）
+  // 及桌面 MemberChangeTakeoverPolicy 三侧同口径。
+  const inForceStatus = form.value.status === 'Approved' || form.value.status === 'Completed'
+  if (isChangeEntryRequest.value && !creating && inForceStatus) {
     const structural = detectRosterStructuralChange(payload)
     if (structural) {
       await executeMemberChangeTakeover(structural)
@@ -1509,6 +1513,15 @@ onMounted(() => {
             :form="form"
             :busy="saving || classifying || submitting || isPlainReadonly"
             :date-locked="completionRequired"
+          />
+          <!-- 异地协助：不走分类认定，隐藏判定入口，出口是底部「办结」（与桌面 Step5 提示同口径） -->
+          <el-alert
+            v-else-if="isRemoteAssistance"
+            type="warning"
+            :closable="false"
+            show-icon
+            title="异地协助不走分类认定"
+            description="请填写基本信息与入户调查，完成后点击底部「办结」。"
           />
           <Step5Classification
             v-else

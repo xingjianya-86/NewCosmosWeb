@@ -3,7 +3,7 @@
  *
  * 后端端点：GET /api/asset-verification/monthly/export
  * - 月报传 year + month（后端按 A 线核查周期 [上月11日, 本月11日) 过滤）；
- * - 周报传 weekStart + weekEnd（结束日含当天）；
+ * - 周报传 weekStart + weekEnd（自选起止日期，结束日含当天，允许跨月）；
  * - 全局导出传 allMonths=true（不限月份）；
  * - status 为空表示全部状态，onlyCurrent=true 表示不展开整户。
  */
@@ -22,13 +22,13 @@ export interface MonthlyReportPeriod {
   mode: MonthlyReportPeriodMode
   year: number
   month: number
-  /** ISO 周序号；过渡周为 0；月报模式为 null。 */
+  /** ISO 周序号；仅当所选起止恰为自然周（周一~周日）时有值，其余为 null。 */
   weekNumber: number | null
   /** 起始日（含），YYYY-MM-DD。 */
   startDate: string
   /** 结束日（含），YYYY-MM-DD。 */
   endDate: string
-  /** 展示文案：2026年11月 / 2026年第47周 / 2026年过渡周。 */
+  /** 展示文案：2026年11月 / 2026年第47周 / 2026-12-01~2026-12-15。 */
   label: string
 }
 
@@ -64,13 +64,29 @@ function pad(value: number): string {
   return String(value).padStart(2, '0')
 }
 
+/** 起止是否恰为一个自然周（周一 ~ 周日）。 */
+function isWholeWeek(startDate: string, endDate: string): boolean {
+  if (!startDate || !endDate) return false
+  const [year, month, day] = startDate.split('-').map(Number)
+  const start = new Date(year, month - 1, day)
+  const end = new Date(year, month - 1, day + 6)
+  const endIso = `${end.getFullYear()}-${pad(end.getMonth() + 1)}-${pad(end.getDate())}`
+  return start.getDay() === 1 && endIso === endDate
+}
+
 function defaultFileName(request: MonthlyReportExportRequest): string {
   if (request.scope === 'all') return '核对月报表_全部月份.xlsx'
 
   const { period } = request
   if (period.mode === 'weekly') {
-    const label = period.label.replace(/[\\/:*?"<>|]/g, '_')
-    return `核对周报表_${label}.xlsx`
+    if (isWholeWeek(period.startDate, period.endDate)) {
+      const label = period.label.replace(/[\\/:*?"<>|]/g, '_')
+      return `核对周报表_${label}.xlsx`
+    }
+
+    const start = period.startDate.replace(/-/g, '')
+    const end = period.endDate.replace(/-/g, '')
+    return `核对报表_${start}-${end}.xlsx`
   }
 
   return `核对月报表_${period.year}-${pad(period.month)}.xlsx`

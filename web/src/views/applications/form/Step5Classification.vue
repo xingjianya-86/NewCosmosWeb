@@ -321,7 +321,7 @@ const institutionDetailText = computed(() => {
     .join(' · ')
 })
 
-/** 机构数据源：服务端暂无机构表/服务时返回空数组，前端显示“暂无机构”，不硬编码。 */
+/** 机构数据源：机构管理页勾选「特困供养机构」的机构；加载失败保持空列表并显示“暂无机构”，不硬编码。 */
 async function loadSupportInstitutions(): Promise<void> {
   if (institutionsLoaded.value) return
   try {
