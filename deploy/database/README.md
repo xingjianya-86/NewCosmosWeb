@@ -38,7 +38,7 @@
 | 013 | `013_web_migrations_registry.sql` | 建 Web 侧迁移登记表 `nc_sys_web_migrations` 并回填 001~013 |
 | 014 | `014_cleanup_orphan_drafts.sql` | 清理重复建档留下的 5 条软删草稿（备份 `nc_sys_impdraft_apps/members_bak_20261129`；含文件末尾自登记） |
 | 015 | `015_dict_key_display_cleanup.sql` | 字典词表残留清洗：`relationship_to_head` 中文残留 37 行 → `FamilyRelationships.item_key`、`gender` 的 `Male/Female` 裸码 → 男/女、临时救助 `hukou_type` `Rural/Urban` → 农村/城镇（备份 `nc_sys_dictfix_members/apps/death/temp_bak_20261129`；含文件末尾自登记；①段 `共同生活成员→Other` 属语义判断，执行前确认） |
-| 016 | `016_income_source_cleanup.sql` | 主要收入来源统一：`family_members/caregivers/guardians.main_income_source` 与 `applications.income_source` 的**词表内 5 个中文值** → `IncomeSources.item_key`（自由文本「务农/务工/养老金…」不碰，属开放词表；备份 `nc_sys_incomesrcfix_bak_20261202`（table_name+row_id 可回滚）；含文件末尾自登记；**执行前先跑文件头的复核 SELECT 补实测行数**） |
+| 016 | `016_income_source_cleanup.sql` | 主要收入来源统一：`family_members/caregivers/guardians.main_income_source` 与 `applications.income_source` 的**词表内 5 个中文值** → `IncomeSources.item_key`（自由文本「务农/务工/养老金…」不碰，属开放词表；备份 `nc_sys_incomesrcfix_bak_20261202`（table_name+row_id 可回滚）；含文件末尾自登记。**✅ 2026-12-02 已执行**：实测 0 行命中（该列本就全是 key/空）→ 20×`UPDATE 0`、备份表 0 行、登记成功，实测数已回填文件头注释） |
 
 首次部署沿用 `NC_AUTO_MIGRATE=true` 跑完上述迁移后改回 `false`
 （见仓库根 `deploy/README.md` 第 5 节第 3 步）。

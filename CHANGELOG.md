@@ -44,10 +44,13 @@
   - **开放词表**：库内历史自由文本（务农/务工/养老金…）**不归一**——由 `incomeSourceOptions()`
     兜底追加原值回显、`allow-create` 继续可编辑；`ToCore` 按列宽截断 50 字符（否则 allow-create
     手输长文本写 `varchar(50)` 直接 22001 报错）。
-  - **迁移 016**：4 列（`family_members/caregivers/guardians.main_income_source` +
+  - **迁移 016（✅ 2026-12-02 已执行）**：4 列（`family_members/caregivers/guardians.main_income_source` +
     `applications.income_source`）只把词表内 5 个中文值改成 key，自由文本不动；
     备份 `nc_sys_incomesrcfix_bak_20261202`（table_name+row_id 可回滚）、含文件末尾自登记。
-    **执行前先跑文件头的复核 SELECT 补实测行数**（015 的教训：注释里的数字必须来自实测）。
+    实测 **0 行命中**（该列本就全是桌面端写入的 key 或空）→ 20×`UPDATE 0`、备份表 0 行、
+    登记成功（`nc_sys_web_migrations` 现 16 个文件 001~016）；实测数字已回填 016 文件头注释
+    （015 的教训：注释里的数字必须来自实测）。执行用 `search_path=public`，未触碰备份 schema
+    `nc_backup_20261121_app109`。
 
 - **TODO #4 `PrintRelay` 中继任务收口**：生产库有 2 条 Rust 期打印中继（`business_type='PrintRelay'`、
   `job_kind='relay_render'`，均 Completed，最后一条 2026-11-24），Web 全仓 0 处识别。

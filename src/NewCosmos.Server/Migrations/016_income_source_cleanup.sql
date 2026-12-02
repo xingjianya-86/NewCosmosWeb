@@ -19,16 +19,25 @@
 --   nc_biz_applications.income_source         申请主表（web 表单不编辑，但 FamilyMemberService
 --                                             的 main_income_source = COALESCE(a.income_source, ...)
 --                                             会把它灌进成员行，必须一起归一）
+--   实测补充：本列**既没有词表中文、也没有自由文本**（务农/务工/养老金 0 行），
+--   全部是桌面端写入的 key 或空——web 端此前基本没往这一列写过值。
 --
--- 执行前复核（**未预填行数：起草本迁移时未连库，执行人先跑一遍并把实测数补进本注释**
--- （015 的教训：审计报的「37 行残留」实测为 0，注释里的数字必须来自实测））：
---   SELECT main_income_source, count(*) FROM nc_biz_family_members
---    GROUP BY 1 ORDER BY 2 DESC;
---   SELECT main_income_source, count(*) FROM nc_biz_caregivers  GROUP BY 1 ORDER BY 2 DESC;
---   SELECT main_income_source, count(*) FROM nc_biz_guardians   GROUP BY 1 ORDER BY 2 DESC;
---   SELECT income_source,          count(*) FROM nc_biz_applications GROUP BY 1 ORDER BY 2 DESC;
---   -- 下方 UPDATE 只会命中「工资性收入 / 经营净收入 / 财产性收入 / 转移性收入 / 其他收入」，
---   -- 其余（务农/务工/养老金…自由文本）命中 0 行是**正常**的，不是漏改。
+-- 执行前复核（**2026-12-02 已实测并执行**，库 = AGENTS.local.md 指向的 192.168.0.2:5432/new_cosmos，
+-- search_path="$user", public → 未限定名只落 public，不会碰到备份 schema nc_backup_20261121_app109）：
+--   nc_biz_family_members.main_income_source  374 行 / 非空 284 / ASCII key 214 / **词表内中文 0 行**
+--   nc_biz_caregivers.main_income_source       3 行全 key（PropertyIncome 2、SalaryIncome 1）/ 中文 0 行
+--   nc_biz_guardians.main_income_source        **词表内中文 0 行**
+--   nc_biz_applications.income_source         68 行全 NULL 或空串 / 中文 0 行
+--   → 实测结论：**本列已经全是 key（桌面端一直在写 key），没有中文残留可归一**。
+--     迁移实际效果 = 建空备份表 + 登记 016（20×UPDATE 0、4×INSERT 0、登记 INSERT 0 1，
+--     登记后 nc_sys_web_migrations 共 16 个文件 001~016，016 applied_at 2026-12-02 05:56 UTC）。
+--     备份表 nc_sys_incomesrcfix_bak_20261202 为 0 行 = 无任何需要回滚的改动。
+--   复核命令（改后仍可跑，结果应与上表一致）：
+--     SELECT main_income_source, count(*) FROM nc_biz_family_members GROUP BY 1 ORDER BY 2 DESC;
+--     SELECT main_income_source, count(*) FROM nc_biz_caregivers  GROUP BY 1 ORDER BY 2 DESC;
+--     SELECT main_income_source, count(*) FROM nc_biz_guardians   GROUP BY 1 ORDER BY 2 DESC;
+--     SELECT income_source,          count(*) FROM nc_biz_applications GROUP BY 1 ORDER BY 2 DESC;
+--   （015 的教训：注释里的数字必须来自实测——审计报的「37 行残留」实测为 0，本文件同理。）
 --
 -- 只归一词表内 5 值、不碰自由文本：本列是开放词表，「务农/务工/养老金」是经办人真实录入，
 -- 映射进 5 项里任何一项都等于丢信息；它们由 DictValueMapper 原样透传、表单下拉 allow-create
