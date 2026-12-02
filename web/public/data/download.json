@@ -1,7 +1,7 @@
 {
-    "generatedAt":  "2026-12-02T17:22:48+08:00",
+    "generatedAt":  "2026-12-02T20:04:11+08:00",
     "webVersion":  "2.3.20261206",
-    "codeVersion":  "2.2.20261203",
+    "codeVersion":  "2.3.20261206",
     "pageUrl":  "https://cosmos.sua17.cn/",
     "entries":  [
                     {
@@ -49,8 +49,8 @@
                         "terminal":  "T1",
                         "name":  "天枢 · 御座",
                         "platform":  "Windows",
-                        "version":  "2.2.20261203",
-                        "url":  "https://update.sua17.cn:20000/newcosmos/stable/NewCosmosSetup_2.2.20261203.exe",
+                        "version":  "2.3.20261206",
+                        "url":  "https://update.sua17.cn:20000/newcosmos/stable/NewCosmosSetup_2.3.20261206.exe",
                         "isDownload":  true,
                         "note":  "独立应用端 · 全功能办理 / 打印 / Office"
                     },
@@ -59,8 +59,8 @@
                         "terminal":  "T3",
                         "name":  "天玑 · 行杖",
                         "platform":  "Android",
-                        "version":  "2.2.20261203",
-                        "url":  "https://update.sua17.cn:20000/newcosmos/android/NewCosmosSetup_2.2.20261203.apk",
+                        "version":  "2.3.20261206",
+                        "url":  "https://update.sua17.cn:20000/newcosmos/android/NewCosmosSetup_2.3.20261206.apk",
                         "isDownload":  true,
                         "note":  "独立应用端 · 入户采集 / 现场录入"
                     }
