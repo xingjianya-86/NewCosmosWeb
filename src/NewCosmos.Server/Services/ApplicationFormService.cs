@@ -1856,7 +1856,7 @@ public sealed class ApplicationFormService(
                 PoliticalStatus = ToCorePoliticalStatus(dto.PoliticalStatus),
                 HealthStatus = ToCoreHealthStatus(dto.HealthStatus),
                 EmploymentStatus = ToCoreEmploymentStatus(dto.EmploymentStatus),
-                MainIncomeSource = dto.MainIncomeSource ?? string.Empty,
+                MainIncomeSource = ToCoreIncomeSource(dto.MainIncomeSource),
                 WorkUnit = dto.WorkUnit ?? string.Empty,
                 Position = dto.Position ?? string.Empty,
                 Address = dto.Address ?? string.Empty,
@@ -2118,7 +2118,9 @@ public sealed class ApplicationFormService(
                 : ToCoreEthnicity(dto.Ethnicity);
             supporter.HukouType = dto.HukouType ?? existing?.HukouType ?? string.Empty;
             supporter.WorkUnit = dto.WorkUnit ?? existing?.WorkUnit ?? string.Empty;
-            supporter.MainIncomeSource = dto.MainIncomeSource ?? existing?.MainIncomeSource ?? string.Empty;
+            supporter.MainIncomeSource = dto.MainIncomeSource is null
+                ? existing?.MainIncomeSource ?? string.Empty
+                : ToCoreIncomeSource(dto.MainIncomeSource);
 
             supporter.MaritalStatus = dto.MaritalStatus is null
                 ? existing?.MaritalStatus ?? string.Empty
@@ -2986,7 +2988,7 @@ public sealed class ApplicationFormService(
                 ToFormHealthStatus(member.HealthStatus)),
             ToFormEmploymentStatus(member.EmploymentStatus),
             member.WorkUnit ?? string.Empty,
-            member.MainIncomeSource ?? string.Empty,
+            ToFormIncomeSource(member.MainIncomeSource),
             member.AnnualIncome,
             member.MonthlyIncomeCapacity,
             member.IsHouseholdHead,
@@ -3076,7 +3078,7 @@ public sealed class ApplicationFormService(
                 ToFormHealthStatus(member.HealthStatus)),
             ToFormEmploymentStatus(member.EmploymentStatus),
             member.WorkUnit ?? string.Empty,
-            member.MainIncomeSource ?? string.Empty,
+            ToFormIncomeSource(member.MainIncomeSource),
             member.HukouProvince ?? string.Empty,
             member.HukouCity ?? string.Empty,
             member.HukouDistrict ?? string.Empty,
@@ -3139,7 +3141,7 @@ public sealed class ApplicationFormService(
             ToFormHealthStatus(supporter.HealthStatus),
             ToFormEmploymentStatus(supporter.EmploymentStatus),
             supporter.WorkUnit ?? string.Empty,
-            supporter.MainIncomeSource ?? string.Empty,
+            ToFormIncomeSource(supporter.MainIncomeSource),
             supporter.HukouProvince ?? string.Empty,
             supporter.HukouCity ?? string.Empty,
             supporter.HukouDistrict ?? string.Empty,
@@ -3223,7 +3225,7 @@ public sealed class ApplicationFormService(
             MemberCategory = MemberCategoryConstants.SHARED_LIVING,
             EmploymentStatus = ToCoreEmploymentStatus(member.EmploymentStatus),
             WorkUnit = member.WorkUnit ?? string.Empty,
-            MainIncomeSource = member.MainIncomeSource ?? string.Empty,
+            MainIncomeSource = ToCoreIncomeSource(member.MainIncomeSource),
             AnnualIncome = member.AnnualIncome ?? 0m,
             MonthlyIncomeCapacity = member.MonthlyIncomeCapacity ?? 0m,
             IsSupportAbility = true
@@ -4289,6 +4291,14 @@ public sealed class ApplicationFormService(
     private static string ToCoreEmploymentStatus(string? value)
         => DictValueMapper.ToCoreEmploymentStatus(value);
 
+    /// <summary>主要收入来源 key → 中文（开放词表，自由文本原样透传）。</summary>
+    private static string ToFormIncomeSource(string? value)
+        => DictValueMapper.ToFormIncomeSource(value);
+
+    /// <summary>主要收入来源中文 → key；自由文本保留，超列宽截断。</summary>
+    private static string ToCoreIncomeSource(string? value)
+        => DictValueMapper.ToCoreIncomeSource(value);
+
     /// <summary>家庭关系 key → 旧版中文显示值；未知英文 key 退化为“其他”，中文历史值原样保留。</summary>
     private static string ToFormRelationship(string? value)
         => DictValueMapper.ToFormRelationship(value);
@@ -4315,7 +4325,7 @@ public sealed class ApplicationFormService(
         PoliticalStatus = ToFormPoliticalStatus(source.PoliticalStatus),
         HealthStatus = ToFormHealthStatus(source.HealthStatus),
         EmploymentStatus = ToFormEmploymentStatus(source.EmploymentStatus),
-        MainIncomeSource = source.MainIncomeSource,
+        MainIncomeSource = ToFormIncomeSource(source.MainIncomeSource),
         WorkUnit = source.WorkUnit,
         Position = source.Position,
         Address = source.Address,

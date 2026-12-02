@@ -101,6 +101,61 @@ public class DictValueMapperTests
     public void 就业状况_转CoreKey(string input, string expected)
         => Assert.Equal(expected, DictValueMapper.ToCoreEmploymentStatus(input));
 
+    // ── 主要收入来源（开放词表：5 项字典词表 + 历史自由文本原样保留）──
+
+    [Theory]
+    [InlineData("SalaryIncome", "工资性收入")]
+    [InlineData("BusinessIncome", "经营净收入")]
+    [InlineData("PropertyIncome", "财产性收入")]
+    [InlineData("TransferIncome", "转移性收入")]
+    [InlineData("OtherIncome", "其他收入")]
+    [InlineData("工资性收入", "工资性收入")]
+    // 不属于 5 项词表的历史自由文本：原样透传，绝不归一（归一=丢录入信息）
+    [InlineData("务农", "务农")]
+    [InlineData("养老金", "养老金")]
+    [InlineData("  务工  ", "务工")]
+    [InlineData("", "")]
+    [InlineData(null, "")]
+    public void 收入来源_转中文(string? input, string expected)
+        => Assert.Equal(expected, DictValueMapper.ToFormIncomeSource(input));
+
+    [Theory]
+    [InlineData("工资性收入", "SalaryIncome")]
+    [InlineData("经营净收入", "BusinessIncome")]
+    [InlineData("财产性收入", "PropertyIncome")]
+    [InlineData("转移性收入", "TransferIncome")]
+    [InlineData("其他收入", "OtherIncome")]
+    // key 与自由文本都是幂等的：key 原样、中文归一、口语值保留
+    [InlineData("SalaryIncome", "SalaryIncome")]
+    [InlineData("务农", "务农")]
+    [InlineData("", "")]
+    [InlineData(null, "")]
+    public void 收入来源_转CoreKey(string? input, string expected)
+        => Assert.Equal(expected, DictValueMapper.ToCoreIncomeSource(input));
+
+    [Fact]
+    public void 收入来源_五项词表双向往返一致()
+    {
+        string[] keys = ["SalaryIncome", "BusinessIncome", "PropertyIncome", "TransferIncome", "OtherIncome"];
+        foreach (var key in keys)
+        {
+            var chinese = DictValueMapper.ToFormIncomeSource(key);
+            Assert.Equal(key, DictValueMapper.ToCoreIncomeSource(chinese));
+        }
+    }
+
+    [Fact]
+    public void 收入来源_超列宽截断到50()
+    {
+        // allow-create 手输长文本若不截断，写 varchar(50) 会直接 22001 报错。
+        var longText = new string('收', 80);
+        var saved = DictValueMapper.ToCoreIncomeSource(longText);
+        Assert.Equal(DictValueMapper.IncomeSourceMaxLength, saved.Length);
+
+        var withinLimit = new string('收', DictValueMapper.IncomeSourceMaxLength);
+        Assert.Equal(withinLimit, DictValueMapper.ToCoreIncomeSource(withinLimit));
+    }
+
     // ── 婚姻 / 文化 / 政治 ──
 
     [Theory]

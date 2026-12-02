@@ -1,5 +1,6 @@
 using NewCosmos.Agent.Models;
 using NewCosmos.Constants;
+using NewCosmos.Helpers;
 using NewCosmos.Models.Options;
 using NewCosmos.Models.Results;
 using NewCosmos.Services.Core;
@@ -58,6 +59,12 @@ public interface ITemplateJobRenderer
     /// 行数超过容量时必须拆页，否则第 N+1 行起会被静默丢弃。
     /// </summary>
     int GetIndexSlotCapacity(string? templateConfigJson);
+
+    /// <summary>
+    /// 是否「按赡养人每人一份」模板（config 的 copiesBySupporter，如赡养费承诺书）。
+    /// 命中时执行器逐人渲染再合并 PDF。
+    /// </summary>
+    bool IsCopiesBySupporter(string? templateConfigJson);
 }
 
 /// <summary>
@@ -175,6 +182,14 @@ public sealed class TemplateJobRenderer : ITemplateJobRenderer
             _ => throw new NotSupportedException($"不支持的模板类型: {fileType}")
         };
     }
+
+    /// <summary>
+    /// 是否「按赡养人每人一份」模板（config 的 copiesBySupporter，如赡养费承诺书）。
+    /// 命中时执行器要把每个赡养人行合并进 fields 后逐人渲染再合并 PDF，
+    /// 与桌面 PrintExecuteService 的按人分支同口径；判断逻辑收口到 Core TemplateConfigProbe。
+    /// </summary>
+    public bool IsCopiesBySupporter(string? templateConfigJson)
+        => TemplateConfigProbe.IsCopiesBySupporter(templateConfigJson);
 
     public int GetIndexSlotCapacity(string? templateConfigJson)
     {

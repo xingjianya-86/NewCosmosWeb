@@ -190,6 +190,13 @@ public static partial class FieldKeys
     public const string SUPPORTER_OCCUPATION = "SUPPORTER_OCCUPATION";           // 职业/就业状况（模板9/74赡养义务人）
     public const string SUPPORTER_FAMILY_SIZE = "SUPPORTER_FAMILY_SIZE";         // 赡养义务人家庭人口（模板74）
     public const string SUPPORTER_MONTHLY_INCOME = "SUPPORTER_MONTHLY_INCOME";   // 赡养义务人月收入（模板74）
+    // 模板16（经济财产声明书）赡养人索引：桌面端原以字面量拼接，此处收进常量（禁止散落魔法值）
+    public const string SUPPORTER_NATIONALITY = "SUPPORTER_NATIONALITY";         // 民族
+    public const string SUPPORTER_MARITAL = "SUPPORTER_MARITAL";                 // 婚姻状况
+    public const string SUPPORTER_HEALTH = "SUPPORTER_HEALTH";                   // 健康状况
+    public const string SUPPORTER_WORKPLACE = "SUPPORTER_WORKPLACE";             // 工作单位（与 SUPPORTER_WORK 同值，模板16 用此键）
+    // 赡养费承诺书（CopiesBySupporter 按人行）：年赡养费 + 中文大写
+    public const string ANNUAL_SUPPORT_FEE = "ANNUAL_SUPPORT_FEE";
     // 模板74（最低生活保障边缘家庭审核确认表）赡养义务人合计（专用键，避免与模板15家庭人口 FAMILY_SIZE 冲突）
     public const string SUPPORTER_TOTAL_FAMILY_SIZE = "SUPPORTER_TOTAL_FAMILY_SIZE";       // 赡养义务人家庭总人口合计
     public const string SUPPORTER_TOTAL_INCOME_MONTHLY = "SUPPORTER_TOTAL_INCOME_MONTHLY"; // 赡养义务人月收入合计

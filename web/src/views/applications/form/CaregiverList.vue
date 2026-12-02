@@ -8,6 +8,7 @@ import {
   EMPLOYMENT_STATUS_OPTIONS,
   ETHNICITY_OPTIONS,
   HEALTH_STATUS_OPTIONS,
+  INCOME_SOURCE_OPTIONS,
   MARITAL_STATUS_OPTIONS,
   POLITICAL_STATUS_OPTIONS,
   RELATION_OPTIONS,
@@ -68,6 +69,18 @@ function relationOptions(caregiver: ApplicationFormCaregiver): SelectOption[] {
   if (!current) return RELATION_OPTIONS
   if (RELATION_OPTIONS.some((item) => item.value === current)) return RELATION_OPTIONS
   return [...RELATION_OPTIONS, { label: relationDisplay(current), value: current }]
+}
+
+/**
+ * 收入来源下拉：词表见 options.INCOME_SOURCE_OPTIONS（value=字典 item_key）。
+ * 服务端 GET 已转中文、库内还有历史自由文本（务农/务工/养老金…），两者都不在 key 选项里，
+ * 统一补一个同值临时选项兜底回显（与 relationOptions 同法），allow-create 仍可继续输入。
+ */
+function incomeSourceOptions(caregiver: ApplicationFormCaregiver): SelectOption[] {
+  const current = (caregiver.mainIncomeSource ?? '').trim()
+  if (!current) return INCOME_SOURCE_OPTIONS
+  if (INCOME_SOURCE_OPTIONS.some((item) => item.value === current)) return INCOME_SOURCE_OPTIONS
+  return [...INCOME_SOURCE_OPTIONS, { label: current, value: current }]
 }
 
 /** 性别 + 年龄合并为只读展示，由身份证号自动带出。 */
@@ -368,13 +381,22 @@ function handleIdCardBlur(caregiver: ApplicationFormCaregiver): void {
 
           <label class="field">
             <span class="field__label">收入来源</span>
-            <el-input
+            <el-select
               v-model="caregiver.mainIncomeSource"
-              maxlength="60"
-              placeholder="如：务农、务工、养老金"
+              filterable
+              allow-create
+              default-first-option
               clearable
+              placeholder="请选择或输入收入来源"
               :disabled="busy"
-            />
+            >
+              <el-option
+                v-for="item in incomeSourceOptions(caregiver)"
+                :key="item.value"
+                :label="item.label"
+                :value="item.value"
+              />
+            </el-select>
           </label>
 
           <label class="field">

@@ -19,11 +19,13 @@ import {
   GENDER_OPTIONS,
   HEALTH_STATUS_OPTIONS,
   HUKOU_TYPE_OPTIONS,
+  INCOME_SOURCE_OPTIONS,
   MARITAL_STATUS_OPTIONS,
   PERSON_TYPE_OPTIONS,
   POLITICAL_STATUS_OPTIONS,
   RELATION_OPTIONS,
   SUPPORT_RELATION_OPTIONS,
+  type SelectOption,
 } from './options'
 import type {
   ApplicationFormMember,
@@ -301,6 +303,19 @@ const structuralHintTitle = computed(() =>
  * 保存时检出赡养增减同样弹「家庭成员变更」确认并停旧建新、写变更记录，三侧（桌面/服务端/前端）
  * 同口径。禁用只剩只读态（`isReadonly`），提示复用 `structuralHintTitle`。
  */
+
+// ── 主要收入来源下拉（成员 / 赡养人共用）──────────────────────────────
+// 选项词表见 options.INCOME_SOURCE_OPTIONS（value=字典 item_key）；
+// 服务端 GET 已过 DictValueMapper.ToFormIncomeSource 转中文，与 key 选项对不上，
+// 历史自由文本（务农/务工/养老金…）更是永不在词表里——两种情况都靠这里追加原值兜底，
+// 保证回显不是裸值、且 allow-create 能继续编辑（与 CaregiverList 关系字段同法）。
+function incomeSourceOptions(current?: string): SelectOption[] {
+  const value = (current ?? '').trim()
+  if (!value || INCOME_SOURCE_OPTIONS.some((item) => item.value === value)) {
+    return INCOME_SOURCE_OPTIONS
+  }
+  return [...INCOME_SOURCE_OPTIONS, { label: value, value }]
+}
 
 // ── 身体状况即时派生（残疾证号 / 疾病分类 / 重病勾选 / 年龄）────────
 // 成员与赡养人同构：程序化赋值必须函数直调，@change 只覆盖用户手选；
@@ -1132,13 +1147,22 @@ onMounted(() => {
 
               <label class="field">
                 <span class="field__label">主要收入来源</span>
-                <el-input
+                <el-select
                   v-model="member.mainIncomeSource"
-                  maxlength="60"
-                  placeholder="如：务农、务工、养老金"
+                  filterable
+                  allow-create
+                  default-first-option
                   clearable
+                  placeholder="请选择或输入主要收入来源"
                   :disabled="isReadonly"
-                />
+                >
+                  <el-option
+                    v-for="item in incomeSourceOptions(member.mainIncomeSource)"
+                    :key="item.value"
+                    :label="item.label"
+                    :value="item.value"
+                  />
+                </el-select>
               </label>
 
               <label class="field">
@@ -1589,13 +1613,22 @@ onMounted(() => {
 
               <label class="field">
                 <span class="field__label">主要收入来源</span>
-                <el-input
+                <el-select
                   v-model="supporter.mainIncomeSource"
-                  maxlength="60"
-                  placeholder="如：务农、务工、养老金"
+                  filterable
+                  allow-create
+                  default-first-option
                   clearable
+                  placeholder="请选择或输入主要收入来源"
                   :disabled="isReadonly"
-                />
+                >
+                  <el-option
+                    v-for="item in incomeSourceOptions(supporter.mainIncomeSource)"
+                    :key="item.value"
+                    :label="item.label"
+                    :value="item.value"
+                  />
+                </el-select>
               </label>
 
               <label class="field">

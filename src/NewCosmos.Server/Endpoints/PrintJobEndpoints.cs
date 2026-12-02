@@ -383,16 +383,31 @@ public static class PrintJobEndpoints
             if (!isOpenFolder && template is not null)
             {
                 var (_, extension) = ResolveFileType(template.FileType);
-                batch.Parts.Add(new PrintBatchPart
+                // CopiesBySupporter 模板按人展开成逐 part（批量渲染器只出一份，不会自己迭代，
+                // 与桌面 ArchiveOutput 把 SupporterTableData 当 tableRows 的口径对齐）；
+                // 其余模板原样单 part，文件名与份数行为不变。
+                var expandedParts = SupporterPartExpander.Expand(
+                    configJson, data.Fields, data.SupporterTableData);
+
+                foreach (var expanded in expandedParts)
                 {
-                    TemplateId = template.Id,
-                    TemplateName = template.Name,
-                    FileName = isRecovery
+                    var fileName = isRecovery
                         ? BuildRecoveryFileName(period, recoveryData!.PersonName, extension)
-                        : BuildFileName(template.Name, extension),
-                    Fields = data.Fields,
-                    TableRows = data.TableRows
-                });
+                        : BuildFileName(
+                            expanded.NameSuffix is null
+                                ? template.Name
+                                : $"{template.Name}_{expanded.NameSuffix}",
+                            extension);
+
+                    batch.Parts.Add(new PrintBatchPart
+                    {
+                        TemplateId = template.Id,
+                        TemplateName = template.Name,
+                        FileName = fileName,
+                        Fields = expanded.Fields,
+                        TableRows = expanded.NameSuffix is null ? data.TableRows : []
+                    });
+                }
             }
         }
 
@@ -413,6 +428,10 @@ public static class PrintJobEndpoints
             IsDuplex = request.IsDuplex ?? false,
             Fields = useBatch ? new Dictionary<string, string>(StringComparer.Ordinal) : data.Fields,
             TableRows = useBatch ? [] : data.TableRows,
+            // CopiesBySupporter 模板按人迭代用：批量任务在装配期已展开成逐人 part，不入队。
+            SupporterTableData = useBatch || data.SupporterTableData.Count == 0
+                ? null
+                : data.SupporterTableData,
             Images = images,
             RequestedBy = user.Id,
             RequestedByName = OperatorName(user),
@@ -858,6 +877,17 @@ public static class PrintJobEndpoints
 
         var fields = DeserializeFields(job.FieldsJson);
         var tableRows = DeserializeRows(job.TableRowsJson);
+        // CopiesBySupporter 模板（赡养费承诺书等）：用赡养人按人行替换普通表格行——
+        // 渲染方只认无后缀的 SUPPORTER_* 键，给成员行会把赡养人占位符全留空。
+        if (TemplateConfigProbe.IsCopiesBySupporter(template.ConfigJson))
+        {
+            var supporterRows = DeserializeRows(job.SupporterTableDataJson);
+            if (supporterRows.Count > 0)
+            {
+                tableRows = supporterRows;
+            }
+        }
+
         var images = DeserializeImages(job.ImagesJson);
         var (fileType, extension) = ResolveFileType(template.FileType);
         var fileName = BuildFileName(template.Name, extension);

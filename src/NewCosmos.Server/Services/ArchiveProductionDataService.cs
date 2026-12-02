@@ -731,20 +731,34 @@ public sealed partial class ArchiveProductionDataService(
 
             var isDirectory = string.Equals(
                 template.DocType, TemplateDocTypes.Directory, StringComparison.Ordinal);
-            batch.Parts.Add(new PrintBatchPart
+            var partRows = (isDirectory || TemplateDocTypes.IsCover(template.DocType))
+                ? tableRows
+                : context.TableRows
+                    .Select(row => new Dictionary<string, string>(row, StringComparer.Ordinal))
+                    .ToList();
+            var partCopies = Math.Clamp(
+                copiesByTemplateId.GetValueOrDefault(template.Id, 1) * jobCopies, 1, 99);
+
+            // CopiesBySupporter 模板按人展开成逐 part（批量渲染器一个 part 只出一份文书，
+            // 不会自己按人迭代；与桌面 ArchiveOutput 把 SupporterTableData 当 tableRows 同口径）。
+            // 其余模板原样单 part，文件名/份数/行数据行为不变。
+            var expandedParts = SupporterPartExpander.Expand(
+                template.ConfigJson, fields, context.SupporterTableData);
+
+            foreach (var expanded in expandedParts)
             {
-                TemplateId = template.Id,
-                TemplateName = template.Name,
-                FileName = BuildFileName(template.Name, extension),
-                Copies = Math.Clamp(
-                    copiesByTemplateId.GetValueOrDefault(template.Id, 1) * jobCopies, 1, 99),
-                Fields = fields,
-                TableRows = (isDirectory || TemplateDocTypes.IsCover(template.DocType))
-                    ? tableRows
-                    : context.TableRows
-                        .Select(row => new Dictionary<string, string>(row, StringComparer.Ordinal))
-                        .ToList()
-            });
+                batch.Parts.Add(new PrintBatchPart
+                {
+                    TemplateId = template.Id,
+                    TemplateName = template.Name,
+                    FileName = expanded.NameSuffix is null
+                        ? BuildFileName(template.Name, extension)
+                        : BuildFileName($"{template.Name}_{expanded.NameSuffix}", extension),
+                    Copies = partCopies,
+                    Fields = expanded.Fields,
+                    TableRows = expanded.NameSuffix is null ? partRows : []
+                });
+            }
         }
 
         var jobRequest = new PrintJobRequest
@@ -871,7 +885,8 @@ public sealed partial class ArchiveProductionDataService(
             data.ApplicantName,
             data.ApplicantIdCard,
             resolvedClassification,
-            resolvedClassification));
+            resolvedClassification,
+            data.SupporterTableData));
     }
 
     private async Task<Result<BusinessOutputContext>> BuildAssetOutputContextAsync(
@@ -1267,13 +1282,17 @@ public sealed partial class ArchiveProductionDataService(
         => string.IsNullOrWhiteSpace(user.FullName) ? user.Username : user.FullName!;
 
     /// <summary>一次输出任务装配完成后的业务主字段快照。</summary>
+    /// <param name="SupporterTableData">
+    /// 赡养抚养扶养人按人行（CopiesBySupporter 模板展开用；其余业务为 null/空）。
+    /// </param>
     private sealed record BusinessOutputContext(
         Dictionary<string, string> Fields,
         List<Dictionary<string, string>> TableRows,
         string ApplicantName,
         string ApplicantIdCard,
         string Classification,
-        string Category);
+        string Category,
+        List<Dictionary<string, string>>? SupporterTableData = null);
 }
 
 #region 档案制作 / 输出契约

@@ -9,8 +9,8 @@ namespace NewCosmos.Helpers;
 /// 展示（表单、文书、报表）统一为 <c>item_value</c>（中文）。
 /// </para>
 /// <para>
-/// 覆盖字段：身体状况、残疾类型/等级、就业状况、婚姻状况、文化程度、政治面貌、民族、
-/// 家庭关系、性别、户口性质、申请原因。
+/// 覆盖字段：身体状况、残疾类型/等级、就业状况、主要收入来源、婚姻状况、文化程度、政治面貌、
+/// 民族、家庭关系、性别、户口性质、申请原因。
 /// </para>
 /// <para>
 /// 通用规则：
@@ -147,6 +147,45 @@ public static class DictValueMapper
         "Other" or "其他" => "Other",
         var other => other ?? string.Empty
     };
+
+    // ── 主要收入来源 ──────────────────────────────────────────────────────────
+    // 词表权威 = nc_dict_items 分类 IncomeSources（桌面端种子 income_source.yaml，项 31001-31005）。
+    // 与就业状况不同，本列是**开放词表**：库内还有大量历史自由文本（务农/务工/养老金…），
+    // 它们不属于 5 项词表，必须原样透传（表单下拉 allow-create 兜底回显），
+    // 绝不强行归一——归一等于丢掉经办人真实录入的信息。
+    // 列宽：nc_biz_family_members.main_income_source varchar(50)，超长由 ToCore 截断，
+    // 否则 allow-create 手输长文本会直接被 Postgres 拒绝（22001）。
+
+    /// <summary>收入来源 key → 中文；未知值（自由文本/未转换历史值）原样返回。</summary>
+    public static string ToFormIncomeSource(string? value) => value?.Trim() switch
+    {
+        "SalaryIncome" or "工资性收入" => "工资性收入",
+        "BusinessIncome" or "经营净收入" => "经营净收入",
+        "PropertyIncome" or "财产性收入" => "财产性收入",
+        "TransferIncome" or "转移性收入" => "转移性收入",
+        "OtherIncome" or "其他收入" => "其他收入",
+        var other => other ?? string.Empty
+    };
+
+    /// <summary>中文收入来源 → key；自由文本原样保留，仅按列宽截断到 50 字符。</summary>
+    public static string ToCoreIncomeSource(string? value)
+    {
+        var text = value?.Trim() ?? string.Empty;
+        var mapped = text switch
+        {
+            "SalaryIncome" or "工资性收入" => "SalaryIncome",
+            "BusinessIncome" or "经营净收入" => "BusinessIncome",
+            "PropertyIncome" or "财产性收入" => "PropertyIncome",
+            "TransferIncome" or "转移性收入" => "TransferIncome",
+            "OtherIncome" or "其他收入" => "OtherIncome",
+            _ => text
+        };
+
+        return mapped.Length > IncomeSourceMaxLength ? mapped[..IncomeSourceMaxLength] : mapped;
+    }
+
+    /// <summary>主要收入来源列宽（family_members/caregivers/guardians 三表取最小值 50）。</summary>
+    public const int IncomeSourceMaxLength = 50;
 
     // ── 婚姻状况 ────────────────────────────────────────────────────────────
 

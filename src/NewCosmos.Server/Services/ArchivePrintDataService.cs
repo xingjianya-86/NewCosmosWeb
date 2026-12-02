@@ -181,8 +181,130 @@ public sealed class ArchivePrintDataService(ApplicationFormService forms, IDatab
             }
         }
 
+        // ── 赡养抚养扶养人：模板9/16/74 索引槽 + 赡养费承诺书按人行 ──
+        BuildSupporterPrintData(data, form.Supporters, form.Members);
+
         return Result.Success(data);
     }
+
+    /// <summary>索引槽上限：桌面端同为前 6 名（ArchiveProductionViewModel i &lt; 6）。</summary>
+    private const int MaxSupporterIndexSlots = 6;
+
+    /// <summary>
+    /// 赡养抚养扶养人打印数据，两套产出逐项对齐桌面 <c>ArchiveProductionViewModel</c>：
+    /// <list type="bullet">
+    /// <item>索引槽 <c>SUPPORTER_*_{1..6}</c>（索引 1464-1517）：模板9 子女收入调查表 / 模板16 经济财产声明书 /
+    /// 模板74 低收入审核确认表；平铺在 Fields 里，单模板、批量、预览三条路径都能取到；</item>
+    /// <item>按人行 <see cref="ArchivePrintData.SupporterTableData"/>（索引 1599-1636，无后缀键）：
+    /// 赡养费承诺书等 CopiesBySupporter 模板逐人各出一份。</item>
+    /// </list>
+    /// 字典列出口统一过 DictValueMapper 转中文（与桌面 DictCacheService.GetValue 同口径），
+    /// 含主要收入来源 ToFormIncomeSource。
+    /// </summary>
+    private static void BuildSupporterPrintData(
+        ArchivePrintData data,
+        IReadOnlyList<ApplicationFormSupporterDto>? supporters,
+        IReadOnlyList<ApplicationFormMemberDto>? members)
+    {
+        if (supporters is not { Count: > 0 })
+        {
+            return;
+        }
+
+        // 按人行的配偶信息：非户主且关系=配偶（与桌面同口径）
+        var spouse = members?.FirstOrDefault(m =>
+            !m.IsHouseholdHead
+            && string.Equals(DictValueMapper.ToCoreRelationship(m.Relation), "Spouse", StringComparison.Ordinal));
+
+        var spouseInfo = string.Empty;
+        if (spouse is not null)
+        {
+            var spouseGender = FirstNonEmpty(
+                AddressResolver.ExtractGenderFromIdCard(spouse.IdCard),
+                DictValueMapper.ToFormGender(spouse.Gender)) ?? string.Empty;
+            var spouseAge = FirstNonEmpty(
+                AddressResolver.ExtractAgeFromIdCard(spouse.IdCard),
+                spouse.Age?.ToString(CultureInfo.InvariantCulture)) ?? string.Empty;
+            var spouseRelation = DictValueMapper.ToFormRelationship(spouse.Relation);
+            spouseInfo = $"{spouse.Name} {spouseGender} {spouseAge}岁 {spouseRelation}".Trim();
+        }
+
+        // ── 索引槽：前 6 名，键带 _{n} 后缀 ──
+        var fields = data.Fields;
+        for (var i = 0; i < supporters.Count && i < MaxSupporterIndexSlots; i++)
+        {
+            var s = supporters[i];
+            var suffix = (i + 1).ToString(CultureInfo.InvariantCulture);
+
+            PutIndex(fields, FieldKeys.SUPPORTER_NAME, suffix, s.Name);
+            PutIndex(fields, FieldKeys.SUPPORTER_GENDER, suffix, DictValueMapper.ToFormGender(s.Gender));
+            PutIndex(fields, FieldKeys.SUPPORTER_AGE, suffix, s.Age?.ToString(CultureInfo.InvariantCulture));
+            PutIndex(fields, FieldKeys.SUPPORTER_RELATION, suffix, DictValueMapper.ToFormRelationship(s.Relation));
+            PutIndex(fields, FieldKeys.SUPPORTER_AMOUNT, suffix, FormatAmount(s.AnnualSupportFee));
+            PutIndex(fields, FieldKeys.SUPPORTER_ABILITY, suffix, s.IsSupportAbility ? "有" : "无");
+            PutIndex(fields, FieldKeys.SUPPORTER_WORK, suffix, s.WorkUnit);
+            PutIndex(fields, FieldKeys.SUPPORTER_WORKPLACE, suffix, s.WorkUnit);
+            // 模板9 子女收入调查表：主要收入来源 + 收入情况
+            PutIndex(fields, FieldKeys.SUPPORTER_INCOME_SOURCE, suffix,
+                DictValueMapper.ToFormIncomeSource(s.MainIncomeSource));
+            PutIndex(fields, FieldKeys.SUPPORTER_INCOME, suffix, PositiveAmount(s.MonthlyIncomeCapacity));
+            // 模板74 赡养义务人
+            PutIndex(fields, FieldKeys.SUPPORTER_FAMILY_SIZE, suffix,
+                (s.SupporterFamilySize is > 0 ? s.SupporterFamilySize : 1)?.ToString(CultureInfo.InvariantCulture));
+            PutIndex(fields, FieldKeys.SUPPORTER_OCCUPATION, suffix,
+                DictValueMapper.ToFormEmploymentStatus(s.EmploymentStatus));
+            PutIndex(fields, FieldKeys.SUPPORTER_MONTHLY_INCOME, suffix, PositiveAmount(s.MonthlyIncomeCapacity));
+            // 模板16 经济财产声明书
+            PutIndex(fields, FieldKeys.SUPPORTER_NATIONALITY, suffix, DictValueMapper.ToFormEthnicity(s.Ethnicity));
+            PutIndex(fields, FieldKeys.SUPPORTER_MARITAL, suffix, DictValueMapper.ToFormMaritalStatus(s.MaritalStatus));
+            PutIndex(fields, FieldKeys.SUPPORTER_HEALTH, suffix, DictValueMapper.ToFormHealthStatus(s.HealthStatus));
+            PutIndex(fields, FieldKeys.SUPPORTER_ID_CARD, suffix, s.IdCard);
+            PutIndex(fields, FieldKeys.SUPPORTER_PHONE, suffix, s.Phone);
+        }
+
+        // ── 合计（模板74）：取全部赡养人，不受 6 槽上限影响 ──
+        var totalFamilySize = supporters.Sum(s => s.SupporterFamilySize is > 0 ? s.SupporterFamilySize!.Value : 1);
+        var totalMonthlyIncome = supporters.Sum(s => s.MonthlyIncomeCapacity ?? 0m);
+        Put(data.Fields, FieldKeys.SUPPORTER_TOTAL_FAMILY_SIZE,
+            totalFamilySize.ToString(CultureInfo.InvariantCulture));
+        Put(data.Fields, FieldKeys.SUPPORTER_TOTAL_INCOME_MONTHLY, FormatAmount(totalMonthlyIncome));
+        Put(data.Fields, FieldKeys.SUPPORTER_PER_CAPITA_INCOME_MONTHLY,
+            totalFamilySize > 0
+                ? FormatAmount(totalMonthlyIncome / totalFamilySize)
+                : "0.00");
+
+        // ── 按人行：无后缀键，供 CopiesBySupporter 模板逐人渲染 ──
+        foreach (var s in supporters)
+        {
+            var supporterInfo =
+                $"{s.Name} {DictValueMapper.ToFormGender(s.Gender)} {s.Age ?? 0}岁 {DictValueMapper.ToFormRelationship(s.Relation)}";
+
+            var row = new Dictionary<string, string>(StringComparer.Ordinal);
+            Put(row, FieldKeys.SUPPORTER_NAME, s.Name);
+            Put(row, FieldKeys.SUPPORTER_GENDER, DictValueMapper.ToFormGender(s.Gender));
+            Put(row, FieldKeys.SUPPORTER_AGE, s.Age?.ToString(CultureInfo.InvariantCulture));
+            Put(row, FieldKeys.SUPPORTER_RELATION, DictValueMapper.ToFormRelationship(s.Relation));
+            Put(row, FieldKeys.SUPPORTER_INFO, supporterInfo);
+            Put(row, FieldKeys.SPOUSE_INFO, spouseInfo);
+            Put(row, FieldKeys.SUPPORT_FEE, PositiveAmount(s.MonthlySupportFee));
+            Put(row, FieldKeys.SUPPORT_FEE_CHINESE,
+                s.MonthlySupportFee is > 0 ? ChineseAmountHelper.ToChinese(s.MonthlySupportFee.Value) : null);
+            Put(row, FieldKeys.ANNUAL_SUPPORT_FEE, PositiveAmount(s.AnnualSupportFee));
+
+            if (row.Count > 0)
+            {
+                data.SupporterTableData.Add(row);
+            }
+        }
+    }
+
+    /// <summary>写索引槽 <c>{baseKey}_{suffix}</c>；空值跳过（缺槽由模板 config 的 defaultValue 兜底）。</summary>
+    private static void PutIndex(Dictionary<string, string> fields, string baseKey, string suffix, string? value)
+        => Put(fields, $"{baseKey}_{suffix}", value);
+
+    /// <summary>金额 &gt; 0 才输出，否则返回 null（与桌面 <c>v &gt; 0 ? FormatDecimal(v) : ""</c> 同口径）。</summary>
+    private static string? PositiveAmount(decimal? value)
+        => value is > 0 ? FormatAmount(value) : null;
 
     /// <summary>
     /// 照片下发：只取模板 config_json 中确实声明了 <c>PHOTO_*</c> 占位符的字段，
@@ -634,6 +756,13 @@ public sealed class ArchivePrintData
     public Dictionary<string, string> Fields { get; } = new(StringComparer.Ordinal);
 
     public List<Dictionary<string, string>> TableRows { get; } = new();
+
+    /// <summary>
+    /// 赡养抚养扶养人按人行（无后缀键，一人一行）：CopiesBySupporter 模板（如赡养费承诺书）
+    /// 逐人渲染时用它替换 TableRows，与桌面 PrintNavigationData.SupporterTableData 同口径。
+    /// 无赡养人时为空列表；含 PII，只随打印任务下发，不向前端暴露。
+    /// </summary>
+    public List<Dictionary<string, string>> SupporterTableData { get; } = new();
 
     public string ApplicantName { get; set; } = string.Empty;
 

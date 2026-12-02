@@ -22,6 +22,17 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!--
+      字典种子（分类 + 字典项），与桌面端 NewCosmosCode\Resources\Seed\sys_dictionary 逐字节一致，
+      由 DictionaryService.InitializeFromSeedAsync 按逻辑名
+      NewCosmos.Resources.Seed.sys_dictionary.{categories|items}.*.yaml 读取（RootNamespace=NewCosmos，
+      缺这条 Include 会静默缺资源 → POST /system/dictionary/seed 报"资源文件未找到"）。
+      两仓同库同词表：改种子必须两边同步改。
+    -->
+    <EmbeddedResource Include="Resources\Seed\**\*.yaml" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Serilog" Version="4.4.0" />
     <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />

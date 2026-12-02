@@ -147,6 +147,23 @@ export const EMPLOYMENT_STATUS_OPTIONS: SelectOption[] = [
   { label: '其他', value: '其他' },
 ]
 
+/**
+ * 主要收入来源：与桌面端字典 `IncomeSources`（`income_source.yaml`，分类 31、项 31001-31005）
+ * 同一词表；**value = item_key（落库口径）**，label = item_value（展示口径）。
+ * 换算唯一权威在 Core `DictValueMapper.ToForm/ToCoreIncomeSource`，服务端 GET 转中文、
+ * POST 转回 key，两处注释互指，改词表必须同时改这两处。
+ *
+ * 本列是**开放词表**：库内还有历史自由文本（务农/务工/养老金…），不在选项里时由
+ * `incomeSourceOptions()` 兜底追加原值回显，配合 allow-create 继续可输，不做强制归一。
+ */
+export const INCOME_SOURCE_OPTIONS: SelectOption[] = [
+  { label: '工资性收入', value: 'SalaryIncome' },
+  { label: '经营净收入', value: 'BusinessIncome' },
+  { label: '财产性收入', value: 'PropertyIncome' },
+  { label: '转移性收入', value: 'TransferIncome' },
+  { label: '其他收入', value: 'OtherIncome' },
+]
+
 export const DISABILITY_TYPE_OPTIONS: SelectOption[] = [
   { label: '视力残疾', value: '视力' },
   { label: '听力残疾', value: '听力' },

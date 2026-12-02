@@ -114,9 +114,19 @@ public sealed partial class JobTaskExecutor : IJobTaskExecutor
         // 名册类模板用 FAMILY_MEMBER_NAME_1..N 索引槽承载一页；超过容量必须拆页，
         // 否则第 N+1 行起会被静默丢弃（旧版 PrintExecuteService 同样按槽位分页）。
         var slotCapacity = _renderer.GetIndexSlotCapacity(payload.TemplateConfigJson);
-        var chunks = slotCapacity > 0 && tableRows.Count > slotCapacity
+
+        // CopiesBySupporter 模板（赡养费承诺书等）：服务端已把赡养人按人行放进 tableRows，
+        // 这里逐人把该行合并进 fields 后各渲染一份，最后合并成一个 PDF / 逐份送打印
+        // （与桌面 PrintExecuteService 的按人分支同口径）。
+        var perPerson = tableRows.Count > 0
+                        && _renderer.IsCopiesBySupporter(payload.TemplateConfigJson);
+        var chunks = !perPerson && slotCapacity > 0 && tableRows.Count > slotCapacity
             ? ChunkRows(tableRows, slotCapacity)
             : null;
+
+        // 逐份输入：拆页 = 同一份 fields + 该页表格行；按人 = 主字段 ∪ 该赡养人行 + 无表格行。
+        // 返回 null = 单份文书，走原来的单份渲染分支。
+        var parts = BuildPartInputs(fields, tableRows, perPerson, chunks);
 
         var printerName = FirstNonEmpty(payload.PrinterName, job.PrinterName);
         var copies = payload.Copies > 0 ? payload.Copies : Math.Max(1, job.Copies);
@@ -127,11 +137,11 @@ public sealed partial class JobTaskExecutor : IJobTaskExecutor
             _logger.Info(
                 $"[JobTask] 模板就绪: No={jobNo}, Type={fileType}, Template={job.TemplateId?.ToString() ?? "-"}, " +
                 $"Fields={fields.Count}, Rows={tableRows.Count}, Images={images.Count}, " +
-                $"Pages={(chunks?.Count ?? 1)}, JobKind={(isPreview ? "Preview" : "Print")}");
+                $"Pages={(parts?.Fields.Count ?? 1)}, JobKind={(isPreview ? "Preview" : "Print")}");
 
             if (isPreview)
             {
-                if (chunks is null)
+                if (parts is null)
                 {
                     await _renderer
                         .RenderPdfAsync(
@@ -142,7 +152,7 @@ public sealed partial class JobTaskExecutor : IJobTaskExecutor
                 else
                 {
                     await RenderMergedPreviewAsync(
-                        templatePath, fileType, fields, chunks, images, payload, pdfPath, ct)
+                        templatePath, fileType, parts.Fields, parts.Rows, images, payload, pdfPath, ct)
                         .ConfigureAwait(false);
                 }
 
@@ -155,15 +165,15 @@ public sealed partial class JobTaskExecutor : IJobTaskExecutor
                 return null;
             }
 
-            if (chunks is not null)
+            if (parts is not null)
             {
-                var pageWarning = await PrintChunksAsync(
-                    templatePath, fileType, fields, chunks, images, payload,
+                var pageWarning = await PrintPartsAsync(
+                    templatePath, fileType, parts.Fields, parts.Rows, images, payload,
                     job.Id, job.TemplateName, jobNo, printerName, copies, isDuplex, ct)
                     .ConfigureAwait(false);
 
                 _logger.Info(
-                    $"[JobTask] 打印完成并已清理渲染产物: No={jobNo}, Pages={chunks.Count}, " +
+                    $"[JobTask] 打印完成并已清理渲染产物: No={jobNo}, Pages={parts.Fields.Count}, " +
                     $"Copies={copies}, Duplex={isDuplex}");
                 return pageWarning;
             }
@@ -232,29 +242,32 @@ public sealed partial class JobTaskExecutor : IJobTaskExecutor
         return Task.FromResult<string?>(null);
     }
 
-    /// <summary>名册拆页预览：每页渲染 PDF，合并成一个 PDF 再打开。</summary>
+    /// <summary>
+    /// 多份渲染预览：逐份渲染 PDF 后合并成一个 PDF 再打开
+    /// （名册拆页与 CopiesBySupporter 按人两种场景共用）。
+    /// </summary>
     private async Task RenderMergedPreviewAsync(
         string templatePath,
         string fileType,
-        IReadOnlyDictionary<string, string> fields,
-        IReadOnlyList<List<Dictionary<string, string>>> chunks,
+        IReadOnlyList<Dictionary<string, string>> partFields,
+        IReadOnlyList<IReadOnlyList<Dictionary<string, string>>> partRows,
         IReadOnlyList<PrintImagePayload> images,
         AgentJobPayload payload,
         string pdfPath,
         CancellationToken ct)
     {
-        var partPaths = new List<string>(chunks.Count);
+        var partPaths = new List<string>(partFields.Count);
         try
         {
-            var partPdfs = new List<byte[]>(chunks.Count);
-            for (var index = 0; index < chunks.Count; index++)
+            var partPdfs = new List<byte[]>(partFields.Count);
+            for (var index = 0; index < partFields.Count; index++)
             {
                 var partPath = $"{pdfPath}.part{index + 1}.pdf";
                 partPaths.Add(partPath);
 
                 await _renderer
                     .RenderPdfAsync(
-                        templatePath, fileType, fields, chunks[index], images,
+                        templatePath, fileType, partFields[index], partRows[index], images,
                         payload.TemplateConfigJson, payload.TableStartMarker, payload.TableEndMarker,
                         partPath, ct)
                     .ConfigureAwait(false);
@@ -274,14 +287,14 @@ public sealed partial class JobTaskExecutor : IJobTaskExecutor
     }
 
     /// <summary>
-    /// 名册拆页打印：逐页渲染源 xlsx 并交给 Office COM 打印，
-    /// 保证每页的打印机/份数/双面参数生效（旧版同样按页拆分后打印）。
+    /// 多份打印：逐份渲染源文件并交给 Office COM 打印，
+    /// 保证每份的打印机/份数/双面参数生效（名册拆页与 CopiesBySupporter 按人共用）。
     /// </summary>
-    private async Task<string?> PrintChunksAsync(
+    private async Task<string?> PrintPartsAsync(
         string templatePath,
         string fileType,
-        IReadOnlyDictionary<string, string> fields,
-        IReadOnlyList<List<Dictionary<string, string>>> chunks,
+        IReadOnlyList<Dictionary<string, string>> partFields,
+        IReadOnlyList<IReadOnlyList<Dictionary<string, string>>> partRows,
         IReadOnlyList<PrintImagePayload> images,
         AgentJobPayload payload,
         long jobId,
@@ -292,12 +305,12 @@ public sealed partial class JobTaskExecutor : IJobTaskExecutor
         bool isDuplex,
         CancellationToken ct)
     {
-        var partPaths = new List<string>(chunks.Count * 2);
+        var partPaths = new List<string>(partFields.Count * 2);
         string? combinedWarning = null;
 
         try
         {
-            for (var index = 0; index < chunks.Count; index++)
+            for (var index = 0; index < partFields.Count; index++)
             {
                 var partNo = $"{jobNo}_p{index + 1}";
                 var partSource = _files.GetRenderedSourcePath(partNo, fileType);
@@ -307,7 +320,7 @@ public sealed partial class JobTaskExecutor : IJobTaskExecutor
 
                 await _renderer
                     .RenderSourceAsync(
-                        templatePath, fileType, fields, chunks[index], images,
+                        templatePath, fileType, partFields[index], partRows[index], images,
                         payload.TemplateConfigJson, payload.TableStartMarker, payload.TableEndMarker,
                         partSource, ct)
                     .ConfigureAwait(false);
@@ -356,6 +369,63 @@ public sealed partial class JobTaskExecutor : IJobTaskExecutor
 
         return chunks;
     }
+
+    /// <summary>
+    /// 组装「多份渲染」输入；两种场景都不适用（单份文书）时返回 null，走原单份分支。
+    /// <list type="bullet">
+    /// <item>名册拆页：同一份 fields + 该页表格行（索引槽由渲染层展平）；</item>
+    /// <item>CopiesBySupporter 按人：每份 = 主字段 ∪ 该赡养人行，且**不带表格行**
+    /// （按人模板的占位符是无后缀的 SUPPORTER_*，表格行既用不上也不该再展平）。</item>
+    /// </list>
+    /// </summary>
+    private static PartInputs? BuildPartInputs(
+        Dictionary<string, string> fields,
+        List<Dictionary<string, string>> tableRows,
+        bool perPerson,
+        List<List<Dictionary<string, string>>>? chunks)
+    {
+        if (perPerson)
+        {
+            var personFields = new List<Dictionary<string, string>>(tableRows.Count);
+            var personRows = new List<IReadOnlyList<Dictionary<string, string>>>(tableRows.Count);
+            foreach (var row in tableRows)
+            {
+                var merged = new Dictionary<string, string>(fields, StringComparer.Ordinal);
+                foreach (var (key, value) in row)
+                {
+                    if (!string.IsNullOrWhiteSpace(key))
+                    {
+                        merged[key] = value;
+                    }
+                }
+
+                personFields.Add(merged);
+                personRows.Add(Array.Empty<Dictionary<string, string>>());
+            }
+
+            return new PartInputs(personFields, personRows);
+        }
+
+        if (chunks is null)
+        {
+            return null;
+        }
+
+        var pageFields = new List<Dictionary<string, string>>(chunks.Count);
+        var pageRows = new List<IReadOnlyList<Dictionary<string, string>>>(chunks.Count);
+        foreach (var chunk in chunks)
+        {
+            pageFields.Add(fields);
+            pageRows.Add(chunk);
+        }
+
+        return new PartInputs(pageFields, pageRows);
+    }
+
+    /// <summary>多份渲染输入：份数 = Fields.Count，第 i 份用 Fields[i] + Rows[i]。</summary>
+    private sealed record PartInputs(
+        List<Dictionary<string, string>> Fields,
+        List<IReadOnlyList<Dictionary<string, string>>> Rows);
 
     private static string? CombineWarnings(string? existing, string? next)
     {

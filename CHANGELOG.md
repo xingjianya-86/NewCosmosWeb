@@ -10,6 +10,45 @@
 
 ### 新增
 
+- **赡养人打印字段闭环（模板9 子女收入调查表 / 模板16 经济财产声明书 / 模板74 低收入审核确认表 /
+  赡养费承诺书）**：`ArchivePrintDataService` 此前**完全不产** `SUPPORTER_*` 字段，模板9 的
+  「主要收入来源」等占位符恒为空。现按桌面 `ArchiveProductionViewModel` 逐项补齐：
+  - **索引槽** `SUPPORTER_*_{1..6}`（前 6 名，与桌面 `i < 6` 同上限）+ 合计键
+    `SUPPORTER_TOTAL_FAMILY_SIZE / TOTAL_INCOME_MONTHLY / PER_CAPITA_INCOME_MONTHLY`（取全部赡养人），
+    平铺进 `Fields` → 单模板、批量、预览三条路径都能取到；
+  - **按人行** `ArchivePrintData.SupporterTableData`（无后缀键，含 `SUPPORTER_INFO/SPOUSE_INFO/
+    SUPPORT_FEE/SUPPORT_FEE_CHINESE/ANNUAL_SUPPORT_FEE`）→ `supporter_table_data_json` 入队，
+    `CopiesBySupporter` 模板在**单模板 preview/print** 由 Agent 逐人渲染再合并 PDF
+    （原先下发的是成员行 → 赡养人占位符全空），**批量/档案输出**在服务端装配期按人展开成逐 part
+    （`SupporterPartExpander`，文件名 `模板_姓名`，与桌面按人命名一致）；
+  - 新增 `ChineseAmountHelper.ToChinese`（`SUPPORT_FEE_CHINESE` 中文大写，与桌面逐行同口径）、
+    `TemplateConfigProbe.IsCopiesBySupporter`（服务端不引用 Office，配置判断收口到 Core）、
+    `FieldKeys.SUPPORTER_NATIONALITY/MARITAL/HEALTH/WORKPLACE/ANNUAL_SUPPORT_FEE`
+    （桌面原为字面量拼接，收进常量）。
+  - 字典列出口统一过 `DictValueMapper`：`SUPPORTER_INCOME_SOURCE` → `ToFormIncomeSource`、
+    `SUPPORTER_RELATION` → `ToFormRelationship`、`SUPPORTER_OCCUPATION` → `ToFormEmploymentStatus` 等。
+- **字典种子入库（两端同源）**：`src/NewCosmos.Core/Resources/Seed/sys_dictionary/**`（分类索引 +
+  44 个字典项，与桌面 `NewCosmosCode` 逐字节一致）+ csproj `EmbeddedResource`——
+  `POST /api/system/dictionary/seed` 此前必报「资源文件未找到」（仓库根本没有 Seed 目录），
+  现可正常合并（merge 按 id upsert，不覆盖库里运营改过的值）。守卫测试
+  `DictionarySeedResourceTests` 锁住逻辑名与收入来源 5 词表。
+
+### 变更
+
+- **「主要收入来源」纳入字典字段统一规划（2026-11-28 那套口径的第 12 个字段）**：
+  落库统一 `IncomeSources.item_key`（与桌面端同口径），展示统一中文，唯一换算点
+  `DictValueMapper.ToFormIncomeSource / ToCoreIncomeSource`：
+  - **表单三处由自由文本改下拉**——赡养抚养扶养人（子女情况）、共同生活成员、照料人，
+    选项 `options.INCOME_SOURCE_OPTIONS`（5 项，value=key），`filterable + allow-create`；
+    服务端 GET 转中文、POST 转 key（`ApplicationFormService` 3 处读 + 3 处写收口）。
+  - **开放词表**：库内历史自由文本（务农/务工/养老金…）**不归一**——由 `incomeSourceOptions()`
+    兜底追加原值回显、`allow-create` 继续可编辑；`ToCore` 按列宽截断 50 字符（否则 allow-create
+    手输长文本写 `varchar(50)` 直接 22001 报错）。
+  - **迁移 016**：4 列（`family_members/caregivers/guardians.main_income_source` +
+    `applications.income_source`）只把词表内 5 个中文值改成 key，自由文本不动；
+    备份 `nc_sys_incomesrcfix_bak_20261202`（table_name+row_id 可回滚）、含文件末尾自登记。
+    **执行前先跑文件头的复核 SELECT 补实测行数**（015 的教训：注释里的数字必须来自实测）。
+
 - **TODO #4 `PrintRelay` 中继任务收口**：生产库有 2 条 Rust 期打印中继（`business_type='PrintRelay'`、
   `job_kind='relay_render'`，均 Completed，最后一条 2026-11-24），Web 全仓 0 处识别。
   - `PrintJobConstants` 补 `JobKindRelayRender/Print/Pdf` + `GetJobKindName` →「中继渲染/送印/中继PDF」——
