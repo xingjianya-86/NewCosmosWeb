@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Delete, Download, InfoFilled, Plus } from '@element-plus/icons-vue'
 import {
@@ -8,6 +8,10 @@ import {
   getApplicationSubsidyImports,
   type BankFlowImportPreview,
 } from '@/api/applicationImports'
+import {
+  previewApplicationIncome,
+  type ApplicationIncomePreview,
+} from '@/api/applicationForm'
 import { getErrorMessage } from '@/api/http'
 import NcCard from '@/components/NcCard.vue'
 import NcStat from '@/components/NcStat.vue'
@@ -46,6 +50,105 @@ const props = defineProps<{ form: ApplicationFormModel; busy?: boolean }>()
 const economy = computed(() => props.form.economy)
 const members = computed(() => props.form.members)
 const groups = LEDGER_GROUPS
+
+/* ── 收入核算实时预览：服务端按 Core 口径计算，不落库 ── */
+const previewEconomy = ref<ApplicationIncomePreview | null>(null)
+const previewLoading = ref(false)
+const previewError = ref(false)
+const displayEconomy = computed(() => previewEconomy.value ?? economy.value)
+
+let previewTimer: number | undefined
+let previewSeq = 0
+let previewController: AbortController | null = null
+
+function buildIncomePreviewRequest() {
+  return {
+    id: props.form.id || null,
+    basic: props.form.basic,
+    members: props.form.members,
+    supporters: props.form.supporters,
+    economy: props.form.economy,
+    economicDetails: props.form.economicDetails,
+  }
+}
+
+function isCanceledError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false
+  const value = error as { code?: string; name?: string }
+  return value.code === 'ERR_CANCELED' || value.name === 'CanceledError'
+}
+
+function scheduleIncomePreview(): void {
+  if (props.busy) return
+  window.clearTimeout(previewTimer)
+  previewTimer = window.setTimeout(() => {
+    void refreshIncomePreview()
+  }, 400)
+}
+
+async function refreshIncomePreview(): Promise<void> {
+  if (props.busy) return
+
+  const seq = ++previewSeq
+  previewController?.abort()
+  previewController = new AbortController()
+  previewLoading.value = true
+
+  try {
+    const result = await previewApplicationIncome(
+      buildIncomePreviewRequest(),
+      previewController.signal,
+    )
+    if (seq !== previewSeq) return
+    previewEconomy.value = result
+    previewError.value = false
+  } catch (error) {
+    if (seq !== previewSeq || isCanceledError(error)) return
+    // 预览失败回退到已保存值，不阻断编辑。
+    previewEconomy.value = null
+    previewError.value = true
+  } finally {
+    if (seq === previewSeq) previewLoading.value = false
+  }
+}
+
+watch(
+  [
+    () => props.form.economicDetails,
+    () => props.form.members,
+    () => props.form.supporters,
+    () => props.form.economy,
+  ],
+  () => scheduleIncomePreview(),
+  { deep: true },
+)
+
+watch(
+  () => props.form.id,
+  () => {
+    previewEconomy.value = null
+    previewError.value = false
+    scheduleIncomePreview()
+  },
+)
+
+watch(
+  () => props.busy,
+  (busy) => {
+    if (busy) {
+      window.clearTimeout(previewTimer)
+      previewController?.abort()
+      previewLoading.value = false
+      return
+    }
+    scheduleIncomePreview()
+  },
+)
+
+onBeforeUnmount(() => {
+  window.clearTimeout(previewTimer)
+  previewController?.abort()
+})
 
 const importingSubsidies = ref(false)
 const importingLand = ref(false)
@@ -859,37 +962,39 @@ async function importLandConfirmation(): Promise<void> {
 
     <NcCard
       title="收入核算"
-      subtitle="合计与人均为只读值。保存后由服务端按 Core 口径重算，明细优先。"
+      subtitle="合计与人均为只读值。编辑时由服务端按 Core 口径实时预览，保存后以落库值为准。"
     >
       <template #actions>
-        <span class="section-meta">只读 · 服务端回写</span>
+        <span class="section-meta">
+          {{ previewLoading ? '计算中…' : previewError ? '预览暂不可用' : '只读 · 服务端实时计算' }}
+        </span>
       </template>
 
       <div class="summary-grid">
         <NcStat
           label="家庭年收入"
-          :value="formatMoney(economy.totalAnnualIncome)"
+          :value="formatMoney(displayEconomy.totalAnnualIncome)"
           hint="元 / 年"
           tone="ink"
           compact
         />
         <NcStat
           label="家庭月收入"
-          :value="formatMoney(economy.totalFamilyIncome)"
+          :value="formatMoney(displayEconomy.totalFamilyIncome)"
           hint="元 / 月"
           tone="ink"
           compact
         />
         <NcStat
           label="年人均收入"
-          :value="formatMoney(economy.perCapitaAnnualIncome)"
+          :value="formatMoney(displayEconomy.perCapitaAnnualIncome)"
           hint="元 / 年"
           tone="amber"
           compact
         />
         <NcStat
           label="月人均收入"
-          :value="formatMoney(economy.perCapitaIncome)"
+          :value="formatMoney(displayEconomy.perCapitaIncome)"
           hint="元 / 月"
           tone="seal"
           compact
@@ -898,7 +1003,7 @@ async function importLandConfirmation(): Promise<void> {
 
       <p class="recalc-note">
         <el-icon><InfoFilled /></el-icon>
-        <span>保存后由服务端按 Core 口径重算，前端不重写收入公式。</span>
+        <span>实时预览由服务端按 Core 口径计算；保存后以落库值为准。</span>
       </p>
     </NcCard>
   </div>

@@ -622,6 +622,84 @@ public sealed class ApplicationFormService(
     }
 
     /// <summary>
+    /// 收入核算实时预览：按保存链路同一 Core 口径计算汇总，**不写库**。
+    /// 只做 Step3 编辑时的四项汇总预览；保存仍走 UpdateAsync。
+    /// </summary>
+    public async Task<Result<ApplicationIncomePreviewDto>> PreviewIncomeAsync(
+        ApplicationFormSaveRequest request,
+        int userId,
+        CancellationToken ct = default)
+    {
+        ApplicationEntity application;
+        if (request.Id is > 0)
+        {
+            var storedResult = await LoadInScopeAsync(request.Id.Value, userId, ct);
+            if (storedResult.IsFailure)
+            {
+                return Result.Failure<ApplicationIncomePreviewDto>(
+                    storedResult.ErrorCode!, storedResult.Message!);
+            }
+
+            application = storedResult.Value;
+        }
+        else
+        {
+            application = new ApplicationEntity();
+        }
+
+        // 土地份额计算需要户主姓名；新建表单时主表还没有值，用当前请求补上。
+        if (request.Basic is { } basic)
+        {
+            if (!string.IsNullOrWhiteSpace(basic.ApplicantName))
+            {
+                application.ApplicantName = basic.ApplicantName.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(basic.ApplicantIdCard))
+            {
+                application.ApplicantIdCard = basic.ApplicantIdCard.Trim();
+            }
+        }
+
+        var familySize = request.Members is { } memberList
+            ? ResolveFamilySize(memberList)
+            : application.FamilySize;
+        if (familySize <= 0 && request.Id is > 0)
+        {
+            var storedMembers = await familyMembers.GetByApplicationIdAsync(request.Id.Value, ct);
+            if (storedMembers.IsFailure)
+            {
+                return Result.Failure<ApplicationIncomePreviewDto>(
+                    storedMembers.ErrorCode!, storedMembers.Message!);
+            }
+
+            var shared = (storedMembers.Value ?? []).Where(m => !IsSupportMember(m)).ToList();
+            familySize = ResolveApplicationFamilySize(0, shared);
+        }
+
+        var alimonyAnnual = request.Supporters is { } supporters
+            ? ResolveAlimonyAnnual(supporters, familySize)
+            : application.AlimonyIncome;
+        var totals = request.Economy is { } economy
+            ? CalculateIncome(economy, familySize, alimonyAnnual)
+            : null;
+        ApplyEconomy(application, request.Economy, familySize, alimonyAnnual, totals);
+
+        var detailsResult = await ApplyEconomicDetailsTotalsAsync(
+            application, request.EconomicDetails, familySize, request.Members, request.Id, ct);
+        if (detailsResult.IsFailure)
+        {
+            return Result.Failure<ApplicationIncomePreviewDto>(
+                detailsResult.ErrorCode!, detailsResult.Message!);
+        }
+
+        return Result.Success(new ApplicationIncomePreviewDto(
+            application.TotalAnnualIncome,
+            application.TotalFamilyIncome,
+            application.PerCapitaAnnualIncome,
+            application.PerCapitaIncome));
+    }
+
+    /// <summary>
     /// 数据补全收尾（**保存事务提交后**执行，CT=None）：
     /// ① <see cref="IApplicationService.MarkDataCompletedAsync"/>：status=Approved +
     ///    current_step=6(ARCHIVED) + first_approved_at=COALESCE(created_at) → 补全后就是
@@ -2740,7 +2818,9 @@ public sealed class ApplicationFormService(
             workIncome = incomeCalculation.CalculateLaborIncome(details.LaborIncomes ?? []);
             businessIncome = incomeCalculation.CalculateBusinessNetIncome(details.BusinessIncomes ?? []);
             propertyIncome = (details.PropertyIncomes ?? []).Sum(x => x.Amount);
-            transferIncome = (details.TransferIncomes ?? []).Sum(x => x.TotalAmount);
+            // 月收入体系：计入收入 = 月发放额，不乘发放次数；TotalAmount 仅作旧数据兜底。
+            transferIncome = (details.TransferIncomes ?? [])
+                .Sum(x => x.MonthlyAmount ?? x.TotalAmount);
             otherIncome = (details.OtherIncomes ?? []).Sum(x => x.Amount);
             subsidyIncome = incomeCalculation.CalculateSubsidyIncome(details.Subsidies ?? []);
             rigidExpenditure = incomeCalculation.CalculateRigidExpenditure(

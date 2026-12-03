@@ -10,6 +10,16 @@
 
 ### 新增
 
+- **收入核算实时预览**：新增只读 `POST /api/applications/income-preview`，按保存链路同一 Core
+  口径计算家庭年收入/月收入/年人均/月人均；Step3 编辑时 400ms 防抖调用，服务端计算、
+  前端不重写收入公式，保存后仍以落库值为准。
+
+- **照片补传搜索并入历史导入库**：`/api/photos/backfill` 的人员聚合 CTE 新增 6 个低收入导入库
+  （农村/城市低保、低保边缘、特困供养、刚性支出、其他困难，归入「低收入人口」）与高龄历史导入名册
+  （仅 `Active`，归入「高龄津贴」）；纯导入库人员无当前申请，`businessId` 返回 `null`、照片
+  `application_id` 写 NULL，补传/打印照常；受限数据范围按导入库 `street/community` 与高龄名册
+  `address` 过滤，`SELF` 范围看不到导入库（导入表无 `created_by`）。
+
 - **赡养人打印字段闭环（模板9 子女收入调查表 / 模板16 经济财产声明书 / 模板74 低收入审核确认表 /
   赡养费承诺书）**：`ArchivePrintDataService` 此前**完全不产** `SUPPORTER_*` 字段，模板9 的
   「主要收入来源」等占位符恒为空。现按桌面 `ArchiveProductionViewModel` 逐项补齐：
@@ -34,6 +44,12 @@
   `DictionarySeedResourceTests` 锁住逻辑名与收入来源 5 词表。
 
 ### 变更
+
+- **收入明细枚举改 key picker（与桌面端同批）**：第 3 步工资/经营/财产/转移/刚性支出的子类型全部改 picker，
+  落库统一 Core 英文 key（`Wage`/`Agriculture`/`Pension`/`Medical`…）；经营台账新增
+  `business_entity_type`（经营主体类型），`company_name` 继续存名称；历史中文/别名由
+  `IncomeDetailTypeMapper` 归一，未知自由文本保留；打印出口统一转中文；迁移
+  `017_income_detail_keys.sql`。
 
 - **「主要收入来源」纳入字典字段统一规划（2026-11-28 那套口径的第 12 个字段）**：
   落库统一 `IncomeSources.item_key`（与桌面端同口径），展示统一中文，唯一换算点
@@ -216,6 +232,23 @@
 
 ### 修复
 
+- **转移净收入「计入收入」恒为 0.00**：Core 为月收入体系，`TransferIncome.TotalAmount` 应恒等于
+  `MonthlyAmount`（发放次数只是参考字段）。旧 Web 表单没有回算，导致明细显示 0.00，
+  且 `ApplicationFormService` 按 `TotalAmount` 汇总时漏掉转移收入。现前端月发放额变更即同步
+  计入收入、读入时按 Core 口径兜底，服务端保存/汇总统一取 `MonthlyAmount`；迁移
+  `018_transfer_income_total_fix.sql` 修正存量 2 行（申请 829）并重算该户收入汇总。
+
+- **模板10「户主及家庭成员状况」误拼赡养人且字段缺失**：只拼户主 + 共同生活成员，显式排除
+  `Support` 赡养人；每人固定输出姓名、性别、年龄、身体状况、工作单位、婚姻状况、文化程度，
+  成员保留「配偶/子/女」关系；空工作单位显示「无工作单位」，其余空字段显示「未填写」。
+  以邹吉伦（申请 830）为例，只输出邹吉伦 + 配偶夏桂珍，不再出现邹德生/邹风娟/邹秀峰。
+
+- **家庭住址级联「选江苏省却出现牡丹江市」**：`AddressCascader` 的 `withLegacyValue` 会把**任何**
+  匹配不到的值塞进下拉当「当前项」，父级已解析、本级已有权威城市列表时仍保留旧值，造成江苏省下
+  挂着牡丹江市的跨省串档。现改为：仅在本级区划缺失/为空时才兜底注入历史文本；父级解析成功且拿到
+  真实选项后，若当前值不属于该父级则**清空本级及以下**（省→市→县→镇→村逐级对账）。同时修正
+  快速切省时旧请求返回覆盖新结果（先取结果、判过 token 再落盘）与 `loaded` 提前记账导致的
+  「城市列表空壳」隐患。
 - **彩票预测结果页面不显示号码（日志停在子进程最后一行）**：Worker 的 `result.predictions[]` 是
   snake_case（`red_numbers`/`blue_numbers`，legacy `lstm_entry` 输出），Server 把 `result` **原样透传**
   给前端，而 `normalizePrediction` 只认 camelCase（`redNumbers ?? redNumbersJson ?? reds`）→

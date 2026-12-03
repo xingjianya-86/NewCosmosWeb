@@ -95,6 +95,17 @@ function displayText(row: Record<string, unknown>, column: LedgerColumn): string
   return column.labels[raw] ?? column.labels[raw.toUpperCase()] ?? raw
 }
 
+/** 下拉选项：当前值不在固定词表时补一个同名兜底项，避免历史值显示空白。 */
+function selectOptions(
+  row: Record<string, unknown>,
+  column: LedgerColumn,
+): { label: string; value: string }[] {
+  const options = column.options ?? []
+  const raw = textValue(row, column.key)
+  if (!raw || options.some((option) => option.value === raw)) return options
+  return [...options, { label: raw, value: raw }]
+}
+
 function numberValue(row: Record<string, unknown>, key: string): number | undefined {
   const value = row[key]
   if (value === null || value === undefined || value === '') return undefined
@@ -307,7 +318,7 @@ function addRow(): void {
                   @update:model-value="setSelect(row, column, $event)"
                 >
                   <el-option
-                    v-for="option in column.options"
+                    v-for="option in selectOptions(row, column)"
                     :key="option.value"
                     :label="option.label"
                     :value="option.value"
