@@ -492,6 +492,15 @@ public sealed record ApplicationFormSaveResult(
     /// </summary>
     bool CompletionCompleted = false);
 
+/// <summary>
+/// 收入核算实时预览（只读、不落库）。保存链路同一 Core 口径，供 Step3 编辑时防抖刷新。
+/// </summary>
+public sealed record ApplicationIncomePreviewDto(
+    decimal TotalAnnualIncome,
+    decimal TotalFamilyIncome,
+    decimal PerCapitaAnnualIncome,
+    decimal PerCapitaIncome);
+
 /// <summary>归档完成返回。</summary>
 public sealed record ApplicationFormCompleteResult(string Status, int CurrentStep);
 

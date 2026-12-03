@@ -5,6 +5,7 @@ import {
   type ApplicationFormModel,
   type ApplicationFormSupporter,
 } from './types'
+import { normalizeIncomeDetailKeys } from './economy'
 import { normalizeIdCard, parseIdCard } from './validation'
 import { normalizeDisabilityLevel, normalizeDisabilityType, normalizeHealthStatus } from './healthStatus'
 
@@ -63,6 +64,13 @@ export function normalizeForm(
   const empty = createEmptyForm()
   if (!input) return empty
 
+  // 收入明细枚举列在库内是英文 key；历史中文/别名在载入时归一，保证 picker 能选中。
+  const economicDetails = {
+    ...empty.economicDetails,
+    ...(input.economicDetails ?? {}),
+  }
+  normalizeIncomeDetailKeys(economicDetails)
+
   return {
     ...empty,
     ...input,
@@ -84,10 +92,7 @@ export function normalizeForm(
       ? input.caregivers.map((item) => normalizeHealthFields({ ...item }))
       : [],
     economy: { ...empty.economy, ...(input.economy ?? {}) },
-    economicDetails: {
-      ...empty.economicDetails,
-      ...(input.economicDetails ?? {}),
-    },
+    economicDetails,
     survey: { ...empty.survey, ...(input.survey ?? {}) },
     visitRecords: Array.isArray(input.visitRecords) ? input.visitRecords : [],
     classification: { ...empty.classification, ...(input.classification ?? {}) },

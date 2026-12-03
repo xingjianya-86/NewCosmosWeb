@@ -100,6 +100,37 @@ export function updateApplicationForm(
     .then((response) => response.data)
 }
 
+/** 收入核算实时预览返回（只读、不落库）。 */
+export interface ApplicationIncomePreview {
+  totalAnnualIncome: number
+  totalFamilyIncome: number
+  perCapitaAnnualIncome: number
+  perCapitaIncome: number
+}
+
+/** 收入核算实时预览入参：只取当前表单里的成员/赡养人/经济明细，不提交分类。 */
+export interface ApplicationIncomePreviewRequest {
+  id?: number | null
+  basic: ApplicationFormModel['basic']
+  members: ApplicationFormModel['members']
+  supporters: ApplicationFormModel['supporters']
+  economy: ApplicationFormModel['economy']
+  economicDetails: ApplicationFormModel['economicDetails']
+}
+
+/**
+ * 收入核算实时预览：服务端按 Core 保存链路同口径计算，不写库。
+ * Step3 编辑时防抖调用；保存后仍以落库值为准。
+ */
+export function previewApplicationIncome(
+  request: ApplicationIncomePreviewRequest,
+  signal?: AbortSignal,
+): Promise<ApplicationIncomePreview> {
+  return apiHttp
+    .post<ApplicationIncomePreview>('/applications/income-preview', request, { signal })
+    .then((response) => response.data)
+}
+
 /** 分类认定；body 可选，外壳会先保存再调用。 */
 export function classifyApplication(
   id: number | string,

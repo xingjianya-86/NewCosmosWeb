@@ -2,6 +2,7 @@ import type {
   LandConfirmationImportRecord,
   SubsidyImportRecord,
 } from '@/api/applicationImports'
+import type { SelectOption } from './options'
 import type { ApplicationFormEconomicDetails } from './types'
 
 /** 可在第 3 步逐项编辑的经济明细台账；土地确权组使用独立卡片，不进入平表台账。 */
@@ -93,6 +94,131 @@ const flag = (key: string, label: string): LedgerColumn => ({
   width: 100,
 })
 
+/**
+ * 收入明细枚举选项：value = Core 英文 key（落库口径），label = 中文展示。
+ * 与 Core `IncomeTypeConstants` / `IncomeDetailTypeMapper` 必须同步。
+ */
+export const LABOR_INCOME_SUBTYPE_OPTIONS: SelectOption[] = [
+  { label: '工资', value: 'Wage' },
+  { label: '奖金', value: 'Bonus' },
+  { label: '津贴', value: 'Allowance' },
+  { label: '临时务工', value: 'TemporaryWork' },
+]
+
+export const BUSINESS_VENDOR_TYPE_OPTIONS: SelectOption[] = [
+  { label: '农业经营', value: 'Agriculture' },
+  { label: '商业经营', value: 'Commerce' },
+]
+
+export const BUSINESS_ENTITY_TYPE_OPTIONS: SelectOption[] = [
+  { label: '个体工商户', value: 'IndividualBusiness' },
+  { label: '企业', value: 'Enterprise' },
+  { label: '农民专业合作社', value: 'Cooperative' },
+  { label: '其他', value: 'Other' },
+]
+
+export const PROPERTY_INCOME_TYPE_OPTIONS: SelectOption[] = [
+  { label: '存款利息', value: 'DepositInterest' },
+  { label: '房屋出租', value: 'HouseRent' },
+  { label: '股息红利', value: 'Dividend' },
+  { label: '无形资产收益', value: 'IntangibleAsset' },
+  { label: '其他', value: 'Other' },
+]
+
+export const TRANSFER_INCOME_TYPE_OPTIONS: SelectOption[] = [
+  { label: '养老金', value: 'Pension' },
+  { label: '低保金', value: 'LowIncomeSubsidy' },
+  { label: '残疾人补贴', value: 'DisabilitySubsidy' },
+  { label: '其他补贴', value: 'OtherSubsidy' },
+  { label: '政策性补贴', value: 'PolicySubsidy' },
+]
+
+export const RIGID_EXPENDITURE_TYPE_OPTIONS: SelectOption[] = [
+  { label: '医疗', value: 'Medical' },
+  { label: '教育', value: 'Education' },
+  { label: '残疾康复', value: 'DisabilityRehab' },
+  { label: '生活', value: 'Living' },
+]
+
+/* 历史中文值 / 别名 → Core key；与 Core IncomeDetailTypeMapper 同口径。 */
+const LABOR_SUBTYPE_ALIASES: Record<string, string> = {
+  工资: 'Wage',
+  奖金: 'Bonus',
+  津贴: 'Allowance',
+  临时务工: 'TemporaryWork',
+}
+
+const BUSINESS_SUBTYPE_ALIASES: Record<string, string> = {
+  农业经营: 'Agriculture',
+  商业经营: 'Commerce',
+}
+
+const BUSINESS_ENTITY_ALIASES: Record<string, string> = {
+  个体工商户: 'IndividualBusiness',
+  企业: 'Enterprise',
+  农民专业合作社: 'Cooperative',
+  合作社: 'Cooperative',
+  其他: 'Other',
+}
+
+const PROPERTY_INCOME_ALIASES: Record<string, string> = {
+  存款利息: 'DepositInterest',
+  房产租金: 'HouseRent',
+  房屋出租: 'HouseRent',
+  股息红利: 'Dividend',
+  无形资产收益: 'IntangibleAsset',
+  其他: 'Other',
+}
+
+const TRANSFER_INCOME_ALIASES: Record<string, string> = {
+  养老金: 'Pension',
+  低保金: 'LowIncomeSubsidy',
+  残疾人补贴: 'DisabilitySubsidy',
+  其他补贴: 'OtherSubsidy',
+  政策性补贴: 'PolicySubsidy',
+}
+
+const RIGID_EXPENDITURE_ALIASES: Record<string, string> = {
+  医疗: 'Medical',
+  教育: 'Education',
+  残疾康复: 'DisabilityRehab',
+  生活: 'Living',
+  居住: 'Living',
+}
+
+function normalizeDetailRows(
+  rows: Record<string, unknown>[] | undefined,
+  key: string,
+  aliases: Record<string, string>,
+): void {
+  if (!Array.isArray(rows)) return
+  for (const row of rows) {
+    const raw = typeof row[key] === 'string' ? row[key].trim() : ''
+    if (raw && aliases[raw]) row[key] = aliases[raw]
+  }
+}
+
+/** 载入表单时把历史中文/别名的收入明细值归一为 Core key。 */
+export function normalizeIncomeDetailKeys(details: ApplicationFormEconomicDetails): void {
+  normalizeDetailRows(details.laborIncomes, 'incomeSubType', LABOR_SUBTYPE_ALIASES)
+  normalizeDetailRows(details.businessIncomes, 'vendorType', BUSINESS_SUBTYPE_ALIASES)
+  normalizeDetailRows(details.businessIncomes, 'businessEntityType', BUSINESS_ENTITY_ALIASES)
+  normalizeDetailRows(details.propertyIncomes, 'incomeType', PROPERTY_INCOME_ALIASES)
+  normalizeDetailRows(details.transferIncomes, 'incomeType', TRANSFER_INCOME_ALIASES)
+  normalizeDetailRows(details.rigidExpenditures, 'expenditureType', RIGID_EXPENDITURE_ALIASES)
+
+  // 转移收入：Core 月收入体系下「计入收入」恒等于「月发放额」。
+  // 历史数据 total_amount 可能为 0（旧 Web 没回算），载入时先按 Core 口径显示。
+  if (Array.isArray(details.transferIncomes)) {
+    for (const row of details.transferIncomes) {
+      const total = Number(row.totalAmount)
+      if (!Number.isFinite(total) || total === 0) {
+        row.totalAmount = Number(row.monthlyAmount) || 0
+      }
+    }
+  }
+}
+
 export const LABOR_INCOME_LEDGER: LedgerConfig = {
   key: 'laborIncomes',
   title: '工资性收入',
@@ -104,7 +230,10 @@ export const LABOR_INCOME_LEDGER: LedgerConfig = {
       memberAgeKey: 'memberAge',
     }),
     number('memberAge', '年龄', { unit: '岁', width: 90, max: 130 }),
-    text('incomeSubType', '收入子类', { placeholder: '工资 / 奖金 / 津贴', width: 140 }),
+    text('incomeSubType', '收入子类', {
+      options: LABOR_INCOME_SUBTYPE_OPTIONS,
+      width: 150,
+    }),
     text('workUnit', '工作单位', { placeholder: '单位或务工地点', width: 170 }),
     money('monthlyIncome', '月收入', { unit: '元/月', width: 120, nullable: true }),
     number('monthsWorked', '工作月数', { unit: '月', width: 100, nullable: true, max: 12 }),
@@ -120,7 +249,7 @@ export const LABOR_INCOME_LEDGER: LedgerConfig = {
     memberName: '',
     memberIdCard: '',
     memberAge: 0,
-    incomeSubType: '工资',
+    incomeSubType: 'Wage',
     workUnit: '',
     monthlyIncome: null,
     monthsWorked: null,
@@ -139,8 +268,15 @@ export const BUSINESS_INCOME_LEDGER: LedgerConfig = {
       memberAgeKey: 'memberAge',
     }),
     number('memberAge', '年龄', { unit: '岁', width: 90, max: 130 }),
-    text('companyName', '经营主体', { placeholder: '公司 / 店铺 / 项目名称', width: 180 }),
-    text('vendorType', '经营类型', { placeholder: '农业经营 / 商业经营', width: 150 }),
+    text('businessEntityType', '经营主体类型', {
+      options: BUSINESS_ENTITY_TYPE_OPTIONS,
+      width: 150,
+    }),
+    text('companyName', '经营主体名称', { placeholder: '公司 / 店铺 / 项目名称', width: 180 }),
+    text('vendorType', '经营类型', {
+      options: BUSINESS_VENDOR_TYPE_OPTIONS,
+      width: 140,
+    }),
     money('monthlyIncome', '月净收入', { unit: '元/月', width: 130, nullable: true }),
   ],
   create: () => ({
@@ -148,8 +284,9 @@ export const BUSINESS_INCOME_LEDGER: LedgerConfig = {
     memberName: '',
     memberIdCard: '',
     memberAge: 0,
+    businessEntityType: 'IndividualBusiness',
     companyName: '',
-    vendorType: '',
+    vendorType: 'Agriculture',
     monthlyIncome: null,
   }),
 }
@@ -164,7 +301,10 @@ export const PROPERTY_INCOME_LEDGER: LedgerConfig = {
       memberAgeKey: 'memberAge',
     }),
     number('memberAge', '年龄', { unit: '岁', width: 90, max: 130 }),
-    text('incomeType', '收入类型', { placeholder: '房租 / 流转 / 利息', width: 140 }),
+    text('incomeType', '收入类型', {
+      options: PROPERTY_INCOME_TYPE_OPTIONS,
+      width: 150,
+    }),
     text('propertyDescription', '财产说明', { placeholder: '财产名称、位置或来源', width: 210 }),
     money('amount', '月收入', { unit: '元/月', width: 120 }),
   ],
@@ -173,7 +313,7 @@ export const PROPERTY_INCOME_LEDGER: LedgerConfig = {
     memberName: '',
     memberIdCard: '',
     memberAge: 0,
-    incomeType: '',
+    incomeType: 'DepositInterest',
     propertyDescription: '',
     amount: 0,
   }),
@@ -182,28 +322,36 @@ export const PROPERTY_INCOME_LEDGER: LedgerConfig = {
 export const TRANSFER_INCOME_LEDGER: LedgerConfig = {
   key: 'transferIncomes',
   title: '转移净收入',
-  hint: '登记养老金、低保金、残疾人补贴等转移性收入；月发放额按 Core 口径汇总。',
+  hint: '登记养老金、低保金、残疾人补贴等转移性收入；计入收入 = 月发放额，发放次数仅供参考。',
   columns: [
     member({
       memberIdKey: 'memberId',
       memberAgeKey: 'memberAge',
     }),
     number('memberAge', '年龄', { unit: '岁', width: 90, max: 130 }),
-    text('incomeType', '收入类型', { placeholder: '养老金 / 低保金 / 补贴', width: 160 }),
-    money('monthlyAmount', '月发放额', { unit: '元/月', width: 130, nullable: true }),
-    number('monthsOrTimes', '发放次数', { unit: '次', width: 110, nullable: true, max: 12 }),
-    money('totalAmount', '计入收入', {
+    text('incomeType', '收入类型', {
+      options: TRANSFER_INCOME_TYPE_OPTIONS,
+      width: 160,
+      placeholder: '请选择收入类型',
+    }),
+    money('monthlyAmount', '月发放额', {
       unit: '元/月',
       width: 130,
-      placeholder: '按 Core 口径',
+      nullable: true,
+      // Core 月收入体系：计入收入 = 月发放额，发放次数只是参考字段，不参与计算。
+      onChange: (row) => {
+        row.totalAmount = Number(row.monthlyAmount) || 0
+      },
     }),
+    number('monthsOrTimes', '发放次数', { unit: '次', width: 110, nullable: true, max: 12 }),
+    money('totalAmount', '计入收入', { unit: '元/月', width: 130, readonly: true }),
   ],
   create: () => ({
     memberId: 0,
     memberName: '',
     memberIdCard: '',
     memberAge: 0,
-    incomeType: '',
+    incomeType: 'Pension',
     monthlyAmount: null,
     monthsOrTimes: null,
     totalAmount: 0,
@@ -360,7 +508,10 @@ export const RIGID_EXPENDITURE_LEDGER: LedgerConfig = {
       memberIdKey: 'memberId',
       memberIdCardKey: 'memberIdCard',
     }),
-    text('expenditureType', '支出类型', { placeholder: '医疗 / 教育 / 残疾康复 / 居住', width: 180 }),
+    text('expenditureType', '支出类型', {
+      options: RIGID_EXPENDITURE_TYPE_OPTIONS,
+      width: 150,
+    }),
     money('amount', '月支出', { unit: '元/月', width: 130 }),
     text('remark', '备注', { width: 220 }),
   ],
@@ -369,7 +520,7 @@ export const RIGID_EXPENDITURE_LEDGER: LedgerConfig = {
     memberName: '',
     memberIdCard: '',
     personDescription: '',
-    expenditureType: '',
+    expenditureType: 'Medical',
     amount: 0,
     remark: '',
   }),

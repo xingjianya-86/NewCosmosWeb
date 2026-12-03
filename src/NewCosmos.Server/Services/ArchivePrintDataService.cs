@@ -523,7 +523,9 @@ public sealed class ArchivePrintDataService(ApplicationFormService forms, IDatab
 
         foreach (var transfer in details?.TransferIncomes ?? [])
         {
-            var type = string.IsNullOrWhiteSpace(transfer.IncomeType) ? "转移性收入" : transfer.IncomeType;
+            var type = string.IsNullOrWhiteSpace(transfer.IncomeType)
+                ? "转移性收入"
+                : IncomeDetailTypeMapper.GetTransferSubTypeDisplay(transfer.IncomeType);
             items.Add($"{type}{FormatAmount((transfer.MonthlyAmount ?? 0) * 12)}元/年");
         }
 
@@ -578,13 +580,16 @@ public sealed class ArchivePrintDataService(ApplicationFormService forms, IDatab
 
         var items = businessIncomes.Select(b =>
         {
-            var vendorType = b.VendorType ?? string.Empty;
+            var vendorType = IncomeDetailTypeMapper.GetBusinessSubTypeDisplay(b.VendorType);
+            var entityType = IncomeDetailTypeMapper.GetBusinessEntityTypeDisplay(b.BusinessEntityType);
             var companyName = b.CompanyName ?? string.Empty;
-            var namePart = (!string.IsNullOrEmpty(companyName), !string.IsNullOrEmpty(vendorType)) switch
+            var businessKind = string.Join("·", new[] { entityType, vendorType }
+                .Where(s => !string.IsNullOrWhiteSpace(s)));
+            var namePart = (!string.IsNullOrEmpty(companyName), !string.IsNullOrEmpty(businessKind)) switch
             {
-                (true, true) => $"{vendorType}（{companyName}）",
+                (true, true) => $"{businessKind}（{companyName}）",
                 (true, false) => companyName,
-                (false, true) => vendorType,
+                (false, true) => businessKind,
                 _ => "经营收入"
             };
             return $"经营{namePart}，月收入{FormatAmount(b.MonthlyIncome ?? 0)}元";
@@ -600,7 +605,7 @@ public sealed class ArchivePrintDataService(ApplicationFormService forms, IDatab
         foreach (var labor in details?.LaborIncomes ?? [])
         {
             var workUnit = labor.WorkUnit ?? string.Empty;
-            var incomeType = labor.IncomeSubType ?? string.Empty;
+            var incomeType = IncomeDetailTypeMapper.GetLaborSubTypeDisplay(labor.IncomeSubType);
             var desc = (!string.IsNullOrEmpty(workUnit), !string.IsNullOrEmpty(incomeType)) switch
             {
                 (true, true) => $"在{workUnit}从事{incomeType}工作",
@@ -615,7 +620,9 @@ public sealed class ArchivePrintDataService(ApplicationFormService forms, IDatab
         {
             var amount = transfer.MonthlyAmount ?? transfer.TotalAmount;
             if (amount <= 0) continue;
-            var source = string.IsNullOrWhiteSpace(transfer.IncomeType) ? "转移性收入" : transfer.IncomeType;
+            var source = string.IsNullOrWhiteSpace(transfer.IncomeType)
+                ? "转移性收入"
+                : IncomeDetailTypeMapper.GetTransferSubTypeDisplay(transfer.IncomeType);
             var owner = string.IsNullOrWhiteSpace(transfer.MemberName) ? string.Empty : $"{transfer.MemberName}的";
             items.Add($"{owner}{source}{FormatAmount(amount)}元/月（工资性收入并入务工收入）");
         }
@@ -688,21 +695,32 @@ public sealed class ArchivePrintDataService(ApplicationFormService forms, IDatab
         return conclusion;
     }
 
-    /// <summary>户主及家庭成员状况文本（与桌面 BuildFamilyMemberInfoText 同口径）。</summary>
+    /// <summary>
+    /// 户主及家庭成员状况文本（模板10：最低生活保障申请书）。
+    /// 只拼接户主 + 共同生活成员（不含赡养人 Support）；每人固定输出
+    /// 姓名、性别、年龄、身体状况、工作单位、婚姻状况、文化程度。
+    /// </summary>
     private static string BuildFamilyMemberInfoText(
         ApplicationFormBasicDto basic,
         IReadOnlyList<ApplicationFormMemberDto>? members)
     {
         var parts = new List<string>();
+        var memberRows = members ?? [];
+
+        var headMember = memberRows.FirstOrDefault(member =>
+            member.IsHouseholdHead
+            || string.Equals(member.IdCard, basic.ApplicantIdCard, StringComparison.OrdinalIgnoreCase));
 
         var headGender = AddressResolver.ExtractGenderFromIdCard(basic.ApplicantIdCard);
         var headAge = AddressResolver.ExtractAgeFromIdCard(basic.ApplicantIdCard);
-        var headHealth = string.IsNullOrWhiteSpace(basic.HealthStatus)
-            ? string.Empty
-            : $"，{DictValueMapper.ToFormHealthStatus(basic.HealthStatus)}";
-        parts.Add($"户主{basic.ApplicantName}，{headGender}，{headAge}岁{headHealth}");
+        parts.Add(
+            $"户主{basic.ApplicantName}，{headGender}，{headAge}岁" +
+            $"，身体状况{DisplayOrFallback(basic.HealthStatus)}" +
+            $"，{WorkUnitText(headMember?.WorkUnit)}" +
+            $"，婚姻状况{DisplayOrFallback(basic.MaritalStatus)}" +
+            $"，文化程度{DisplayOrFallback(basic.EducationLevel)}");
 
-        foreach (var member in members ?? [])
+        foreach (var member in memberRows)
         {
             if (member.IsHouseholdHead
                 || string.Equals(member.IdCard, basic.ApplicantIdCard, StringComparison.OrdinalIgnoreCase))
@@ -710,20 +728,39 @@ public sealed class ArchivePrintDataService(ApplicationFormService forms, IDatab
                 continue;
             }
 
+            // 只拼共同生活成员；赡养人（Support）不进入“户主及家庭成员状况”。
+            if (string.Equals(
+                    MemberCategoryHelper.Normalize(
+                        member.MemberCategory, member.IsApplicant, member.Relation),
+                    MemberCategoryConstants.SUPPORT,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             var gender = AddressResolver.ExtractGenderFromIdCard(member.IdCard);
             var age = AddressResolver.ExtractAgeFromIdCard(member.IdCard);
             var relation = DictValueMapper.ToFormRelationship(member.Relation);
-            var employment = string.IsNullOrWhiteSpace(member.EmploymentStatus)
-                ? string.Empty
-                : $"，{DictValueMapper.ToFormEmploymentStatus(member.EmploymentStatus)}";
-            var memberHealth = string.IsNullOrWhiteSpace(member.HealthStatus)
-                ? string.Empty
-                : $"，{DictValueMapper.ToFormHealthStatus(member.HealthStatus)}";
-            parts.Add($"{member.Name}（{relation}），{gender}，{age}岁{memberHealth}{employment}");
+            parts.Add(
+                $"{relation}{member.Name}，{gender}，{age}岁" +
+                $"，身体状况{DisplayOrFallback(member.HealthStatus)}" +
+                $"，{WorkUnitText(member.WorkUnit)}" +
+                $"，婚姻状况{DisplayOrFallback(member.MaritalStatus)}" +
+                $"，文化程度{DisplayOrFallback(member.EducationLevel)}");
         }
 
         return parts.Count > 0 ? string.Join("；", parts) : "-";
     }
+
+    /// <summary>工作单位文案：空值显示“无工作单位”，非空显示“在X工作”。</summary>
+    private static string WorkUnitText(string? workUnit)
+        => string.IsNullOrWhiteSpace(workUnit)
+            ? "无工作单位"
+            : $"在{workUnit.Trim()}工作";
+
+    /// <summary>空字段统一显示“未填写”，保证七项内容完整。</summary>
+    private static string DisplayOrFallback(string? value)
+        => string.IsNullOrWhiteSpace(value) ? "未填写" : value.Trim();
 
     private static string Fallback(string? value, string fallback)
         => string.IsNullOrWhiteSpace(value) ? fallback : value;
