@@ -13,7 +13,11 @@ public enum DataScopeTarget
     ElderlyApplications,
     AssetChecks,
     /// <summary>临时救助（nc_biz_temp_relief_applications：仅有 town / village 文本列）。</summary>
-    TempRelief
+    TempRelief,
+    /// <summary>历史导入库家庭表（仅有 street / community 文本列）。</summary>
+    ImportedArchiveFamilies,
+    /// <summary>高龄历史导入名册（仅有 address 文本列）。</summary>
+    ElderlySubsidyHistory
 }
 
 /// <summary>
@@ -145,6 +149,10 @@ public sealed class DataScopeFilterBuilder(
             DataScopeTarget.AssetChecks => BuildAssetClause(alias, startIndex, villageCodes),
             DataScopeTarget.TempRelief => BuildTempReliefClause(
                 alias, startIndex, townNames, villageKeywords),
+            DataScopeTarget.ImportedArchiveFamilies => BuildImportedFamilyClause(
+                alias, startIndex, townNames, villageKeywords),
+            DataScopeTarget.ElderlySubsidyHistory => BuildElderlyHistoryClause(
+                alias, startIndex, townNames, villageKeywords),
             _ => Deny()
         };
     }
@@ -157,7 +165,10 @@ public sealed class DataScopeFilterBuilder(
         CancellationToken ct)
     {
         // 资产核对表没有 created_by 列，SELF 范围无法安全归属，按拒绝处理。
-        if (target == DataScopeTarget.AssetChecks)
+        // 历史导入库/高龄名册同样没有 created_by，SELF 范围按拒绝处理。
+        if (target is DataScopeTarget.AssetChecks
+            or DataScopeTarget.ImportedArchiveFamilies
+            or DataScopeTarget.ElderlySubsidyHistory)
         {
             return Deny();
         }
@@ -307,6 +318,68 @@ public sealed class DataScopeFilterBuilder(
         return conditions.Count == 0 ? Deny() : new DataScopeClause(
             "(" + string.Join(" OR ", conditions) + ")",
             parameters);
+    }
+
+    /// <summary>
+    /// 历史导入库范围：家庭表只有 street（乡镇/街道）与 community（村/社区）文本列，
+    /// 按乡镇名精确匹配 + 村名归一后模糊匹配；两者皆无则拒绝。
+    /// </summary>
+    private static DataScopeClause BuildImportedFamilyClause(
+        string alias,
+        int startIndex,
+        string[] townNames,
+        string[] villageKeywords)
+    {
+        var conditions = new List<string>();
+        var parameters = new List<object?>();
+        var index = startIndex;
+
+        if (townNames.Length > 0)
+        {
+            conditions.Add($"{alias}.street = ANY(${index})");
+            parameters.Add(townNames);
+            index++;
+        }
+
+        if (villageKeywords.Length > 0)
+        {
+            conditions.Add($"{alias}.community ILIKE ANY(${index})");
+            parameters.Add(villageKeywords.Select(x => $"%{x}%").ToArray());
+        }
+
+        return conditions.Count == 0 ? Deny() : new DataScopeClause(
+            "(" + string.Join(" OR ", conditions) + ")", parameters);
+    }
+
+    /// <summary>
+    /// 高龄历史导入名册范围：只有 address 文本列（户籍地址整串），
+    /// 镇级范围按乡镇名包含匹配，村级范围按村名归一后包含匹配；两者皆无则拒绝。
+    /// </summary>
+    private static DataScopeClause BuildElderlyHistoryClause(
+        string alias,
+        int startIndex,
+        string[] townNames,
+        string[] villageKeywords)
+    {
+        var conditions = new List<string>();
+        var parameters = new List<object?>();
+        var index = startIndex;
+
+        if (townNames.Length > 0)
+        {
+            conditions.Add($"{alias}.address ILIKE ANY(${index})");
+            parameters.Add(townNames.Select(x => $"%{x}%").ToArray());
+            index++;
+        }
+
+        if (villageKeywords.Length > 0)
+        {
+            conditions.Add($"{alias}.address ILIKE ANY(${index})");
+            parameters.Add(villageKeywords.Select(x => $"%{x}%").ToArray());
+        }
+
+        return conditions.Count == 0 ? Deny() : new DataScopeClause(
+            "(" + string.Join(" OR ", conditions) + ")", parameters);
     }
 
     /// <summary>村委会名称归一为可匹配片段：柳西村委会 / 柳西村村民委员会 → 柳西。</summary>

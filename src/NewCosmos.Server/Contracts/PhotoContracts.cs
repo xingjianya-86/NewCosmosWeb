@@ -11,7 +11,7 @@ public sealed record PhotoBackfillCandidateDto(
     string PersonName,
     string BusinessTypes,
     string BusinessTypeNames,
-    long BusinessId,
+    long? BusinessId,
     int PhotoCount,
     string PhotoStateText,
     bool HasPhoto,

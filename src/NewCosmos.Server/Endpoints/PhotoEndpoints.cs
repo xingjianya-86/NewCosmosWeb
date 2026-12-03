@@ -5,6 +5,7 @@ global using ArchivePhotoService = NewCosmos.Server.Services.ArchivePhotoService
 using System.IO.Compression;
 using Microsoft.AspNetCore.Mvc;
 using NewCosmos.Constants;
+using NewCosmos.Helpers;
 using NewCosmos.Models.Entities;
 using NewCosmos.Models.Results;
 using NewCosmos.Server.Contracts;
@@ -1402,7 +1403,7 @@ WHERE ($1::text = '' OR applicant_id_card ILIKE '%' || $1::text || '%'
     // ───────────────────────────── 数据范围 ─────────────────────────────
 
     /// <summary>
-    /// 照片数据范围：照片表无区划列，先按四业务域的可管理机构解析出身份证集合。
+    /// 照片数据范围：照片表无区划列，先按四业务域 + 历史导入库的可管理机构解析出身份证集合。
     /// ALL 范围不限制；其余范围（ORG/ORG_AND_CHILDREN/SELF）一律按集合过滤，解析失败显式拒绝。
     /// </summary>
     private static async Task<Result<PhotoScope>> ResolvePhotoScopeAsync(
@@ -1465,6 +1466,49 @@ WHERE ($1::text = '' OR applicant_id_card ILIKE '%' || $1::text || '%'
             }
         }
 
+        // 历史导入库（6 库）：同一数据范围条件在每段 UNION 内复用，避免逐库往返。
+        // SELF 范围由 BuildAsync 返回 1=0（导入表无 created_by）。
+        var importedClause = await scopeBuilder.BuildAsync(
+            userId, DataScopeTarget.ImportedArchiveFamilies, "f", 1, ct);
+        if (!importedClause.IsEmpty)
+        {
+            var importedResult = await database.QueryAsync<IdCardRow>(
+                BuildImportedLibrariesIdCardSql(importedClause),
+                ct,
+                importedClause.Parameters.ToArray());
+            if (importedResult.IsFailure)
+            {
+                logger.Error(
+                    $"照片数据范围解析失败: UserId={userId}, Target=ImportedArchiveFamilies, {importedResult.ErrorCode} {importedResult.Message}");
+                return Result.Failure<PhotoScope>(
+                    ErrorCodes.DB_QUERY_ERROR, "数据范围校验失败");
+            }
+
+            AddAllowedIdCards(allowed, importedResult.Value);
+        }
+
+        // 高龄历史导入名册：仅 Active，按 address 文本匹配村名。
+        var elderlyHistoryClause = await scopeBuilder.BuildAsync(
+            userId, DataScopeTarget.ElderlySubsidyHistory, "h", 1, ct);
+        if (!elderlyHistoryClause.IsEmpty)
+        {
+            var historyResult = await database.QueryAsync<IdCardRow>(
+                "SELECT DISTINCT btrim(h.id_card) AS id_card FROM nc_biz_elderly_subsidy_history h " +
+                "WHERE h.status = 'Active' AND btrim(COALESCE(h.id_card, '')) <> '' AND " +
+                elderlyHistoryClause.Sql,
+                ct,
+                elderlyHistoryClause.Parameters.ToArray());
+            if (historyResult.IsFailure)
+            {
+                logger.Error(
+                    $"照片数据范围解析失败: UserId={userId}, Target=ElderlySubsidyHistory, {historyResult.ErrorCode} {historyResult.Message}");
+                return Result.Failure<PhotoScope>(
+                    ErrorCodes.DB_QUERY_ERROR, "数据范围校验失败");
+            }
+
+            AddAllowedIdCards(allowed, historyResult.Value);
+        }
+
         // 未识别待归属照片的组织共享范围：SELF 不共享，ORG/ORG_AND_CHILDREN 取可管理组织。
         var sharedOrgIds = new HashSet<int>();
         if (!string.Equals(scopeInfo.Scope, DataScopeConstants.SELF, StringComparison.OrdinalIgnoreCase))
@@ -1474,6 +1518,38 @@ WHERE ($1::text = '' OR applicant_id_card ILIKE '%' || $1::text || '%'
         }
 
         return Result.Success(new PhotoScope(true, allowed, sharedOrgIds));
+    }
+
+    private static void AddAllowedIdCards(HashSet<string> allowed, IEnumerable<IdCardRow>? rows)
+    {
+        foreach (var row in rows ?? [])
+        {
+            var idCard = row.IdCard?.Trim();
+            if (!string.IsNullOrEmpty(idCard))
+            {
+                allowed.Add(idCard);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 6 个历史导入库的身份证集合 SQL：每段 UNION 都带上同一数据范围条件（家庭表别名 f），
+    /// 人员表 + 家庭户主两路都取，防止人员文件未含户主时漏人。
+    /// 人员→家庭按 head_id_card 关联（导入数据 family_id 可能未回填，与变更页检索同口径）。
+    /// </summary>
+    private static string BuildImportedLibrariesIdCardSql(DataScopeClause clause)
+    {
+        var arms = ImportedArchiveTables.All.SelectMany(library => new[]
+        {
+            $"SELECT p.id_card AS id_card FROM {library.Persons} p " +
+            $"JOIN {library.Families} f ON f.applicant_id_card = p.head_id_card " +
+            $"WHERE btrim(COALESCE(p.id_card, '')) <> '' AND {clause.Sql}",
+            $"SELECT f.applicant_id_card AS id_card FROM {library.Families} f " +
+            $"WHERE btrim(COALESCE(f.applicant_id_card, '')) <> '' AND {clause.Sql}",
+        });
+
+        return "SELECT DISTINCT btrim(id_card) AS id_card FROM (" +
+               string.Join(" UNION ALL ", arms) + ") imported";
     }
 
     private sealed class IdCardRow

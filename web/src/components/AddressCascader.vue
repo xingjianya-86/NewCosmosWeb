@@ -14,7 +14,8 @@ import {
  *
  * - v-model 语义：每一级都以**名称**双向绑定（update:province/city/district/town/village），
  *   与表单里已有的文本字段一致；内部按名称匹配 nc_regions_* 的主键来加载下一级。
- * - 旧数据只有文本没有 ID 时按名称匹配；匹配不到就把原值作为下拉的“当前项”保留，避免空白。
+ * - 旧数据只有文本没有 ID 时按名称匹配；仅当该级缺少区划数据时才把原值作为下拉的“当前项”
+ *   保留，避免空白。父级已解析且拿到了权威选项时，不属于父级的旧值会被清空（省市不串档）。
  * - 省份只读时用 el-input readonly 展示（历史档案的省份通常不可改）。
  */
 const props = withDefaults(
@@ -61,11 +62,22 @@ const loaded = {
 // 快速连续选择上级时，旧请求返回后不得覆盖新结果。
 let syncToken = 0
 
-/** 省份只读时仍可能需要用 el-input 展示，这里保证选项里也有当前值。 */
-function withLegacyValue(options: RegionOption[], value: string): RegionOption[] {
+/**
+ * 历史文本兜底：当前值不在真实区划里时，把它作为“当前项”塞进下拉，避免旧档案显示空白。
+ *
+ * 只在**本级没有可用区划**（父级未选 / 区划接口失败 / 该级数据未导入）时兜底。
+ * 一旦父级已解析、本级拿到了权威选项，就绝不再注入外来值——否则选了江苏省，
+ * 旧值「牡丹江市」会被当成合法城市继续显示（省市跨省串档）。
+ */
+function withLegacyValue(
+  options: RegionOption[],
+  value: string,
+  allowLegacy: boolean,
+): RegionOption[] {
   const name = (value ?? '').trim()
   if (!name) return options
   if (options.some((option) => option.name.trim() === name)) return options
+  if (!allowLegacy) return options
   return [{ id: -1, name }, ...options]
 }
 
@@ -75,11 +87,19 @@ const countyLocked = computed(() => props.lockedLevel >= 3)
 const townLocked = computed(() => props.lockedLevel >= 4)
 const villageLocked = computed(() => props.lockedLevel >= 5)
 
-const provinceOptions = computed(() => withLegacyValue(provinces.value, props.province))
-const cityOptions = computed(() => withLegacyValue(cities.value, props.city))
-const countyOptions = computed(() => withLegacyValue(counties.value, props.district))
-const townOptions = computed(() => withLegacyValue(towns.value, props.town))
-const villageOptions = computed(() => withLegacyValue(villages.value, props.village))
+const provinceOptions = computed(() => withLegacyValue(provinces.value, props.province, true))
+const cityOptions = computed(() =>
+  withLegacyValue(cities.value, props.city, props.disabled || cities.value.length === 0),
+)
+const countyOptions = computed(() =>
+  withLegacyValue(counties.value, props.district, props.disabled || counties.value.length === 0),
+)
+const townOptions = computed(() =>
+  withLegacyValue(towns.value, props.town, props.disabled || towns.value.length === 0),
+)
+const villageOptions = computed(() =>
+  withLegacyValue(villages.value, props.village, props.disabled || villages.value.length === 0),
+)
 
 /** 去掉行政区划常见后缀，兼容“林口”/“林口县”这类历史文本。 */
 function normalizeRegionName(value: string): string {
@@ -110,26 +130,28 @@ async function safeLoad(loader: () => Promise<RegionOption[]>): Promise<RegionOp
   }
 }
 
-function resetBelow(level: 'province' | 'city' | 'district' | 'town'): void {
-  if (level === 'province') {
-    cities.value = []
-    loaded.cityId = null
-    level = 'city'
-  }
+/** 主动清空本级及以下（父级变化 / 历史值不属于当前父级时调用）。 */
+function clearFrom(level: 'city' | 'district' | 'town' | 'village'): void {
   if (level === 'city') {
-    counties.value = []
-    loaded.countyId = null
-    level = 'district'
+    if (props.city) emit('update:city', '')
   }
-  if (level === 'district') {
-    towns.value = []
-    loaded.townId = null
-    level = 'town'
+  if (level === 'city' || level === 'district') {
+    if (props.district) emit('update:district', '')
   }
-  villages.value = []
+  if (level === 'city' || level === 'district' || level === 'town') {
+    if (props.town) emit('update:town', '')
+  }
+  if (props.village) emit('update:village', '')
 }
 
-/** 按当前 props 里的名称逐级对齐选项；只在父级 ID 变化时请求下一级。 */
+/**
+ * 按当前 props 里的名称逐级对齐选项；只在父级 ID 变化时请求下一级。
+ *
+ * 逐级“对账”：父级已解析且本级拿到了真实选项时，若当前值不属于该父级（典型是历史
+ * 档案省/市不匹配，如江苏省下面存着牡丹江市），主动清空本级及以下，绝不让跨省值继续
+ * 参与级联。父级未解析/选项为空（区划缺失或接口失败）时保留旧文本，避免误伤历史数据；
+ * 只读（disabled）表单不改动数据，仍把旧值作为当前项展示。
+ */
 async function refreshOptions(): Promise<void> {
   const token = ++syncToken
 
@@ -140,41 +162,97 @@ async function refreshOptions(): Promise<void> {
 
   const provinceId = resolveId(provinces.value, props.province)
   if (provinceId !== loaded.provinceId) {
-    loaded.provinceId = provinceId
-    resetBelow('province')
+    cities.value = []
+    counties.value = []
+    towns.value = []
+    villages.value = []
+    loaded.cityId = null
+    loaded.countyId = null
+    loaded.townId = null
     if (provinceId != null) {
-      cities.value = await safeLoad(() => getCities(provinceId))
+      const opts = await safeLoad(() => getCities(provinceId))
       if (token !== syncToken) return
+      cities.value = opts
     }
+    loaded.provinceId = provinceId
+  }
+
+  if (
+    !props.disabled &&
+    cities.value.length > 0 &&
+    (props.city ?? '').trim() &&
+    resolveId(cities.value, props.city) === null
+  ) {
+    clearFrom('city')
+    return
   }
 
   const cityId = resolveId(cities.value, props.city)
   if (cityId !== loaded.cityId) {
-    loaded.cityId = cityId
-    resetBelow('city')
+    counties.value = []
+    towns.value = []
+    villages.value = []
+    loaded.countyId = null
+    loaded.townId = null
     if (cityId != null) {
-      counties.value = await safeLoad(() => getCounties(cityId))
+      const opts = await safeLoad(() => getCounties(cityId))
       if (token !== syncToken) return
+      counties.value = opts
     }
+    loaded.cityId = cityId
+  }
+
+  if (
+    !props.disabled &&
+    counties.value.length > 0 &&
+    (props.district ?? '').trim() &&
+    resolveId(counties.value, props.district) === null
+  ) {
+    clearFrom('district')
+    return
   }
 
   const countyId = resolveId(counties.value, props.district)
   if (countyId !== loaded.countyId) {
-    loaded.countyId = countyId
-    resetBelow('district')
+    towns.value = []
+    villages.value = []
+    loaded.townId = null
     if (countyId != null) {
-      towns.value = await safeLoad(() => getTowns(countyId))
+      const opts = await safeLoad(() => getTowns(countyId))
       if (token !== syncToken) return
+      towns.value = opts
     }
+    loaded.countyId = countyId
+  }
+
+  if (
+    !props.disabled &&
+    towns.value.length > 0 &&
+    (props.town ?? '').trim() &&
+    resolveId(towns.value, props.town) === null
+  ) {
+    clearFrom('town')
+    return
   }
 
   const townId = resolveId(towns.value, props.town)
   if (townId !== loaded.townId) {
-    loaded.townId = townId
     villages.value = []
     if (townId != null) {
-      villages.value = await safeLoad(() => getVillages(townId))
+      const opts = await safeLoad(() => getVillages(townId))
+      if (token !== syncToken) return
+      villages.value = opts
     }
+    loaded.townId = townId
+  }
+
+  if (
+    !props.disabled &&
+    villages.value.length > 0 &&
+    (props.village ?? '').trim() &&
+    resolveId(villages.value, props.village) === null
+  ) {
+    clearFrom('village')
   }
 }
 

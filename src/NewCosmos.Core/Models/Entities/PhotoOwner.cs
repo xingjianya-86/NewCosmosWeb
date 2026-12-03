@@ -5,7 +5,7 @@ namespace NewCosmos.Models.Entities;
 /// <summary>
 /// 档案照片归属人（PC 端「插入照片 / 打开采集页」的前置校验结果）：
 /// 插入的照片必须挂到**已存在的档案人员**名下——身份证须 18 位合法且在低收入/高龄/临时救助
-/// 任一业务域存在。数据源与 <see cref="PhotoBackfillCandidate"/> 同一段三域 UNION CTE，
+/// 任一业务域存在。数据源与 <see cref="PhotoBackfillCandidate"/> 同一段四业务域 + 历史导入库 UNION CTE，
 /// 差别仅在本类型按身份证精确定位到一个人（而非按关键词分页模糊检索）。
 /// </summary>
 public class PhotoOwner
