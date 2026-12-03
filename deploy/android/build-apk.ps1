@@ -119,11 +119,21 @@ if (-not (Test-Path (Join-Path $androidDir 'gradlew.bat'))) {
 
 $packageJson = Get-Content (Join-Path $mobileDir 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $versionName = [string]$packageJson.version
-$lastSegment = ($versionName -split '\.')[-1]
-if ($lastSegment -notmatch '^\d+$') {
-    throw "mobile/package.json version must end with a numeric build number, got '$versionName'"
+
+# versionCode = 大版本*100000000 + 小版本*1000000 + YYMMDD。
+# 必须与 publish-all.ps1 的 Get-AndroidVersionCode 同口径：
+# 大版本/小版本更高时日期可以不递增，只有大/小版本相同才由日期决定。
+$versionParts = $versionName.Trim().TrimStart('v', 'V').Split('.')
+if ($versionParts.Count -lt 3 -or $versionParts[0] -notmatch '^\d+$' -or $versionParts[1] -notmatch '^\d+$') {
+    throw "mobile/package.json version must be major.minor.YYYYMMDD, got '$versionName'"
 }
-$versionCode = [int]$lastSegment
+if ($versionParts[2] -notmatch '^\d{8}$') {
+    throw "mobile/package.json version date segment must be YYYYMMDD, got '$versionName'"
+}
+$versionCode = [int]$versionParts[0] * 100000000 + [int]$versionParts[1] * 1000000 + [int]$versionParts[2].Substring(2)
+if ($versionCode -gt 2147483647) {
+    throw "Android versionCode exceeds int32 max: $versionName -> $versionCode"
+}
 
 if ($ServerUrl) {
     $ServerUrl = $ServerUrl.Trim().TrimEnd('/')

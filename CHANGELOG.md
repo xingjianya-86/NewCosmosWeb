@@ -232,6 +232,11 @@
 
 ### 修复
 
+- **Android versionCode 改为大版本/小版本优先**：原 versionCode 只取版本号日期段，
+  导致 `2.4.20261203` 会被 `2.3.20261207` 的日期挡住。现改为
+  `major*100000000 + minor*1000000 + YYMMDD`：大版本或小版本更高时日期无需递增，
+  只有大/小版本相同时才比较日期；`build-apk.ps1` 与发布检查同口径。
+
 - **转移净收入「计入收入」恒为 0.00**：Core 为月收入体系，`TransferIncome.TotalAmount` 应恒等于
   `MonthlyAmount`（发放次数只是参考字段）。旧 Web 表单没有回算，导致明细显示 0.00，
   且 `ApplicationFormService` 按 `TotalAmount` 汇总时漏掉转移收入。现前端月发放额变更即同步

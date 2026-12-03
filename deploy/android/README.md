@@ -85,7 +85,9 @@ $env:NC_ANDROID_KEY_PASS      = "********"   # 默认与 store 密码相同
 发布新版本：
 
 ```powershell
-# 1) 修改 mobile/package.json 的 version（末段同时作为 versionCode）
+# 1) 修改 mobile/package.json 的 version（major.minor.YYYYMMDD）
+#    versionCode = major*100000000 + minor*1000000 + YYMMDD
+#    大版本/小版本更高时日期可以不递增；只有大/小版本相同才由日期决定
 # 2) 构建
 .\deploy\android\build-apk.ps1 -Notes "本次更新内容"
 # 3) 上传 publish/android/newcosmos-<version>.apk 与 latest.json 到
@@ -95,7 +97,7 @@ $env:NC_ANDROID_KEY_PASS      = "********"   # 默认与 store 密码相同
 `latest.json` 字段：
 
 ```json
-{ "versionCode": 20261126, "versionName": "2.0.20261126",
+{ "versionCode": 200261126, "versionName": "2.0.20261126",
   "url": "https://cosmos-static.sua17.cn:20000/downloads/android/newcosmos-2.0.20261126.apk",
   "sha256": "<64 位小写 hex>", "notes": "更新说明" }
 ```
