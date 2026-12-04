@@ -8,6 +8,7 @@ import {
   Download,
   MoreFilled,
   Plus,
+  Printer,
   Refresh,
   Search,
   View,
@@ -31,6 +32,7 @@ import NcPageHeader from '@/components/NcPageHeader.vue'
 import NcStatusDot from '@/components/NcStatusDot.vue'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import { maskIdCard } from '@/views/applications/format'
+import PhotoPrintDialog from '@/views/photos/PhotoPrintDialog.vue'
 import { formatDateTimeText } from './archiveDisplay'
 
 const PAGE_SIZE = 20
@@ -88,6 +90,8 @@ const inserting = ref(false)
 
 const exporting = ref<'all' | 'selected' | null>(null)
 const deletingId = ref<number | null>(null)
+const printVisible = ref(false)
+const printIds = ref<number[]>([])
 
 let listTicket = 0
 let thumbToken = 0
@@ -471,11 +475,23 @@ async function exportPhotos(scope: 'all' | 'selected'): Promise<void> {
   }
 }
 
+function openPrint(ids?: number[]): void {
+  const target = ids && ids.length > 0 ? [...ids] : [...selectedIds.value]
+  if (target.length === 0) {
+    ElMessage.warning('请先勾选要打印的照片')
+    return
+  }
+  printIds.value = target
+  printVisible.value = true
+}
+
 function handleMoreCommand(command: string): void {
   if (command === 'export-all') {
     void exportPhotos('all')
   } else if (command === 'export-selected') {
     void exportPhotos('selected')
+  } else if (command === 'print-selected') {
+    openPrint()
   } else if (command === 'refresh') {
     void loadList()
   }
@@ -563,6 +579,13 @@ onBeforeUnmount(() => {
             >
               导出选中{{ selectedCount > 0 ? `（${selectedCount}）` : '' }}
             </el-button>
+            <el-button
+              :icon="Printer"
+              :disabled="selectedCount === 0"
+              @click="openPrint()"
+            >
+              打印选中{{ selectedCount > 0 ? `（${selectedCount}）` : '' }}
+            </el-button>
           </template>
           <el-dropdown v-else trigger="click" @command="handleMoreCommand">
             <el-button :icon="MoreFilled" :loading="exporting !== null">更多</el-button>
@@ -576,6 +599,9 @@ onBeforeUnmount(() => {
                   :disabled="exporting !== null || selectedCount === 0"
                 >
                   导出选中{{ selectedCount > 0 ? `（${selectedCount}）` : '' }}
+                </el-dropdown-item>
+                <el-dropdown-item command="print-selected" :disabled="selectedCount === 0">
+                  打印选中{{ selectedCount > 0 ? `（${selectedCount}）` : '' }}
                 </el-dropdown-item>
                 <el-dropdown-item command="refresh">刷新列表</el-dropdown-item>
               </el-dropdown-menu>
@@ -720,6 +746,14 @@ onBeforeUnmount(() => {
       <aside v-if="!isNarrow" class="preview-column">
         <NcCard title="照片预览" class="preview-card">
           <template #actions>
+            <el-button
+              v-if="previewItem"
+              size="small"
+              :icon="Printer"
+              @click="openPrint([previewItem.id])"
+            >
+              打印本张
+            </el-button>
             <NcStatusDot status="default" label="原图" />
           </template>
 
@@ -816,6 +850,13 @@ onBeforeUnmount(() => {
           </div>
         </dl>
       </div>
+
+      <template #footer>
+        <el-button v-if="previewItem" type="primary" :icon="Printer" @click="openPrint([previewItem.id])">
+          打印本张
+        </el-button>
+        <el-button @click="mobilePreviewVisible = false">关闭</el-button>
+      </template>
     </el-dialog>
 
     <el-dialog
@@ -886,6 +927,8 @@ onBeforeUnmount(() => {
         </el-button>
       </template>
     </el-dialog>
+
+    <PhotoPrintDialog v-model="printVisible" :photo-ids="printIds" />
   </div>
 </template>
 
