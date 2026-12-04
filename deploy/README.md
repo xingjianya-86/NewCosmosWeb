@@ -30,6 +30,7 @@ C:\Projects\publish-all.ps1
 1) Web 全量发布   2) Code 全量发布   3) All 全量发布
 4) Web 仅构建     5) Code 仅构建      6) 自定义步骤
 7) 清理           8) DryRun 体检      9) 查看版本与产物   0) 退出
+10) 继续上次失败的发布（存在断点时显示）
 ```
 
 选完再问版本号与更新说明；预检含 **NuGet 漏洞阻断**（有已知漏洞即中止，`-SkipVulnerabilityCheck` 可跳过）。
@@ -56,6 +57,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Projects\publish-all.ps1 
 - **Verify 步骤含回环下载校验**：把刚上传的 Windows 安装包 / Android APK 从服务器拉回，与清单、本地文件三方比对 SHA256；
 - **数据库 SQL 不再由发布工具执行**。Schema 在开发期随 `src/NewCosmos.Server/Migrations` 与 `Resources/Schema` 维护；
 - 本目录下的 `deploy-server.ps1`、`deploy-web-split.ps1`、`build-installers.ps1`、`build-apk.ps1` 仍作为底层执行器保留，可单独使用。
+
+### 失败重试 / 断点续跑（2026-12-04 起）
+
+- 步骤失败不再立刻终止整个发布：
+  - 交互模式：`R` 重试（默认）/ `W` 等 30 秒再试 / `S` 跳过继续 / `Q` 中止；
+  - `-NonInteractive`：疑似瞬时网络错误自动重试 `-RetryCount` 次（默认 2，`-RetryDelaySec` 默认 5 秒），`-NoRetry` 关闭。
+- `DownloadData`（`download.json` → `.1`）是 Code 的独立可选步骤：失败只进待办，不阻断主发布、`Verify`、`Git`；
+  只补下载页可执行：
+  `C:\Projects\publish-all.ps1 -Project Code -Only DownloadData -CodeVersion <版本>`。
+- 每个步骤完成即写断点 `C:\Projects\logs\publish-state.json`；失败后可直接重跑：
+  `C:\Projects\publish-all.ps1 -Resume`（或菜单 10），只执行未完成步骤，版本不变、不重复上传。
+- 全量成功后断点自动删除；失败退出码为 1，汇总里会列出未完成项与断点路径。
 
 ---
 
