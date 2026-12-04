@@ -72,7 +72,8 @@ public static class HealthStatusDeriver
                 StringComparison.Ordinal);
         var hasDisability = !string.IsNullOrWhiteSpace(disabilityType);
         var hasSevereDisability = hasDisability
-            && ClassificationConstants.DisabilityLevel.IsSevereLevel(disabilityLevel);
+            && ClassificationConstants.DisabilityLevel.IsSevereForAssistance(
+                disabilityLevel ?? string.Empty, disabilityType);
 
         var derived = (hasDisease, hasSevereDisability) switch
         {

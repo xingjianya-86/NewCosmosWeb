@@ -2422,9 +2422,10 @@ public sealed class ApplicationFormService(
                 disabilityLevel,
                 disabilityCertificateNo,
                 // is_disabled / is_severe_disability 与成员创建路径同口径：
-                // 类型非空 / 等级 ∈ {Level1, Level2, 一级, 二级}（不再走 IsSevereForAssistance 的三级智/精口径）
+                // 一、二级任意类型 + 三级智力/精神均计重残（IsSevereForAssistance 单点）。
                 disabilityType.Length > 0,
-                ClassificationConstants.DisabilityLevel.IsSevereLevel(disabilityLevel),
+                ClassificationConstants.DisabilityLevel.IsSevereForAssistance(
+                    disabilityLevel, disabilityType),
                 hukouAddress));
 
             // 年费最后赋值：避免 ObservableObject 的月费/月数/人数联动覆盖本次公式结果。
@@ -3363,9 +3364,10 @@ public sealed class ApplicationFormService(
         var disabilityType = ToCoreDisabilityType(member.DisabilityType);
         var disabilityLevel = ToCoreDisabilityLevel(member.DisabilityLevel);
         // 残疾标记按类型/等级派生后覆盖写入（与 FamilyMember.UpdateHealthStatus 同口径）：
-        // is_disabled = 残疾类型非空；is_severe_disability = 等级 ∈ {Level1, Level2, 一级, 二级}。
+        // is_disabled = 残疾类型非空；is_severe_disability = 一、二级任意类型 + 三级智力/精神。
         var isDisabled = disabilityType.Length > 0;
-        var isSevereDisability = ClassificationConstants.DisabilityLevel.IsSevereLevel(disabilityLevel);
+        var isSevereDisability = ClassificationConstants.DisabilityLevel.IsSevereForAssistance(
+            disabilityLevel, disabilityType);
         // 身体状况派生（写侧·共同生活成员）：一级疾病 = diseaseCategory，年龄取自身份证。
         var healthStatus = ToCoreHealthStatus(HealthStatusDeriver.Derive(
             member.DiseaseCategory,

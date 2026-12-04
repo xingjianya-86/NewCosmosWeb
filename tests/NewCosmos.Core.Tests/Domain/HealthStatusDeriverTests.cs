@@ -48,6 +48,22 @@ public class HealthStatusDeriverTests
             Derive(disabilityType: "Vision", disabilityLevel: "Level4", age: 30));
 
     [Theory]
+    [InlineData("Intellectual", "Level3")]
+    [InlineData("Mental", "Level3")]
+    [InlineData("智力", "三级")]
+    [InlineData("精神", "三级")]
+    public void 三级智力或精神_计重残(string disabilityType, string disabilityLevel)
+        => Assert.Equal(
+            HealthStatusConstants.SEVERE_DISABILITY,
+            Derive(disabilityType: disabilityType, disabilityLevel: disabilityLevel, age: 45));
+
+    [Xunit.Fact]
+    public void 三级视力仍非重度_一般()
+        => Assert.Equal(
+            HealthStatusConstants.FAIR_OR_WEAK,
+            Derive(disabilityType: "Vision", disabilityLevel: "Level3", age: 45));
+
+    [Theory]
     [InlineData(60)]
     [InlineData(63)]
     [InlineData(90)]

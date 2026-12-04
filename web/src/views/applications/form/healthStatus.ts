@@ -26,11 +26,13 @@ const SEVERE_DISEASE = HEALTH_STATUS_OPTIONS[2].value
 const SEVERE_DISABILITY = HEALTH_STATUS_OPTIONS[3].value
 const SEVERE_DISEASE_AND_DISABILITY = HEALTH_STATUS_OPTIONS[4].value
 
-/** 重残等级：一级/二级（DISABILITY_LEVEL_OPTIONS 前两项；表单值只有中文）。 */
+/** 重残等级：一级/二级任意类型；三级仅智力/精神（与 Core IsSevereForAssistance 同口径）。 */
 const SEVERE_DISABILITY_LEVELS: readonly string[] = [
   DISABILITY_LEVEL_OPTIONS[0].value,
   DISABILITY_LEVEL_OPTIONS[1].value,
 ]
+const LEVEL3 = DISABILITY_LEVEL_OPTIONS[2].value
+const INTELLECTUAL_OR_MENTAL_TYPES = new Set(['智力', '精神'])
 
 /** 残疾类型 Core key → 表单中文值（与 options.ts 的 value 一致）；key 统一小写比较。 */
 const DISABILITY_TYPE_ALIASES: Readonly<Record<string, string>> = {
@@ -174,7 +176,7 @@ export interface DeriveHealthStatusInput {
 /**
  * 派生身体状况（表单值口径）：
  * - hasDisease = diseaseCategory 非空且 ≠ '无任何疾病'；
- * - hasDisability = disabilityType 非空；重残 = 有残疾且等级 ∈ {一级, 二级}；
+ * - hasDisability = disabilityType 非空；重残 = 一级/二级任意类型，或三级智力/精神；
  * - 病+重残 → '重病且重残'；仅病 → '重病'；仅重残 → '重残'；
  *   有残疾非重残 / age ≥ 60 → FAIR（一般或较弱）；否则 → HEALTHY（健康或良好）；
  * - 地板：isSevereDisease = true 且结果 ∈ {HEALTHY, FAIR} → '重病'；
@@ -195,7 +197,10 @@ export function deriveHealthStatus(input: DeriveHealthStatusInput): string {
   const hasDisease = diseaseCategory !== '' && diseaseCategory !== NO_DISEASE_CATEGORY
   const hasDisability = disabilityType !== ''
   const hasSevereDisability =
-    hasDisability && SEVERE_DISABILITY_LEVELS.includes(disabilityLevel)
+    hasDisability &&
+    (SEVERE_DISABILITY_LEVELS.includes(disabilityLevel) ||
+      (disabilityLevel === LEVEL3 &&
+        INTELLECTUAL_OR_MENTAL_TYPES.has(disabilityType)))
   const hasNonSevereDisability = hasDisability && !hasSevereDisability
 
   let derived: string
