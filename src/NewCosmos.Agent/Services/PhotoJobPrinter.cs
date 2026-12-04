@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Printing;
 using NewCosmos.Constants;
+using NewCosmos.Helpers;
 using NewCosmos.Models.Results;
 using NewCosmos.Services.Core;
 using SkiaSharp;
@@ -21,6 +22,8 @@ public interface IPhotoJobPrinter
         string? printerName,
         int copies,
         string jobNo,
+        string? applicantName,
+        string? applicantIdCard,
         CancellationToken ct);
 }
 
@@ -46,6 +49,8 @@ public sealed class PhotoJobPrinter : IPhotoJobPrinter
         string? printerName,
         int copies,
         string jobNo,
+        string? applicantName,
+        string? applicantIdCard,
         CancellationToken ct)
     {
         if (photoData is not { Length: > 0 })
@@ -67,7 +72,20 @@ public sealed class PhotoJobPrinter : IPhotoJobPrinter
             using var memory = new MemoryStream(png.ToArray(), writable: false);
             using var image = Image.FromStream(memory);
 
-            PrintImage(image, effectiveLayout, printerName, effectiveCopies, jobNo, ct);
+            // 抬头文案与 PC 端共用 Core 的 PhotoCaptionHelper；类别传显示名，空类别不拼。
+            var categoryName = string.IsNullOrWhiteSpace(category)
+                ? null
+                : PhotoCategoryConstants.GetDisplayName(category);
+            PrintImage(
+                image,
+                effectiveLayout,
+                printerName,
+                effectiveCopies,
+                jobNo,
+                applicantName,
+                applicantIdCard,
+                categoryName,
+                ct);
 
             // 只记录任务号/类别/字节数，不写姓名、身份证号等个人信息。
             _logger.Info($"[PhotoPrint] 照片打印完成: No={jobNo}, Category={displayCategory}, Bytes={photoData.Length}");
@@ -93,6 +111,9 @@ public sealed class PhotoJobPrinter : IPhotoJobPrinter
         string? printerName,
         int copies,
         string jobNo,
+        string? applicantName,
+        string? applicantIdCard,
+        string? categoryName,
         CancellationToken ct)
     {
         using var document = new PrintDocument
@@ -135,7 +156,8 @@ public sealed class PhotoJobPrinter : IPhotoJobPrinter
             // 清零默认 1 英寸页边距；实际边界使用打印机的可打印区域（VisibleClipBounds）。
             document.DefaultPageSettings.Margins = new Margins(0, 0, 0, 0);
 
-            document.PrintPage += (_, e) => DrawPhoto(e, image, layout, ct);
+            document.PrintPage += (_, e) =>
+                DrawPhoto(e, image, layout, applicantName, applicantIdCard, categoryName, ct);
             document.Print();
         }
         catch (OperationCanceledException)
@@ -156,7 +178,14 @@ public sealed class PhotoJobPrinter : IPhotoJobPrinter
         }
     }
 
-    private static void DrawPhoto(PrintPageEventArgs e, Image image, string layout, CancellationToken ct)
+    private static void DrawPhoto(
+        PrintPageEventArgs e,
+        Image image,
+        string layout,
+        string? applicantName,
+        string? applicantIdCard,
+        string? categoryName,
+        CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
 
@@ -185,6 +214,34 @@ public sealed class PhotoJobPrinter : IPhotoJobPrinter
         {
             e.HasMorePages = false;
             return;
+        }
+
+        // 纸面抬头（与 PC 端 PhotoPrintService 同文案）：姓名 ｜ 身份证号 ｜ 照片类别。
+        // 有抬头时按 PC 口径预留 30pt 行高，照片区下移并缩高（最小 100pt），
+        // 避免整页版式加行后被挤到第二页；三者全空则不画，维持旧行为。
+        var caption = PhotoCaptionHelper.Build(applicantName, applicantIdCard, categoryName);
+        if (caption.Length > 0)
+        {
+            const float pointsToHundredthsInch = 100f / 72f;
+            var reserveHeight = 30f * pointsToHundredthsInch;
+            var minPhotoHeight = 100f * pointsToHundredthsInch;
+
+            using var font = new Font("宋体", 12f, FontStyle.Bold, GraphicsUnit.Point);
+            using var format = new StringFormat
+            {
+                Alignment = StringAlignment.Center,
+                LineAlignment = StringAlignment.Center,
+                FormatFlags = StringFormatFlags.NoWrap,
+                Trimming = StringTrimming.EllipsisCharacter
+            };
+            var captionRect = new RectangleF(printable.X, target.Y, printable.Width, reserveHeight);
+            graphics.DrawString(caption, font, Brushes.Black, captionRect, format);
+
+            target = new RectangleF(
+                target.X,
+                target.Y + reserveHeight,
+                target.Width,
+                Math.Max(target.Height - reserveHeight, minPhotoHeight));
         }
 
         // 等比缩放装入目标框并居中（不裁剪照片）。

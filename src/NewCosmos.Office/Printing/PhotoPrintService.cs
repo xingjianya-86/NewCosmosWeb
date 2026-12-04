@@ -43,7 +43,8 @@ public class PhotoPrintService : IPhotoPrintService
             return Result.Failure(ErrorCodes.PRINT_FAILED, "照片格式无法转换为打印格式");
 
         // 纸面抬头（2026-11-15）：姓名 ｜ 身份证号 ｜ 照片类别；三者全空 → 不插行，行为与旧版一致
-        var caption = BuildCaption(captionName, captionIdCard, captionCategory);
+        // 文案与 Agent 端共用 Core 的 PhotoCaptionHelper，避免两端漂移。
+        var caption = PhotoCaptionHelper.Build(captionName, captionIdCard, captionCategory);
         var hasCaption = caption.Length > 0;
 
         var imgPath = string.Empty;
@@ -164,17 +165,5 @@ public class PhotoPrintService : IPhotoPrintService
         }
     }
 
-    /// <summary>
-    /// 纸面抬头文本：姓名 ｜ 身份证号 ｜ 照片类别——只拼有值字段；
-    /// 三者全空返回空串（调用方据此不插抬头行，维持旧版行为）。
-    /// </summary>
-    private static string BuildCaption(string? name, string? idCard, string? category)
-    {
-        var parts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(name)) parts.Add($"姓名：{name.Trim()}");
-        if (!string.IsNullOrWhiteSpace(idCard)) parts.Add($"身份证号：{idCard.Trim()}");
-        if (!string.IsNullOrWhiteSpace(category)) parts.Add($"照片类别：{category.Trim()}");
-        return string.Join(" ｜ ", parts);
-    }
 }
 #endif

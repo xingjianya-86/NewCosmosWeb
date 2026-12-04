@@ -236,7 +236,16 @@ public sealed partial class JobTaskExecutor : IJobTaskExecutor
         _logger.Info($"[JobTask] 照片任务: No={jobNo}, Category={category}, Bytes={photoData.Length}");
 
         // 照片任务固定单面（IsDuplex=false），版式由 PhotoLayoutMapping 统一映射。
-        _photoPrinter.Print(photoData, layout, payload.PhotoCategory, printerName, copies, jobNo, ct);
+        _photoPrinter.Print(
+            photoData,
+            layout,
+            payload.PhotoCategory,
+            printerName,
+            copies,
+            jobNo,
+            payload.ApplicantName,
+            payload.ApplicantIdCard,
+            ct);
 
         _logger.Info($"[JobTask] 照片打印完成: No={jobNo}, Category={category}, Bytes={photoData.Length}");
         return Task.FromResult<string?>(null);
