@@ -14,6 +14,7 @@ namespace NewCosmos.Server.Services.Reprint;
 /// </summary>
 public sealed class TempReliefReprintProvider(
     ITempReliefService tempRelief,
+    ArchiveProductionDataService production,
     IDatabaseService database,
     IBusinessTimelineService timeline,
     ILoggerService logger)
@@ -98,7 +99,18 @@ public sealed class TempReliefReprintProvider(
                 appResult.Message ?? "临时救助申请不存在");
         }
 
-        return await BuildTemplatesAsync(appResult.Value.ReliefType, null, ct);
+        var rowsResult = await production.GetApplicableTemplateRowsAsync(
+            PrintBusinessTypes.TempRelief,
+            id,
+            appResult.Value.ReliefType,
+            operationOverride: null,
+            userId,
+            ct);
+        return rowsResult.IsFailure
+            ? Result.Failure<List<ReprintTemplateOption>>(
+                rowsResult.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
+                rowsResult.Message ?? "加载输出模板失败")
+            : ToApplicableTemplateOptions(rowsResult.Value ?? []);
     }
 
     public override async Task<Result<ReprintPrintData>> BuildPrintDataAsync(

@@ -11,6 +11,7 @@ using NewCosmos.Services.Domain.ElderlyBenefits;
 using NewCosmos.Services.Domain.Recovery;
 using NewCosmos.Services.Domain.SocialAssistance;
 using NewCosmos.Services.Domain.TempRelief;
+using NewCosmos.Services.Domain.UserManagement;
 using NewCosmos.Services.Utilities;
 
 namespace NewCosmos.Server.Services;
@@ -37,6 +38,7 @@ namespace NewCosmos.Server.Services;
 public sealed partial class ArchiveProductionDataService(
     ApplicationFormService forms,
     IApplicationService applications,
+    IUserService users,
     ArchivePrintDataService archivePrintData,
     AssetCheckPrintDataService assetChecks,
     ITempReliefService tempRelief,
@@ -448,10 +450,80 @@ public sealed partial class ArchiveProductionDataService(
         UserDto user,
         CancellationToken ct = default)
     {
+        var rowsResult = await GetApplicableTemplateRowsAsync(
+            businessType, businessId, classification, operationOverride, user, ct);
+        if (rowsResult.IsFailure)
+        {
+            return Result.Failure<List<ArchiveOutputTemplateResponse>>(
+                rowsResult.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
+                rowsResult.Message ?? "加载模板失败");
+        }
+
+        var templates = (rowsResult.Value ?? [])
+            .Select(template => new ArchiveOutputTemplateResponse(
+                template.Id,
+                template.Name,
+                NormalizeFileType(template.FileType),
+                template.DocType ?? string.Empty,
+                template.SortOrder,
+                // 清单里只剩适用模板，全选即「按分类与流程该打的都打」。
+                DefaultSelected: true))
+            .ToList();
+
+        return Result.Success(templates);
+    }
+
+    /// <summary>
+    /// 按记录取“真正适用”的模板行（分类命中 + 变动事实门 + 字段事实门 + 封面/目录排序）。
+    /// 供档案输出与单条补打共用；批量模板库仍走域并集查询，不复用本方法。
+    /// </summary>
+    public async Task<Result<List<PrintTemplateMetaRow>>> GetApplicableTemplateRowsAsync(
+        string businessType,
+        long? businessId,
+        string? classification,
+        string? operationOverride,
+        int userId,
+        CancellationToken ct = default)
+    {
+        var userResult = await users.GetByIdAsync(userId, ct);
+        if (userResult.IsFailure || userResult.Value is null)
+        {
+            return Result.Failure<List<PrintTemplateMetaRow>>(
+                userResult.ErrorCode ?? ErrorCodes.USER_NOT_FOUND,
+                userResult.Message ?? "当前登录用户不存在");
+        }
+
+        var user = userResult.Value;
+        return await GetApplicableTemplateRowsAsync(
+            businessType,
+            businessId,
+            classification,
+            operationOverride,
+            new UserDto(
+                user.Id,
+                user.Username,
+                user.FullName,
+                user.Phone,
+                user.OrganizationId,
+                user.OrganizationName),
+            ct);
+    }
+
+    /// <summary>
+    /// 按记录取“真正适用”的模板行（已解析用户版本）。
+    /// </summary>
+    public async Task<Result<List<PrintTemplateMetaRow>>> GetApplicableTemplateRowsAsync(
+        string businessType,
+        long? businessId,
+        string? classification,
+        string? operationOverride,
+        UserDto user,
+        CancellationToken ct = default)
+    {
         var normalized = NormalizeBusinessType(businessType);
         if (string.IsNullOrWhiteSpace(normalized))
         {
-            return Result.Failure<List<ArchiveOutputTemplateResponse>>(
+            return Result.Failure<List<PrintTemplateMetaRow>>(
                 ErrorCodes.VALIDATION_FAILED, "businessType 不能为空");
         }
 
@@ -471,7 +543,7 @@ public sealed partial class ArchiveProductionDataService(
         var templatesResult = await queue.ListTemplatesAsync(categories, ct);
         if (templatesResult.IsFailure)
         {
-            return Result.Failure<List<ArchiveOutputTemplateResponse>>(
+            return Result.Failure<List<PrintTemplateMetaRow>>(
                 templatesResult.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
                 templatesResult.Message ?? "加载模板失败");
         }
@@ -480,18 +552,7 @@ public sealed partial class ArchiveProductionDataService(
             normalized, businessId, resolvedClassification, operationOverride, user,
             templatesResult.Value ?? [], ct);
 
-        var templates = SortTemplates(applicable)
-            .Select(template => new ArchiveOutputTemplateResponse(
-                template.Id,
-                template.Name,
-                NormalizeFileType(template.FileType),
-                template.DocType ?? string.Empty,
-                template.SortOrder,
-                // 清单里只剩适用模板，全选即「按分类与流程该打的都打」。
-                DefaultSelected: true))
-            .ToList();
-
-        return Result.Success(templates);
+        return Result.Success(SortTemplates(applicable));
     }
 
     /// <summary>

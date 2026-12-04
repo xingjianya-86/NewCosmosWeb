@@ -14,6 +14,7 @@ namespace NewCosmos.Server.Services.Reprint;
 public sealed class AssetVerificationReprintProvider(
     IAssetVerificationService verifications,
     AssetCheckPrintDataService printData,
+    ArchiveProductionDataService production,
     IDatabaseService database,
     IBusinessTimelineService timeline,
     ILoggerService logger)
@@ -112,7 +113,18 @@ public sealed class AssetVerificationReprintProvider(
                 recordResult.Message ?? "核查记录不存在");
         }
 
-        return await BuildTemplatesAsync(ClassificationConstants.AssetVerification, null, ct);
+        var rowsResult = await production.GetApplicableTemplateRowsAsync(
+            PrintBusinessTypes.AssetVerification,
+            id,
+            ClassificationConstants.AssetVerification,
+            operationOverride: null,
+            userId,
+            ct);
+        return rowsResult.IsFailure
+            ? Result.Failure<List<ReprintTemplateOption>>(
+                rowsResult.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
+                rowsResult.Message ?? "加载输出模板失败")
+            : ToApplicableTemplateOptions(rowsResult.Value ?? []);
     }
 
     public override async Task<Result<ReprintPrintData>> BuildPrintDataAsync(

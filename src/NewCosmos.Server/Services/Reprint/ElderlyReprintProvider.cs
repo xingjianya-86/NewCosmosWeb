@@ -14,6 +14,7 @@ namespace NewCosmos.Server.Services.Reprint;
 /// </summary>
 public sealed class ElderlyReprintProvider(
     IElderlyApplicationService elderly,
+    ArchiveProductionDataService production,
     IDatabaseService database,
     IBusinessTimelineService timeline,
     ILoggerService logger)
@@ -133,7 +134,18 @@ public sealed class ElderlyReprintProvider(
                 appResult.Message ?? "普惠高龄登记不存在");
         }
 
-        return await BuildTemplatesAsync(ClassificationOf(appResult.Value), null, ct);
+        var rowsResult = await production.GetApplicableTemplateRowsAsync(
+            PrintBusinessTypes.ElderlyBenefits,
+            id,
+            ClassificationOf(appResult.Value),
+            operationOverride: null,
+            userId,
+            ct);
+        return rowsResult.IsFailure
+            ? Result.Failure<List<ReprintTemplateOption>>(
+                rowsResult.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
+                rowsResult.Message ?? "加载输出模板失败")
+            : ToApplicableTemplateOptions(rowsResult.Value ?? []);
     }
 
     public override async Task<Result<ReprintPrintData>> BuildPrintDataAsync(

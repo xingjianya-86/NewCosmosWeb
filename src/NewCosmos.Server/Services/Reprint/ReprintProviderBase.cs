@@ -228,6 +228,28 @@ public abstract class ReprintProviderBase(
         return Result.Success(options);
     }
 
+    /// <summary>
+    /// 档案输出/单条补打共用的“已判定适用”模板行 → 补打选项。
+    /// 行数据必须已由 <c>ArchiveProductionDataService.GetApplicableTemplateRowsAsync</c> 过滤、排序；
+    /// 这里不再二次判断分类/事实，避免两端口径漂移。
+    /// </summary>
+    protected Result<List<ReprintTemplateOption>> ToApplicableTemplateOptions(
+        IEnumerable<NewCosmos.Server.Services.PrintTemplateMetaRow> rows)
+    {
+        var options = rows
+            .Select(row => new ReprintTemplateOption(
+                row.Id,
+                row.Name ?? string.Empty,
+                row.DocType ?? string.Empty,
+                NormalizeFileType(row.FileType),
+                row.Categories ?? [],
+                IsApplicable: true,
+                IsDefaultSelected: true))
+            .ToList();
+
+        return Result.Success(options);
+    }
+
     /// <summary>关键词转 SQL LIKE 模式；空关键词返回 null。</summary>
     protected static string? ToLikePattern(string? keyword)
         => string.IsNullOrWhiteSpace(keyword) ? null : $"%{keyword.Trim()}%";

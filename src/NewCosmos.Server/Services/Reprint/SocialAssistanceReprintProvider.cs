@@ -16,6 +16,7 @@ using ApplicationEntity = NewCosmos.Models.Entities.Application;
 public sealed class SocialAssistanceReprintProvider(
     IApplicationService applications,
     ArchivePrintDataService printData,
+    ArchiveProductionDataService production,
     IDatabaseService database,
     IBusinessTimelineService timeline,
     ILoggerService logger)
@@ -109,7 +110,20 @@ public sealed class SocialAssistanceReprintProvider(
                 appResult.Message ?? "申请不存在");
         }
 
-        return await BuildTemplatesAsync(appResult.Value.ClassificationResult, null, ct);
+        // 单条补打必须与档案输出同口径：按记录分类取模板，再过变动事实门 + 字段事实门，
+        // 只返回真正适用的模板（一事一议/近亲属/无土地等不再默认进入勾选队列）。
+        var rowsResult = await production.GetApplicableTemplateRowsAsync(
+            PrintBusinessTypes.FamilyApplication,
+            id,
+            appResult.Value.ClassificationResult,
+            operationOverride: null,
+            userId,
+            ct);
+        return rowsResult.IsFailure
+            ? Result.Failure<List<ReprintTemplateOption>>(
+                rowsResult.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
+                rowsResult.Message ?? "加载输出模板失败")
+            : ToApplicableTemplateOptions(rowsResult.Value ?? []);
     }
 
     public override async Task<Result<ReprintPrintData>> BuildPrintDataAsync(
