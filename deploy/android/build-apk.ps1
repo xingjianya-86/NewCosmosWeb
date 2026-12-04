@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Build the NewCosmos Android shell APK (Capacitor WebView) and stage it for publishing.
 
