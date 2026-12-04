@@ -110,6 +110,7 @@ public static class PrintJobEndpoints
         PrintJobCreateRequest? request,
         HttpContext context,
         ArchivePrintDataService printData,
+        ArchiveProductionDataService production,
         ArchivePrintQueueService queue,
         PrinterBindingService printers,
         INewPermissionService permissions,
@@ -384,11 +385,39 @@ public static class PrintJobEndpoints
             if (!isOpenFolder && template is not null)
             {
                 var (_, extension) = ResolveFileType(template.FileType);
+
+                // 目录/封面必须走档案输出专属装配；直接复制业务成员表会导致目录整页空白。
+                var isDirectory = string.Equals(
+                    template.DocType?.Trim(), TemplateDocTypes.Directory, StringComparison.Ordinal);
+                var isCover = TemplateDocTypes.IsCover(template.DocType);
+                var partFields = data.Fields;
+                IReadOnlyList<Dictionary<string, string>> partRows = data.TableRows;
+                if (isDirectory || isCover)
+                {
+                    var partResult = await production.BuildReprintPartAsync(
+                        businessType,
+                        request.BusinessId ?? 0,
+                        data.Classification,
+                        template.DocType,
+                        data.Fields,
+                        user,
+                        [template],
+                        ct);
+                    if (partResult.Fields.Count == 0)
+                    {
+                        return ApiErrors.Write(context, StatusCodes.Status409Conflict,
+                            "TEMPLATE_FIELDS_EMPTY", $"模板字段装配失败（ID={template.Id}）");
+                    }
+
+                    partFields = partResult.Fields;
+                    partRows = partResult.TableRows;
+                }
+
                 // CopiesBySupporter 模板按人展开成逐 part（批量渲染器只出一份，不会自己迭代，
                 // 与桌面 ArchiveOutput 把 SupporterTableData 当 tableRows 的口径对齐）；
                 // 其余模板原样单 part，文件名与份数行为不变。
                 var expandedParts = SupporterPartExpander.Expand(
-                    configJson, data.Fields, data.SupporterTableData);
+                    configJson, partFields, data.SupporterTableData);
 
                 foreach (var expanded in expandedParts)
                 {
@@ -406,7 +435,7 @@ public static class PrintJobEndpoints
                         TemplateName = template.Name,
                         FileName = fileName,
                         Fields = expanded.Fields,
-                        TableRows = expanded.NameSuffix is null ? data.TableRows : []
+                        TableRows = expanded.NameSuffix is null ? partRows.ToList() : []
                     });
                 }
             }

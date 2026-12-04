@@ -128,6 +128,9 @@ public sealed partial class ArchiveFieldBuilder
     /// </summary>
     public async Task<ArchiveFieldBuildResult> BuildAsync(long applicationId, CancellationToken ct = default)
     {
+        // Web Server 启动时不会预热字典缓存；共享 Builder 依赖 GetValue 输出中文，
+        // 未预热会回退成英文 key（Han/Weak/Farming/Spouse 等）。桌面端已预热时这里为 no-op。
+        await _dictCacheService.EnsureFreshAsync(ct);
         var ok = await LoadApplicationDataAsync(applicationId, ct);
         if (!ok)
         {
@@ -940,7 +943,7 @@ if (membersResult.HasValue)
                 var m = sharedMembers[i];
                 var sharedIdx = i + 1;
                 _fieldData[$"{FieldKeys.SHARED_MEMBER_NAME}_{sharedIdx}"] = m.Name;
-                _fieldData[$"{FieldKeys.SHARED_MEMBER_GENDER}_{sharedIdx}"] = m.Gender ?? "";
+                _fieldData[$"{FieldKeys.SHARED_MEMBER_GENDER}_{sharedIdx}"] = DisplayGender(m.Gender);
                 _fieldData[$"{FieldKeys.SHARED_MEMBER_AGE}_{sharedIdx}"] = m.Age?.ToString() ?? "";
                 _fieldData[$"{FieldKeys.SHARED_MEMBER_RELATION}_{sharedIdx}"] = _dictCacheService.GetValue(DictionaryTypeCodes.FamilyRelationships, m.RelationshipToHead);
                 _fieldData[$"{FieldKeys.SHARED_MEMBER_EMPLOYMENT}_{sharedIdx}"] = _dictCacheService.GetValue(DictionaryTypeCodes.EmploymentStatuses, m.EmploymentStatus ?? "");
@@ -951,7 +954,7 @@ if (membersResult.HasValue)
 
                     // 模板15（分类施保调整表）家庭成员索引
                     _fieldData[$"FAMILY_MEMBER_NAME_{suffix}"] = m.Name;
-                    _fieldData[$"FAMILY_MEMBER_GENDER_{suffix}"] = m.Gender ?? "";
+                    _fieldData[$"FAMILY_MEMBER_GENDER_{suffix}"] = DisplayGender(m.Gender);
                     _fieldData[$"FAMILY_MEMBER_BIRTH_DATE_{suffix}"] = IdCardValidator.ExtractBirthDate(m.IdCard)?.ToString("yyyy-MM-dd") ?? "";
                     _fieldData[$"FAMILY_MEMBER_RELATION_{suffix}"] = _dictCacheService.GetValue(DictionaryTypeCodes.FamilyRelationships, m.RelationshipToHead);
                     _fieldData[$"FAMILY_MEMBER_HEALTH_{suffix}"] = _dictCacheService.GetValue(DictionaryTypeCodes.HealthStatuses, m.HealthStatus ?? "");
@@ -968,7 +971,7 @@ if (membersResult.HasValue)
 
                     // 模板16（经济财产声明书）共同生活成员索引
                     _fieldData[$"SHARED_NAME_{suffix}"] = m.Name;
-                    _fieldData[$"SHARED_GENDER_{suffix}"] = m.Gender ?? "";
+                    _fieldData[$"SHARED_GENDER_{suffix}"] = DisplayGender(m.Gender);
                     _fieldData[$"SHARED_NATIONALITY_{suffix}"] = _dictCacheService.GetValue(DictionaryTypeCodes.Ethnicities, m.Ethnicity ?? "");
                     _fieldData[$"SHARED_MARITAL_{suffix}"] = _dictCacheService.GetValue(DictionaryTypeCodes.MaritalStatuses, m.MaritalStatus ?? "");
                     _fieldData[$"SHARED_HEALTH_{suffix}"] = _dictCacheService.GetValue(DictionaryTypeCodes.HealthStatuses, m.HealthStatus ?? "");
@@ -986,7 +989,7 @@ if (membersResult.HasValue)
                 var m = sharedMembers[i];
                 var csIdx = i + 1;
                 _fieldData[$"CLASSIFIED_MEMBER_NAME_{csIdx}"] = m.Name;
-                _fieldData[$"CLASSIFIED_MEMBER_GENDER_{csIdx}"] = m.Gender ?? "";
+                _fieldData[$"CLASSIFIED_MEMBER_GENDER_{csIdx}"] = DisplayGender(m.Gender);
                 _fieldData[$"CLASSIFIED_MEMBER_BIRTH_DATE_{csIdx}"] = IdCardValidator.ExtractBirthDate(m.IdCard)?.ToString("yyyy-MM-dd") ?? "";
                 _fieldData[$"CLASSIFIED_MEMBER_RELATION_{csIdx}"] = _dictCacheService.GetValue(DictionaryTypeCodes.FamilyRelationships, m.RelationshipToHead);
                 _fieldData[$"CLASSIFIED_MEMBER_HEALTH_{csIdx}"] = _dictCacheService.GetValue(DictionaryTypeCodes.HealthStatuses, m.HealthStatus ?? "");
@@ -1037,7 +1040,7 @@ if (membersResult.HasValue)
             var s = supporters[i];
             var suffix = i + 1;
             _fieldData[$"{FieldKeys.SUPPORTER_NAME}_{suffix}"] = s.Name;
-            _fieldData[$"{FieldKeys.SUPPORTER_GENDER}_{suffix}"] = s.Gender ?? "";
+            _fieldData[$"{FieldKeys.SUPPORTER_GENDER}_{suffix}"] = DisplayGender(s.Gender);
             _fieldData[$"{FieldKeys.SUPPORTER_AGE}_{suffix}"] = s.Age?.ToString() ?? "";
             _fieldData[$"{FieldKeys.SUPPORTER_RELATION}_{suffix}"] = _dictCacheService.GetValue(DictionaryTypeCodes.FamilyRelationships, s.RelationshipToHead);
             _fieldData[$"{FieldKeys.SUPPORTER_AMOUNT}_{suffix}"] = FormatDecimal(s.AnnualSupportFee);
@@ -1053,7 +1056,7 @@ if (membersResult.HasValue)
 
             // 模板16（经济财产声明书）赡扶抚人索引
             _fieldData[$"SUPPORTER_NAME_{suffix}"] = s.Name;
-            _fieldData[$"SUPPORTER_GENDER_{suffix}"] = s.Gender ?? "";
+            _fieldData[$"SUPPORTER_GENDER_{suffix}"] = DisplayGender(s.Gender);
             _fieldData[$"SUPPORTER_AGE_{suffix}"] = s.Age?.ToString() ?? "";
             _fieldData[$"SUPPORTER_RELATION_{suffix}"] = _dictCacheService.GetValue(DictionaryTypeCodes.FamilyRelationships, s.RelationshipToHead);
             _fieldData[$"SUPPORTER_NATIONALITY_{suffix}"] = _dictCacheService.GetValue(DictionaryTypeCodes.Ethnicities, s.Ethnicity ?? "");
@@ -1181,12 +1184,12 @@ if (membersResult.HasValue)
             foreach (var s in supporters)
             {
                 var supporterRel = _dictCacheService.GetValue(DictionaryTypeCodes.FamilyRelationships, s.RelationshipToHead);
-                var supporterInfo = $"{s.Name} {s.Gender ?? ""} {(s.Age ?? 0)}岁 {supporterRel}";
+                var supporterInfo = $"{s.Name} {DisplayGender(s.Gender)} {(s.Age ?? 0)}岁 {supporterRel}";
 
                 _supporterTableData.Add(new Dictionary<string, string>
                 {
                     ["SUPPORTER_NAME"] = s.Name,
-                    ["SUPPORTER_GENDER"] = s.Gender ?? "",
+                    ["SUPPORTER_GENDER"] = DisplayGender(s.Gender),
                     ["SUPPORTER_AGE"] = s.Age?.ToString() ?? "",
                     ["SUPPORTER_RELATION"] = supporterRel,
                     ["SUPPORTER_INFO"] = supporterInfo,
@@ -2927,6 +2930,25 @@ if (membersResult.HasValue)
         => string.IsNullOrWhiteSpace(value)
             ? string.Empty
             : _dictCacheService.GetValue(category, value);
+
+    /// <summary>性别显示：优先字典缓存，缓存未命中/仍是 key 时回退 DictValueMapper。</summary>
+    private string DisplayGender(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return string.Empty;
+        var display = _dictCacheService.GetValue(DictionaryTypeCodes.Gender, value);
+        if (!string.IsNullOrWhiteSpace(display) && !string.Equals(display, value, StringComparison.Ordinal))
+        {
+            return display;
+        }
+
+        // 缓存未命中/仍是 key 时的兜底（共享源不能依赖 Web 独有 DictValueMapper）。
+        return value.Trim() switch
+        {
+            "Male" or "M" or "男" => "男",
+            "Female" or "F" or "女" => "女",
+            _ => value
+        };
+    }
 
     /// <summary>工作单位文案：空值显示“无工作单位”，非空显示“在X工作”。</summary>
     private static string WorkUnitText(string? workUnit)

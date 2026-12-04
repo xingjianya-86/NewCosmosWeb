@@ -19,6 +19,11 @@
   1. 在对应 `FieldKeys` 中定义；
   2. 在本 Builder 中供给；
   3. 模板 config 的 `fieldKey` 使用同一键。
+- `BuildAsync` 必须先 `await _dictCacheService.EnsureFreshAsync(ct)`：
+  Web Server 启动时不会预热字典缓存，未预热时 `GetValue` 会回退成英文 key
+  （`Han`/`Weak`/`Farming`/`Spouse`/`ResidentIdCard` 等）。
+- 性别等字典值统一走 `DisplayGender`（字典缓存优先，`DictValueMapper` 兜底），
+  不要直接输出 `m.Gender` / `s.Gender` 原始 key。
 - 改动后至少验证：
   ```powershell
   cd C:\Projects\NewCosmosWeb
@@ -47,6 +52,9 @@
 - 禁止在补打 Provider 中直接使用 `GetReprintDomainCategories` 作为单条记录模板范围。
   域并集只用于“批量打印模板库”，不能用于单条补打。
 - `ReprintProviderBase.BuildTemplatesAsync` 仅保留给固定模板/批量场景，新代码不要再用它做单条记录清单。
+- 补打任务里目录/封面必须调用
+  `ArchiveProductionDataService.BuildReprintPartAsync(...)` 装配；
+  禁止把业务成员 `data.TableRows` 直接复制给目录 part，否则目录整页空白。
 
 ## 覆盖域
 

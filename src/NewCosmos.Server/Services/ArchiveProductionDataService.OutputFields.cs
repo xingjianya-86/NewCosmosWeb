@@ -3,6 +3,7 @@ using System.Text.Json;
 using NewCosmos.Constants;
 using NewCosmos.Helpers;
 using NewCosmos.Models.Enums;
+using NewCosmos.Server.Contracts;
 using NewCosmos.Services.Utilities;
 
 namespace NewCosmos.Server.Services;
@@ -60,6 +61,56 @@ public sealed partial class ArchiveProductionDataService
         }
 
         return (new Dictionary<string, string>(baseFields, StringComparer.Ordinal), []);
+    }
+
+    /// <summary>
+    /// 补打任务单模板装配：目录/封面必须走专属字段与行数据，不能直接复用业务成员表。
+    /// 与档案输出共用 <see cref="BuildForTemplateAsync"/>，避免补打目录再次空白。
+    /// </summary>
+    public async Task<(Dictionary<string, string> Fields, List<Dictionary<string, string>> TableRows)> BuildReprintPartAsync(
+        string businessType,
+        long businessId,
+        string? classification,
+        string? docType,
+        Dictionary<string, string> baseFields,
+        UserDto user,
+        IReadOnlyList<PrintTemplateMetaRow> selectedTemplates,
+        CancellationToken ct = default)
+    {
+        var fields = new Dictionary<string, string>(baseFields, StringComparer.Ordinal);
+        if (string.Equals(docType?.Trim(), TemplateDocTypes.Directory, StringComparison.Ordinal)
+            && !fields.ContainsKey(FieldKeys.OPERATOR_UNIT))
+        {
+            var operatorUnit = FirstNonEmpty(user.OrganizationName, user.Username);
+            if (!string.IsNullOrWhiteSpace(operatorUnit))
+            {
+                fields[FieldKeys.OPERATOR_UNIT] = operatorUnit;
+            }
+        }
+
+        var directoryTemplates = selectedTemplates
+            .Select(template =>
+            {
+                var (dateField, copies) = ReadDirectoryTemplateConfig(
+                    template.ConfigJson, classification);
+                return new ArchiveDirectoryTemplate(
+                    template.Id,
+                    template.Name,
+                    template.DocType ?? string.Empty,
+                    template.SortOrder,
+                    dateField,
+                    copies);
+            })
+            .ToList();
+
+        return await BuildForTemplateAsync(
+            businessType,
+            businessId,
+            classification,
+            docType,
+            fields,
+            ct,
+            directoryTemplates);
     }
 
     // ───────────────────────────── 封面 ─────────────────────────────

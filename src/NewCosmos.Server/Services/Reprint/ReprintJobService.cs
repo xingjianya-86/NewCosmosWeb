@@ -14,6 +14,7 @@ namespace NewCosmos.Server.Services.Reprint;
 public sealed class ReprintJobService(
     ArchivePrintQueueService queue,
     PrinterBindingService printers,
+    ArchiveProductionDataService production,
     IDatabaseService database,
     ILoggerService logger)
 {
@@ -70,7 +71,7 @@ public sealed class ReprintJobService(
                 dataResult.Message ?? "打印数据装配失败");
         }
 
-        var partsResult = await BuildPartsAsync(ids, dataResult.Value, null, ct);
+        var partsResult = await BuildPartsAsync(ids, dataResult.Value, null, user, ct);
         if (partsResult.IsFailure || partsResult.Value is null)
         {
             return Result.Failure<ReprintJobCreated>(
@@ -173,7 +174,7 @@ public sealed class ReprintJobService(
                 }
             }
 
-            var partsResult = await BuildPartsAsync(recordTemplateIds, dataResult.Value, templateCache, ct);
+            var partsResult = await BuildPartsAsync(recordTemplateIds, dataResult.Value, templateCache, user, ct);
             if (partsResult.IsFailure || partsResult.Value is null)
             {
                 errors.Add($"{record.Name}: {partsResult.Message ?? "模板加载失败"}");
@@ -321,10 +322,10 @@ public sealed class ReprintJobService(
         IReadOnlyList<long> templateIds,
         ReprintPrintData data,
         Dictionary<long, PrintTemplateMetaRow>? templateCache,
+        UserDto user,
         CancellationToken ct)
     {
-        var parts = new List<PrintBatchPart>(templateIds.Count);
-
+        var metas = new List<PrintTemplateMetaRow>(templateIds.Count);
         foreach (var templateId in templateIds)
         {
             PrintTemplateMetaRow? meta;
@@ -355,16 +356,56 @@ public sealed class ReprintJobService(
                     ErrorCodes.NOT_FOUND, $"模板不存在（ID={templateId}）");
             }
 
+            metas.Add(meta);
+        }
+
+        var parts = new List<PrintBatchPart>(metas.Count);
+        foreach (var meta in metas)
+        {
+            var isDirectory = string.Equals(
+                meta.DocType?.Trim(), TemplateDocTypes.Directory, StringComparison.Ordinal);
+            var isCover = TemplateDocTypes.IsCover(meta.DocType);
+
+            // 目录/封面必须走档案输出的专属装配；直接复制业务成员表会导致目录整页空白。
+            Dictionary<string, string> fields;
+            List<Dictionary<string, string>> tableRows;
+            if (isDirectory || isCover)
+            {
+                var partResult = await production.BuildReprintPartAsync(
+                    data.DomainKey,
+                    data.BusinessId,
+                    data.Classification,
+                    meta.DocType,
+                    data.Fields,
+                    user,
+                    metas,
+                    ct);
+                if (partResult.Fields.Count == 0)
+                {
+                    return Result.Failure<List<PrintBatchPart>>(
+                        ErrorCodes.DB_QUERY_ERROR,
+                        $"模板字段装配失败（ID={meta.Id}）");
+                }
+
+                fields = partResult.Fields;
+                tableRows = partResult.TableRows;
+            }
+            else
+            {
+                fields = new Dictionary<string, string>(data.Fields, StringComparer.Ordinal);
+                tableRows = data.TableRows
+                    .Select(row => new Dictionary<string, string>(row, StringComparer.Ordinal))
+                    .ToList();
+            }
+
             var (_, extension) = ResolveFileType(meta.FileType);
             parts.Add(new PrintBatchPart
             {
                 TemplateId = meta.Id,
                 TemplateName = meta.Name,
                 FileName = BuildFileName(meta.Name, extension),
-                Fields = new Dictionary<string, string>(data.Fields, StringComparer.Ordinal),
-                TableRows = data.TableRows
-                    .Select(row => new Dictionary<string, string>(row, StringComparer.Ordinal))
-                    .ToList()
+                Fields = fields,
+                TableRows = tableRows
             });
         }
 
