@@ -36,6 +36,7 @@ import {
   mergeLandConfirmationImports,
   mergeSubsidyImports,
   normalizeLandUsage,
+  recalcSubsidyRow,
   type EditableLedgerKey,
   type LandConfirmationGroupRow,
   type LandConfirmationPersonRow,
@@ -224,6 +225,62 @@ const landAreaMetrics = computed(() => [
   { label: '转包面积', value: `${formatNumber(landTotals.value.subleasedArea)} 亩` },
   { label: '承包面积', value: `${formatNumber(landTotals.value.contractedArea)} 亩` },
 ])
+
+/**
+ * 农业补贴「比例系数」：土地确权归户表跨组汇总的家庭份数 ÷ 总份数。
+ * 与桌面 UpdateSubsidyRatioCommand 同口径（0–1）。
+ */
+const subsidyLandRatio = computed(() => {
+  const total = landTotals.value.totalShares
+  return total > 0 ? landTotals.value.familyShares / total : 0
+})
+
+const subsidyLandRatioPercent = computed(() =>
+  `${(subsidyLandRatio.value * 100).toFixed(2)}%`,
+)
+
+/**
+ * 把确权家庭比例一次性写入全部农业补贴明细的比例系数，并重算每行金额。
+ * 只改前端表单，保存时仍由服务端按 Core 口径重算落库。
+ */
+function applyLandRatioToSubsidies(): void {
+  const rows = ledgerRows('subsidies')
+  if (rows.length === 0) {
+    ElMessage.warning('暂无农业补贴明细，无法更新比例')
+    return
+  }
+
+  const totalShares = landTotals.value.totalShares
+  const familyShares = landTotals.value.familyShares
+  if (totalShares <= 0) {
+    ElMessage.warning('未录入土地确权份数（家庭份数/总份数为 0），无法计算比例')
+    return
+  }
+
+  const rawRatio = familyShares / totalShares
+  if (rawRatio <= 0) {
+    ElMessage.warning('家庭份数为 0，计算出的比例无效，请先检查土地确权归户表')
+    return
+  }
+
+  // DB 列为 NUMERIC(5,4)，且比例系数语义限定 0–1。
+  const ratio = Math.min(1, Math.round(rawRatio * 10000) / 10000)
+  for (const row of rows) {
+    row.ratioFactor = ratio
+    recalcSubsidyRow(row)
+  }
+
+  const detail = `家庭 ${formatNumber(familyShares, 1)} 份 ÷ 总 ${formatNumber(totalShares, 1)} 份`
+  if (rawRatio > 1) {
+    ElMessage.warning(
+      `家庭份数超过总份数（${detail}），比例已按 1 处理，请核对土地确权归户表`,
+    )
+    return
+  }
+  ElMessage.success(
+    `已按 ${(ratio * 100).toFixed(2)}%（${detail}）更新 ${rows.length} 条补贴明细`,
+  )
+}
 
 function formatNumber(value: number, digits = 2): string {
   if (!Number.isFinite(value)) return '0'
@@ -903,7 +960,25 @@ async function importLandConfirmation(): Promise<void> {
             @add="addLedgerRow(ledger)"
             @remove="removeLedgerRow(ledger, $event)"
             @import="handleImport(ledger.key)"
-          />
+          >
+            <template v-if="ledger.key === 'subsidies'" #toolbar>
+              <div class="subsidy-ratio">
+                <span class="subsidy-ratio__text">
+                  计算比例：<strong>{{ subsidyLandRatioPercent }}</strong>
+                  （家庭 {{ formatNumber(landTotals.familyShares, 1) }} 份 ÷
+                  总 {{ formatNumber(landTotals.totalShares, 1) }} 份）
+                </span>
+                <el-button
+                  size="small"
+                  plain
+                  :disabled="busy"
+                  @click="applyLandRatioToSubsidies"
+                >
+                  按确权家庭比例填写
+                </el-button>
+              </div>
+            </template>
+          </EconomicLedgerTable>
 
           <!-- 核对数据带入结果：仅展示，不进 ApplicationFormModel（存款额已写入上方金融资产行） -->
           <section
@@ -1358,6 +1433,31 @@ async function importLandConfirmation(): Promise<void> {
 .land-field :deep(.el-input-number .el-input__inner) {
   font-family: var(--nc-font-mono);
   text-align: left;
+}
+
+.subsidy-ratio {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px dashed var(--nc-amber);
+  border-radius: var(--nc-radius-sm);
+  background-color: var(--nc-amber-soft);
+}
+
+.subsidy-ratio__text {
+  color: var(--nc-muted-2);
+  font-size: var(--nc-text-xs);
+  line-height: 1.6;
+}
+
+.subsidy-ratio__text strong {
+  color: var(--nc-amber-dark);
+  font-family: var(--nc-font-mono);
+  font-size: var(--nc-text-sm);
 }
 
 .land-summary {

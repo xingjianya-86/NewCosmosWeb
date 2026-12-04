@@ -273,6 +273,8 @@ function addRow(): void {
     <div v-if="expanded" class="ledger__body">
       <p v-if="hint" class="ledger__hint">{{ hint }}</p>
 
+      <slot name="toolbar" />
+
       <div v-if="rows.length === 0" class="ledger__empty">
         <span>暂无明细，点击新增</span>
         <el-button size="small" plain :icon="Plus" :disabled="busy" @click="addRow">
