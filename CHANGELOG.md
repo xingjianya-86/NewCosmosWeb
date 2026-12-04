@@ -238,6 +238,14 @@
 
 ### 修复
 
+- **Step4「申请理由」不会自动生成「原因详情」**：`Step4Survey.vue` 此前只做了 v-model 绑定，
+  切换申请理由后详情恒为空。现新增只读接口 `POST /api/applications/reason-preview`，
+  复用 Core `FamilySituationTextBuilder` 按保存链路同一口径生成「家庭情况说明」
+  （申请人/户口/家庭人数/重病重残/收入/土地/资产/赡养人/补贴），前端切换理由即回填、
+  进入 Step4 时对「已选理由但详情为空」的历史档案在编辑态自动补一次，并提供
+  「按当前表单重新生成」按钮；保存时把 Step4 的申请理由/详情同步写回主表
+  `application_reason/application_reason_detail`（原先只写调查表，打印/月报读到的是旧主表值），
+  读取调查表时把历史中文理由归一化为字典 key。生成结果按 Step4 编辑器上限截断 500 字，只读模式不触发。
 - **Android versionCode 改为大版本/小版本优先**：原 versionCode 只取版本号日期段，
   导致 `2.4.20261203` 会被 `2.3.20261207` 的日期挡住。现改为
   `major*100000000 + minor*1000000 + YYMMDD`：大版本或小版本更高时日期无需递增，

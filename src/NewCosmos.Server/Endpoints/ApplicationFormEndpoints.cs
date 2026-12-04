@@ -24,6 +24,7 @@ public static class ApplicationFormEndpoints
     {
         app.MapGet("/api/applications/{id}/form", GetFormAsync);
         app.MapPost("/api/applications/income-preview", PreviewIncomeAsync);
+        app.MapPost("/api/applications/reason-preview", PreviewReasonAsync);
         app.MapGet("/api/applications/asset-source/{assetCheckId}", GetAssetSourceAsync);
         app.MapPost("/api/applications/form", CreateAsync);
         app.MapPut("/api/applications/{id}/form", UpdateAsync);
@@ -105,6 +106,40 @@ public static class ApplicationFormEndpoints
         }
 
         var result = await forms.PreviewIncomeAsync(request, userId, ct);
+        return result.IsFailure
+            ? MapResult(context, result)
+            : Results.Json(result.Value);
+    }
+
+    /// <summary>
+    /// 原因详情实时预览：按当前表单值生成「家庭情况说明」，不落库。
+    /// 只读接口，权限与表单读取一致（INCOME_VIEW）；已有申请仍走数据范围校验。
+    /// </summary>
+    private static async Task<IResult> PreviewReasonAsync(
+        ApplicationFormSaveRequest? request,
+        HttpContext context,
+        ApplicationFormService forms,
+        INewPermissionService permissions,
+        CancellationToken ct)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.INCOME_VIEW, ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        if (context.GetUserId() is not { } userId)
+        {
+            return Unauthorized(context);
+        }
+
+        if (request is null)
+        {
+            return InvalidRequest(context, "请求体不能为空");
+        }
+
+        var result = await forms.PreviewApplicationReasonAsync(request, userId, ct);
         return result.IsFailure
             ? MapResult(context, result)
             : Results.Json(result.Value);

@@ -154,7 +154,7 @@ public sealed class ApplicationFormService(
                     : ToSupporterFallbackDto(supporter, familySize))
                 .ToList(),
             ToEconomyDto(app),
-            ToSurveyDto(surveyResult.Value),
+            ToSurveyDto(app, surveyResult.Value),
             await ToClassificationDtoAsync(app, ct),
             ToEconomicDetailsDto(economicDetailsResult.Value),
             caregiverDtos,
@@ -307,6 +307,8 @@ public sealed class ApplicationFormService(
             // 主表只有 hukou_*_id 与 city_id/county_id/... 等 ID 列：按名称解析后一并落库。
             await ApplyAddressIdsAsync(application, basic, ct);
         }
+        // Step4 是 Web 端申请理由/详情的唯一编辑入口，保存时同步回主表。
+        ApplySurveyReasonToApplication(application, request.Survey);
         ApplyHeadMemberToApplication(application, members);
         ApplyEconomy(application, request.Economy, familySize, alimonyAnnual, totals);
         var landTotalsResult = await ApplyEconomicDetailsTotalsAsync(
@@ -516,6 +518,9 @@ public sealed class ApplicationFormService(
         {
             ApplyHeadMemberToApplication(application, updateMembers);
         }
+        // Step4 是 Web 端申请理由/详情的唯一编辑入口，保存时同步回主表
+        // （打印/档案/月报/近亲属备案都读 application_reason* 列）。
+        ApplySurveyReasonToApplication(application, request.Survey);
 
         var familySize = request.Members is { } memberList
             ? ResolveFamilySize(memberList)
@@ -630,13 +635,116 @@ public sealed class ApplicationFormService(
         int userId,
         CancellationToken ct = default)
     {
+        var prepared = await PreparePreviewApplicationAsync(request, userId, ct);
+        if (prepared.IsFailure)
+        {
+            return Result.Failure<ApplicationIncomePreviewDto>(
+                prepared.ErrorCode!, prepared.Message!);
+        }
+
+        var application = prepared.Value;
+        return Result.Success(new ApplicationIncomePreviewDto(
+            application.TotalAnnualIncome,
+            application.TotalFamilyIncome,
+            application.PerCapitaAnnualIncome,
+            application.PerCapitaIncome));
+    }
+
+    /// <summary>
+    /// 原因详情实时预览：按保存链路同一 Core 口径生成「家庭情况说明」，**不写库**。
+    /// 生成器与桌面 ApplicationFormViewModel.GenerateApplicationReasonDetail 同源
+    /// （<see cref="FamilySituationTextBuilder"/>），前端只负责触发与回填。
+    /// </summary>
+    public async Task<Result<ApplicationReasonPreviewDto>> PreviewApplicationReasonAsync(
+        ApplicationFormSaveRequest request,
+        int userId,
+        CancellationToken ct = default)
+    {
+        var prepared = await PreparePreviewApplicationAsync(request, userId, ct);
+        if (prepared.IsFailure)
+        {
+            return Result.Failure<ApplicationReasonPreviewDto>(
+                prepared.ErrorCode!, prepared.Message!);
+        }
+
+        var application = prepared.Value;
+
+        // 理由以本次 Step4 的 survey 为准，旧客户端/补全入口只在 basic 带值时兜底。
+        var reason = DictValueMapper.ToFormApplicationReason(FirstNonEmpty(
+            request.Survey?.ApplicationReason,
+            request.Basic?.ApplicationReason,
+            application.ApplicationReason));
+        if (string.IsNullOrWhiteSpace(reason))
+        {
+            return Result.Success(new ApplicationReasonPreviewDto(string.Empty));
+        }
+
+        var details = request.EconomicDetails;
+        var sharedMembers = (request.Members ?? [])
+            .Where(member => !IsSupportMemberDto(member))
+            .ToList();
+
+        var context = new FamilySituationContext
+        {
+            ApplicantName = application.ApplicantName,
+            HukouType = ToHukouTypeDisplay(application.HukouType),
+            FamilySize = application.FamilySize,
+            SickMembers = sharedMembers
+                .Where(member => member.IsSevereDisease || IsSevereHealthStatus(member.HealthStatus))
+                .Select(member => (member.Name ?? string.Empty, member.HealthStatus ?? string.Empty))
+                .ToList(),
+            Reason = reason,
+            WorkIncomeTotal = application.WorkIncomeTotal,
+            BusinessIncomeTotal = application.BusinessIncomeTotal,
+            PropertyIncomeTotal = application.PropertyIncomeTotal,
+            TransferIncomeTotal = application.TransferIncomeTotal,
+            OtherIncomeTotal = application.OtherIncomeTotal,
+            AlimonyIncome = application.AlimonyIncome,
+            TotalFamilyIncome = application.TotalFamilyIncome,
+            PerCapitaIncome = application.PerCapitaIncome,
+            TotalAnnualIncome = application.TotalAnnualIncome,
+            PerCapitaAnnualIncome = application.PerCapitaAnnualIncome,
+            RigidExpenditure = application.RigidExpenditure,
+            FamilyLandArea = application.FamilyLandArea,
+            LandIncomeTotal = application.LandIncomeTotal,
+            SubsidyTotal = application.SubsidyTotal,
+            // 比例说明与保存/月报同源：无明细可算时传 null（不输出注记）。
+            SubsidyRatioPercent = details?.Subsidies is { } subsidies
+                ? Math.Round(SubsidyRatioHelper.GetEffectiveRatio(subsidies) * 100m, 2)
+                : null,
+            PropertyCount = details?.FamilyProperties?.Count ?? 0,
+            VehicleCount = details?.Vehicles?.Count ?? 0,
+            MachineryCount = details?.Machineries?.Count ?? 0,
+            SupporterGroups = BuildSupporterGroups(request.Supporters)
+        };
+
+        var text = FamilySituationTextBuilder.Build(context);
+        // 与桌面 Step4 编辑器 MaxLength=500 对齐（前端 textarea maxlength 同值），
+        // 避免生成文本超出表单可编辑长度后用户无法核对/修改。
+        if (text.Length > 500)
+        {
+            text = text[..500];
+        }
+
+        return Result.Success(new ApplicationReasonPreviewDto(text));
+    }
+
+    /// <summary>
+    /// 收入/原因预览的公共准备：加载在范围申请并套用本次表单值，得到一份**内存态**
+    /// Application（不写库），后续按保存链路同一 Core 口径取汇总。
+    /// </summary>
+    private async Task<Result<ApplicationEntity>> PreparePreviewApplicationAsync(
+        ApplicationFormSaveRequest request,
+        int userId,
+        CancellationToken ct)
+    {
         ApplicationEntity application;
         if (request.Id is > 0)
         {
             var storedResult = await LoadInScopeAsync(request.Id.Value, userId, ct);
             if (storedResult.IsFailure)
             {
-                return Result.Failure<ApplicationIncomePreviewDto>(
+                return Result.Failure<ApplicationEntity>(
                     storedResult.ErrorCode!, storedResult.Message!);
             }
 
@@ -658,6 +766,11 @@ public sealed class ApplicationFormService(
             {
                 application.ApplicantIdCard = basic.ApplicantIdCard.Trim();
             }
+            // 家庭情况说明要用户口口径；Step1 改了户口未保存时也必须按当前表单生成。
+            if (!string.IsNullOrWhiteSpace(basic.HukouType))
+            {
+                application.HukouType = basic.HukouType.Trim();
+            }
         }
 
         var familySize = request.Members is { } memberList
@@ -668,13 +781,16 @@ public sealed class ApplicationFormService(
             var storedMembers = await familyMembers.GetByApplicationIdAsync(request.Id.Value, ct);
             if (storedMembers.IsFailure)
             {
-                return Result.Failure<ApplicationIncomePreviewDto>(
+                return Result.Failure<ApplicationEntity>(
                     storedMembers.ErrorCode!, storedMembers.Message!);
             }
 
             var shared = (storedMembers.Value ?? []).Where(m => !IsSupportMember(m)).ToList();
             familySize = ResolveApplicationFamilySize(0, shared);
         }
+
+        // 原因说明里“家庭共 N 人”必须与收入汇总同一人数口径。
+        application.FamilySize = familySize;
 
         var alimonyAnnual = request.Supporters is { } supporters
             ? ResolveAlimonyAnnual(supporters, familySize)
@@ -688,15 +804,11 @@ public sealed class ApplicationFormService(
             application, request.EconomicDetails, familySize, request.Members, request.Id, ct);
         if (detailsResult.IsFailure)
         {
-            return Result.Failure<ApplicationIncomePreviewDto>(
+            return Result.Failure<ApplicationEntity>(
                 detailsResult.ErrorCode!, detailsResult.Message!);
         }
 
-        return Result.Success(new ApplicationIncomePreviewDto(
-            application.TotalAnnualIncome,
-            application.TotalFamilyIncome,
-            application.PerCapitaAnnualIncome,
-            application.PerCapitaIncome));
+        return Result.Success(application);
     }
 
     /// <summary>
@@ -3581,21 +3693,44 @@ public sealed class ApplicationFormService(
             app.PerCapitaAnnualIncome,
             app.PerCapitaIncome);
 
-    private static ApplicationFormSurveyDto ToSurveyDto(HouseholdSurvey? survey)
-        => survey is null
-            ? new ApplicationFormSurveyDto(
-                string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty,
-                string.Empty, string.Empty, string.Empty)
-            : new ApplicationFormSurveyDto(
-                FormatDate(survey.SurveyDate),
-                survey.SurveyorName ?? string.Empty,
-                survey.SurveyorOrganization ?? string.Empty,
-                survey.ApplicationReason ?? string.Empty,
-                survey.ApplicationReasonDetail ?? string.Empty,
-                survey.SurveyNotes ?? string.Empty,
-                survey.RespondentName ?? string.Empty,
-                survey.RespondentRelation ?? string.Empty,
-                survey.SurveyConclusion ?? string.Empty);
+    private static ApplicationFormSurveyDto ToSurveyDto(
+        ApplicationEntity application,
+        HouseholdSurvey? survey)
+    {
+        if (survey is null)
+        {
+            return new ApplicationFormSurveyDto(
+                string.Empty, string.Empty, string.Empty,
+                // 调查表尚未建立时，主表 application_reason* 是唯一存量来源：
+                // 回显到 Step4 才能让保存链路把同一份理由写回，打印/月报不丢。
+                DictValueMapper.ToCoreApplicationReason(application.ApplicationReason),
+                application.ApplicationReasonDetail ?? string.Empty,
+                string.Empty, string.Empty, string.Empty, string.Empty);
+        }
+
+        var reason = DictValueMapper.ToCoreApplicationReason(survey.ApplicationReason);
+        var detail = survey.ApplicationReasonDetail ?? string.Empty;
+        if (reason.Length == 0)
+        {
+            reason = DictValueMapper.ToCoreApplicationReason(application.ApplicationReason);
+        }
+        if (detail.Length == 0)
+        {
+            detail = application.ApplicationReasonDetail ?? string.Empty;
+        }
+
+        return new ApplicationFormSurveyDto(
+            FormatDate(survey.SurveyDate),
+            survey.SurveyorName ?? string.Empty,
+            survey.SurveyorOrganization ?? string.Empty,
+            // 历史/导入数据可能存中文（"因病"），下拉 value 是 key；统一归一化后再回显。
+            reason,
+            detail,
+            survey.SurveyNotes ?? string.Empty,
+            survey.RespondentName ?? string.Empty,
+            survey.RespondentRelation ?? string.Empty,
+            survey.SurveyConclusion ?? string.Empty);
+    }
 
     private static ApplicationFormEconomicDetailsDto ToEconomicDetailsDto(EconomicDetailData data)
         => new(
@@ -3782,6 +3917,98 @@ public sealed class ApplicationFormService(
                 member.MemberCategory, member.IsApplicant, member.RelationshipToHead),
             MemberCategoryConstants.SUPPORT,
             StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>请求 DTO 口径的赡养行判定（与 <see cref="IsSupportMember"/> 同口径）。</summary>
+    private static bool IsSupportMemberDto(ApplicationFormMemberDto member)
+        => string.Equals(
+            MemberCategoryHelper.Normalize(
+                member.MemberCategory, member.IsApplicant, member.Relation),
+            MemberCategoryConstants.SUPPORT,
+            StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 重病/重残判定：按健康状态【显示值】命中，兼容字典键与已中文化的存量值
+    /// （与桌面 ApplicationFormViewModel.IsSevereHealthStatus 同口径）。
+    /// </summary>
+    private static bool IsSevereHealthStatus(string? healthStatus)
+    {
+        var display = DictDisplayHelper.GetHealthStatusDisplay(healthStatus);
+        return display is HealthStatusConstants.SEVERE_DISEASE_DISPLAY
+            or HealthStatusConstants.SEVERE_DISABILITY_DISPLAY
+            or HealthStatusConstants.SEVERE_DISEASE_AND_DISABILITY_DISPLAY;
+    }
+
+    /// <summary>户口类型 key/中文 → 家庭情况说明用中文显示。</summary>
+    private static string ToHukouTypeDisplay(string? value)
+        => DictValueMapper.ToCoreHukouType(value) switch
+        {
+            ClassificationConstants.HukouType.URBAN => "城市户口",
+            ClassificationConstants.HukouType.RURAL => "农村户口",
+            _ => string.Empty
+        };
+
+    /// <summary>
+    /// 赡养/抚养/扶养人按类型分组（人数 + 年给付），供家庭情况说明使用。
+    /// 类型为空统一按「赡养」归并，避免生成两段同名说明。
+    /// </summary>
+    private static List<(string PersonType, int Count, decimal AnnualFee)> BuildSupporterGroups(
+        IEnumerable<ApplicationFormSupporterDto>? supporterDtos)
+    {
+        if (supporterDtos is null)
+        {
+            return [];
+        }
+
+        return supporterDtos
+            .Select(dto => new
+            {
+                PersonType = NormalizeSupporterType(dto.PersonType),
+                AnnualFee = dto.AnnualSupportFee ?? 0m
+            })
+            .GroupBy(item => item.PersonType)
+            .Select(group => (
+                PersonType: group.Key,
+                Count: group.Count(),
+                AnnualFee: group.Sum(item => item.AnnualFee)))
+            .ToList();
+    }
+
+    private static string NormalizeSupporterType(string? personType)
+        => (personType ?? string.Empty).Trim() switch
+        {
+            "抚养" => "抚养",
+            "扶养" => "扶养",
+            _ => "赡养"
+        };
+
+    /// <summary>
+    /// Step4 的申请理由/详情是 Web 端唯一编辑入口：保存时同步写回主表，
+    /// 保证打印、档案、月报、近亲属备案读取的 application_reason* 与调查表一致。
+    /// 两段都为空时保留主表原值（不因未进入 Step4 的普通保存静默清空）。
+    /// </summary>
+    private static void ApplySurveyReasonToApplication(
+        ApplicationEntity application,
+        ApplicationFormSurveyDto? survey)
+    {
+        if (survey is null)
+        {
+            return;
+        }
+
+        var reason = (survey.ApplicationReason ?? string.Empty).Trim();
+        var detail = (survey.ApplicationReasonDetail ?? string.Empty).Trim();
+        if (reason.Length == 0 && detail.Length == 0)
+        {
+            return;
+        }
+
+        if (reason.Length > 0)
+        {
+            application.ApplicationReason = DictValueMapper.ToCoreApplicationReason(reason);
+        }
+
+        application.ApplicationReasonDetail = detail;
+    }
 
     /// <summary>去空格、去空值、去重后追加，供导入接口拼身份证/姓名清单。</summary>
     private static void AddDistinct(List<string> values, HashSet<string> seen, string? value)

@@ -501,6 +501,12 @@ public sealed record ApplicationIncomePreviewDto(
     decimal PerCapitaAnnualIncome,
     decimal PerCapitaIncome);
 
+/// <summary>
+/// 原因详情实时预览（只读、不落库）。按保存链路同一 Core 口径生成
+/// 「家庭情况说明」，供 Step4 选择申请理由后自动填充。
+/// </summary>
+public sealed record ApplicationReasonPreviewDto(string ReasonDetail);
+
 /// <summary>归档完成返回。</summary>
 public sealed record ApplicationFormCompleteResult(string Status, int CurrentStep);
 

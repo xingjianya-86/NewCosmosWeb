@@ -131,6 +131,32 @@ export function previewApplicationIncome(
     .then((response) => response.data)
 }
 
+/** 原因详情实时预览返回（只读、不落库）。 */
+export interface ApplicationReasonPreview {
+  reasonDetail: string
+}
+
+/**
+ * 原因详情实时预览入参：与收入预览同一批经济数据 + 本次 Step4 的申请理由，
+ * 不提交分类/回访等无关块（服务端只读，绝不落库）。
+ */
+export interface ApplicationReasonPreviewRequest extends ApplicationIncomePreviewRequest {
+  survey: ApplicationFormModel['survey']
+}
+
+/**
+ * 原因详情实时预览：按当前表单生成「家庭情况说明」，不写库。
+ * Step4 选择申请理由后自动填充原因详情；生成逻辑只在服务端 Core。
+ */
+export function previewApplicationReason(
+  request: ApplicationReasonPreviewRequest,
+  signal?: AbortSignal,
+): Promise<ApplicationReasonPreview> {
+  return apiHttp
+    .post<ApplicationReasonPreview>('/applications/reason-preview', request, { signal })
+    .then((response) => response.data)
+}
+
 /** 分类认定；body 可选，外壳会先保存再调用。 */
 export function classifyApplication(
   id: number | string,
