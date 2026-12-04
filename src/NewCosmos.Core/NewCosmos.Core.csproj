@@ -53,4 +53,15 @@
     <PackageReference Include="SkiaSharp" Version="3.119.4" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- 档案字段装配共享源：桌面端 (NewCosmosCode) 与 Web Core 编译同一份文件，禁止各维护一份。 -->
+    <Compile Include="..\..\NewCosmos.ArchiveFields\src\**\*.cs"
+             Link="Shared\ArchiveFields\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <Target Name="EnsureArchiveFieldsSharedSource" BeforeTargets="BeforeBuild"
+          Condition="!Exists('$(MSBuildProjectDirectory)\..\..\NewCosmos.ArchiveFields\src\ArchiveFieldBuilder.cs')">
+    <Error Text="找不到档案字段共享源：..\..\NewCosmos.ArchiveFields\src\ArchiveFieldBuilder.cs。" />
+  </Target>
+
 </Project>

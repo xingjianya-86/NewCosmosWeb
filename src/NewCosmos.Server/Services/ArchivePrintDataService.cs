@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.Extensions.DependencyInjection;
 using System.Text.Json;
 using NewCosmos.Constants;
 using NewCosmos.Helpers;
@@ -7,26 +8,29 @@ using NewCosmos.Models.Results;
 using NewCosmos.Server.Contracts;
 using NewCosmos.Services.Core;
 using NewCosmos.Services.Database;
+using NewCosmos.Services.Domain.ArchiveManagement;
+using NewCosmos.Services.Domain.UserManagement;
 
 namespace NewCosmos.Server.Services;
 
 /// <summary>
-/// 档案制作页推送打印的数据装配：只读 <see cref="ApplicationFormService"/> 返回的 DTO，
-/// 不重抄收入/分类/保障金公式，也不修改表单服务。
+/// 档案制作页推送打印的数据装配。
 /// <para>
-/// 输出键一律使用 <see cref="FieldKeys"/> 常量（PC Agent 按模板 config_json 的 fieldKey 映射到占位符）。
-/// DTO 没有的字段直接跳过，不硬造、不报错。
+/// 先用 <see cref="ApplicationFormService"/> 做数据范围/越权检查，然后把完整字段装配交给
+/// 桌面端与 Web 端共用的 <see cref="ArchiveFieldBuilder"/>（单一实现，避免两端字段口径漂移）。
+/// 输出键一律使用 <see cref="FieldKeys"/> 常量，PC Agent 按模板 config_json 的 fieldKey 映射到占位符。
 /// </para>
 /// </summary>
-public sealed class ArchivePrintDataService(ApplicationFormService forms, IDatabaseService database)
+public sealed class ArchivePrintDataService(ApplicationFormService forms, IDatabaseService database, IServiceProvider services)
 {
     public async Task<Result<ArchivePrintData>> BuildAsync(
         long applicationId,
         int userId,
         CancellationToken ct = default)
     {
+        // 先过表单服务的数据范围/越权检查（与旧实现同口径），再交给共享字段装配器。
         var formResult = await forms.GetFormAsync(applicationId, userId, ct);
-        if (formResult.IsFailure)
+        if (formResult.IsFailure || formResult.Value is null)
         {
             return Result.Failure<ArchivePrintData>(
                 formResult.ErrorCode ?? ErrorCodes.APPLICATION_NOT_FOUND,
@@ -34,156 +38,49 @@ public sealed class ArchivePrintDataService(ApplicationFormService forms, IDatab
         }
 
         var form = formResult.Value;
-        var basic = form.Basic;
-        var economy = form.Economy;
-        var classification = form.Classification;
+        var userResult = await services.GetRequiredService<IUserService>().GetByIdAsync(userId, ct);
+        if (userResult.IsFailure || userResult.Value is null)
+        {
+            return Result.Failure<ArchivePrintData>(
+                ErrorCodes.USER_NOT_FOUND,
+                "当前登录用户不存在，无法装配档案字段");
+        }
+
+        var user = userResult.Value;
+        var builder = ActivatorUtilities.CreateInstance<ArchiveFieldBuilder>(
+            services,
+            userId,
+            user.OrganizationId ?? 0,
+            user.FullName ?? string.Empty);
+
+        var built = await builder.BuildAsync(applicationId, ct);
+        if (built.Fields.Count == 0 && built.TableRows.Count == 0)
+        {
+            return Result.Failure<ArchivePrintData>(
+                ErrorCodes.APPLICATION_NOT_FOUND,
+                "档案字段装配失败：未查询到申请记录");
+        }
+
         var data = new ArchivePrintData
         {
-            ApplicantName = basic.ApplicantName ?? string.Empty,
-            ApplicantIdCard = basic.ApplicantIdCard ?? string.Empty,
+            ApplicantName = string.IsNullOrWhiteSpace(built.ApplicantName)
+                ? form.Basic.ApplicantName ?? string.Empty
+                : built.ApplicantName,
+            ApplicantIdCard = string.IsNullOrWhiteSpace(built.ApplicantIdCard)
+                ? form.Basic.ApplicantIdCard ?? string.Empty
+                : built.ApplicantIdCard,
             Classification = FirstNonEmpty(
-                classification?.ClassificationResult,
-                classification?.ClassificationText)
+                form.Classification?.ClassificationResult,
+                form.Classification?.ClassificationText)
         };
 
-        // ── 申请人 ──
-        Put(data.Fields, FieldKeys.APPLICANT_NAME, basic.ApplicantName);
-        Put(data.Fields, FieldKeys.APPLICANT_ID_CARD, basic.ApplicantIdCard);
-        Put(data.Fields, FieldKeys.CONTACT_PHONE, basic.Phone);
-        // 字典列落库为 Core key，文书是给人看的 → 出口统一转中文（唯一权威 DictValueMapper）。
-        Put(data.Fields, FieldKeys.APPLICANT_GENDER, DictValueMapper.ToFormGender(basic.Gender));
-        Put(data.Fields, FieldKeys.MARITAL_STATUS, DictValueMapper.ToFormMaritalStatus(basic.MaritalStatus));
-        Put(data.Fields, FieldKeys.HEALTH_STATUS, DictValueMapper.ToFormHealthStatus(basic.HealthStatus));
-        Put(data.Fields, FieldKeys.APPLICATION_REASON,
-            DictValueMapper.ToFormApplicationReason(basic.ApplicationReason));
-        Put(data.Fields, FieldKeys.APPLICATION_REASON_DETAIL, basic.ApplicationReasonDetail);
-        Put(data.Fields, FieldKeys.STATUS, form.StatusText);
-
-        // ── 家庭人口 ──
-        // FormDto 未直接暴露 family_size；members = 户主 + 共同生活成员（不含赡养人），
-        // 有成员时按行数回填，否则跳过（不臆造 1 人）。
-        var memberCount = form.Members?.Count ?? 0;
-        if (memberCount > 0)
+        foreach (var (key, value) in built.Fields)
         {
-            var familySizeText = memberCount.ToString(CultureInfo.InvariantCulture);
-            Put(data.Fields, FieldKeys.FAMILY_SIZE, familySizeText);
-            Put(data.Fields, FieldKeys.HEAD_FAMILY_SIZE, familySizeText);
-            Put(data.Fields, FieldKeys.APPLICANT_COUNT, familySizeText);
-
-            var head = form.Members!.FirstOrDefault(m => m.IsHouseholdHead);
-            Put(data.Fields, FieldKeys.HEAD_ID_CARD,
-                FirstNonEmpty(head?.IdCard, basic.ApplicantIdCard));
+            data.Fields[key] = value;
         }
 
-        // ── 地址 / 乡镇村 ──
-        var hukouAddress = JoinAddress(
-            basic.HukouProvince, basic.HukouCity, basic.HukouDistrict,
-            basic.HukouTown, basic.HukouVillage, basic.HukouDetailAddress);
-        Put(data.Fields, FieldKeys.HUKOU_ADDRESS, hukouAddress);
-
-        var residenceAddress = JoinAddress(
-            basic.Province, basic.City, basic.District,
-            basic.Town, basic.Village, basic.Address);
-        Put(data.Fields, FieldKeys.FAMILY_ADDRESS, residenceAddress);
-        Put(data.Fields, FieldKeys.RESIDENCE_ADDRESS, residenceAddress);
-        Put(data.Fields, FieldKeys.FAMILY_DETAIL_ADDRESS, basic.Address);
-
-        Put(data.Fields, FieldKeys.TOWN, FirstNonEmpty(basic.HukouTown, basic.Town));
-        Put(data.Fields, FieldKeys.COMMUNITY, FirstNonEmpty(basic.HukouVillage, basic.Village));
-        Put(data.Fields, FieldKeys.FAMILY_VILLAGE, FirstNonEmpty(basic.HukouVillage, basic.Village));
-        Put(data.Fields, FieldKeys.DISTRICT, FirstNonEmpty(basic.HukouDistrict, basic.District));
-
-        // ── 申请编号 / 分类 ──
-        Put(data.Fields, FieldKeys.APPLICATION_NO, form.ApplicationNo);
-        // FormDto 没有独立 application_date；2026-11 口径「申请日期=调查日期」，
-        // 有调查日时同值供给 APPLICATION_DATE，同时回填 SURVEY_DATE。
-        Put(data.Fields, FieldKeys.SURVEY_DATE, form.Survey?.SurveyDate);
-        Put(data.Fields, FieldKeys.APPLICATION_DATE, form.Survey?.SurveyDate);
-        Put(data.Fields, FieldKeys.APPLY_CATEGORY, classification?.ClassificationText);
-        Put(data.Fields, FieldKeys.CLASSIFICATION_RESULT,
-            FirstNonEmpty(classification?.ClassificationText, classification?.ClassificationResult));
-
-        // ── 异地协助：调查走访情况（按入户调查结论生成，不按分类） ──
-        if (string.Equals(form.ApplicationType, ApplicationTypeConstants.REMOTE_ASSISTANCE, StringComparison.OrdinalIgnoreCase))
-        {
-            var conclusion = form.Survey?.SurveyConclusion?.Trim();
-            if (string.IsNullOrEmpty(conclusion)) conclusion = "属实";
-            Put(data.Fields, FieldKeys.SURVEY_VISIT_SITUATION,
-                $"经入户调查和邻里走访，该家庭情况{conclusion}。");
-        }
-
-        // ── 入户调查表(159) / 邻里访问调查表(162) 复合字段 ──
-        // 逐项对齐桌面 ArchiveProductionViewModel.DocumentFields 的构建器；
-        // DTO 缺块（如经济明细未加载）时按桌面同款输出 "-" 或跳过，不硬造。
-        var details = form.EconomicDetails;
-        Put(data.Fields, FieldKeys.APPLICANT_AGE,
-            AddressResolver.ExtractAgeFromIdCard(basic.ApplicantIdCard));
-        Put(data.Fields, FieldKeys.INCOME_SITUATION, BuildIncomeSituationText(basic, economy, details));
-        Put(data.Fields, FieldKeys.INCOME_SOURCE, BuildIncomeSourceSummary(economy, details));
-        Put(data.Fields, FieldKeys.INCOME_LABOR_DESC, BuildLaborIncomeDesc(details));
-        Put(data.Fields, FieldKeys.INCOME_BUSINESS_DESC, BuildBusinessIncomeDesc(details));
-        Put(data.Fields, FieldKeys.INCOME_BREEDING_DESC, BuildBreedingIncomeDesc(details));
-        Put(data.Fields, FieldKeys.PROPERTY_FARM_EQUIPMENT, BuildFarmEquipmentDesc(details));
-        Put(data.Fields, FieldKeys.PROPERTY_VEHICLE, BuildVehicleDesc(details));
-        Put(data.Fields, FieldKeys.PROPERTY_HOUSE_DESC, BuildHouseDesc(details));
-        Put(data.Fields, FieldKeys.RIGID_EXPENDITURE_DETAIL, BuildRigidExpenditureDetail(details));
-        Put(data.Fields, FieldKeys.GOVERNMENT_OPINION, BuildGovernmentOpinion(form.Survey));
-        Put(data.Fields, FieldKeys.FAMILY_MEMBER_INFO,
-            BuildFamilyMemberInfoText(basic, form.Members));
-        // 享受待遇类别（简称）：异地协助无分类时 ConvertFromCode 返回空 → Put 跳过，不硬造。
-        Put(data.Fields, FieldKeys.SURVEY_CLASSIFICATION,
-            ClassificationConstants.ConvertFromCode(
-                FirstNonEmpty(classification?.ClassificationResult, classification?.ClassificationText) ?? string.Empty));
-        Put(data.Fields, FieldKeys.APPLY_CLASSIFICATION,
-            ClassificationConstants.ConvertFromCode(
-                FirstNonEmpty(classification?.ClassificationResult, classification?.ClassificationText) ?? string.Empty));
-
-        // ── 保障金 ──
-        Put(data.Fields, FieldKeys.GUARANTEE_AMOUNT,
-            FormatAmount(classification?.HouseholdMonthlyGuaranteeAmount));
-
-        // ── 收入（年口径为主，月口径顺带供给；键均来自 FieldKeys） ──
-        if (economy is not null)
-        {
-            Put(data.Fields, FieldKeys.TOTAL_FAMILY_INCOME_ANNUAL, FormatAmount(economy.TotalAnnualIncome));
-            Put(data.Fields, FieldKeys.PER_CAPITA_INCOME_ANNUAL, FormatAmount(economy.PerCapitaAnnualIncome));
-            Put(data.Fields, FieldKeys.TOTAL_FAMILY_INCOME_MONTHLY, FormatAmount(economy.TotalFamilyIncome));
-            Put(data.Fields, FieldKeys.PER_CAPITA_INCOME_MONTHLY, FormatAmount(economy.PerCapitaIncome));
-        }
-
-        // ── 银行 ──
-        // FieldKeys 只有通用「一卡通账号」TR_BANK_ACCOUNT，没有通用开户行键；
-        // 开户行名称不硬套高龄/照料人专用键，直接跳过。
-        Put(data.Fields, FieldKeys.TR_BANK_ACCOUNT, basic.BankAccount);
-
-        // ── 成员表 ──
-        if (form.Members is { Count: > 0 })
-        {
-            foreach (var member in form.Members)
-            {
-                var row = new Dictionary<string, string>(StringComparer.Ordinal);
-                Put(row, FieldKeys.FAMILY_MEMBER_NAME, member.Name);
-                Put(row, FieldKeys.FAMILY_MEMBER_ID_CARD, member.IdCard);
-                Put(row, FieldKeys.FAMILY_MEMBER_RELATION,
-                    DictValueMapper.ToFormRelationship(member.Relation));
-                Put(row, FieldKeys.FAMILY_MEMBER_ADDRESS,
-                    FirstNonEmpty(member.HukouAddress, member.HomeAddress));
-                Put(row, FieldKeys.FAMILY_MEMBER_AGE,
-                    member.Age?.ToString(CultureInfo.InvariantCulture));
-                Put(row, FieldKeys.FAMILY_MEMBER_HUKOU,
-                    DictValueMapper.ToFormHukouType(member.HukouType));
-                Put(row, FieldKeys.FAMILY_MEMBER_EMPLOYMENT,
-                    DictValueMapper.ToFormEmploymentStatus(member.EmploymentStatus));
-                if (row.Count > 0)
-                {
-                    data.TableRows.Add(row);
-                }
-            }
-        }
-
-        // ── 赡养抚养扶养人：模板9/16/74 索引槽 + 赡养费承诺书按人行 ──
-        BuildSupporterPrintData(data, form.Supporters, form.Members);
-
+        data.TableRows.AddRange(built.TableRows);
+        data.SupporterTableData.AddRange(built.SupporterTableData);
         return Result.Success(data);
     }
 

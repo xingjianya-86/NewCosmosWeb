@@ -206,6 +206,7 @@ builder.Services.AddSingleton<IEconomicDetailService, EconomicDetailService>();
 builder.Services.AddSingleton<IApplicationService, ApplicationService>();
 builder.Services.AddSingleton<IImportedArchiveService, ImportedArchiveService>();
 builder.Services.AddSingleton<ISpecialApprovalService, SpecialApprovalService>();
+builder.Services.AddSingleton<NewCosmos.Services.Domain.ArchiveManagement.IArchiveSpecialApprovalFieldsProvider, ArchiveSpecialApprovalFieldsProvider>();
 builder.Services.AddScoped<ApplicationFormService>();
 
 // AI 重病判定（三级管线：确定性 → nc_sys_ai_judgments 缓存 → 服务端 LLM）。

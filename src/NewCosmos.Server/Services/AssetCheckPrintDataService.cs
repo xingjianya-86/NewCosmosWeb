@@ -140,6 +140,8 @@ public sealed class AssetCheckPrintDataService(IDatabaseService database)
         Put(payload.Fields, FieldKeys.OPERATOR_UNIT,
             FirstNonEmpty(operatorRow?.OperatorUnitName, organization?.OrganizationName));
         Put(payload.Fields, FieldKeys.OPERATOR_UNIT_PHONE, organization?.OrganizationPhone);
+        Put(payload.Fields, FieldKeys.CIVIL_ASSISTANT_NAME, operatorRow?.OperatorName);
+        Put(payload.Fields, FieldKeys.STATUS, head.Status);
 
         // ── 人数 / 日期 ──
         var memberCount = members.Count.ToString(CultureInfo.InvariantCulture);
@@ -175,6 +177,8 @@ public sealed class AssetCheckPrintDataService(IDatabaseService database)
             Put(payload.Fields, FieldKeys.AGENT_ID_CARD, agent.AgentIdCard);
             Put(payload.Fields, FieldKeys.AGENT_ID_TYPE,
                 FirstNonEmpty(agent.AgentIdTypeDisplay, agent.AgentIdType));
+            Put(payload.Fields, FieldKeys.AGENT_CERT_TYPE,
+                FirstNonEmpty(agent.AgentIdTypeDisplay, agent.AgentIdType));
             Put(payload.Fields, FieldKeys.AGENT_RELATION, agentRelationDisplay);
         }
 
@@ -201,6 +205,9 @@ public sealed class AssetCheckPrintDataService(IDatabaseService database)
                 agentRelationDisplay);
         }
 
+        Put(payload.Fields, FieldKeys.FAMILY_MEMBER_INFO,
+            BuildFamilyMemberInfo(head, members));
+
         // ── 同批次人员表 ──
         foreach (var member in members)
         {
@@ -219,6 +226,31 @@ public sealed class AssetCheckPrintDataService(IDatabaseService database)
         }
 
         return Result.Success(payload);
+    }
+
+    /// <summary>户主及家庭成员摘要（资产核查版）：户主姓名；成员姓名（关系）…</summary>
+    private static string BuildFamilyMemberInfo(AssetCheckPrintRow head, IReadOnlyList<AssetCheckPrintRow> members)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(head.ApplicantName))
+            parts.Add($"户主{head.ApplicantName}");
+
+        foreach (var member in members)
+        {
+            if (member.IsHead
+                || member.Id == head.Id
+                || string.Equals(member.ApplicantIdCard, head.ApplicantIdCard, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var relation = FirstNonEmpty(member.RelationshipDisplay, member.Relationship);
+            parts.Add(string.IsNullOrWhiteSpace(relation)
+                ? member.ApplicantName ?? string.Empty
+                : $"{member.ApplicantName}（{relation}）");
+        }
+
+        return parts.Count > 0 ? string.Join("；", parts) : "-";
     }
 
     private async Task<(AssetCheckAgentRow? Agent, AssetCheckOperatorRow? Operator)> LoadBatchContextAsync(
