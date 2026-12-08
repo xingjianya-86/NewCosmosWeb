@@ -117,6 +117,8 @@ builder.Services.AddSingleton<IUserSessionService, UserSessionService>();
 builder.Services.AddScoped<IUserService, UserService>();
 // 行政区划：无状态缓存 + 单例 DB 依赖，沿用 Core 其它 System 服务的 Singleton 生命周期。
 builder.Services.AddSingleton<IRegionService, RegionService>();
+// 村屯坐标批量回填（高德地理编码；照片水印经纬度兜底，Key 来自 NC_AMAP_KEY）。
+builder.Services.AddSingleton<VillageCoordinateBackfillService>();
 
 // 权限与数据范围：服务端强制校验，不信任前端。
 builder.Services.AddSingleton<INewPermissionService, NewPermissionService>();

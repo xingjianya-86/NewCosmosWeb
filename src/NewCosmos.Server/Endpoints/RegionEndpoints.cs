@@ -45,6 +45,9 @@ public static class RegionEndpoints
         group.MapPut("/villages/{id:int}", UpdateVillageAsync);
         group.MapDelete("/villages/{id:int}", DeleteVillageAsync);
 
+        // 村屯坐标批量回填（高德地理编码；照片水印经纬度兜底）。可重复调用分批续跑。
+        group.MapPost("/villages/backfill-coordinates", BackfillVillageCoordinatesAsync);
+
         group.MapPost("/sync-schema", SyncSchemaAsync);
         group.MapPost("/seed", SeedAsync);
         group.MapPost("/clear", ClearAsync);
@@ -670,6 +673,33 @@ public static class RegionEndpoints
         return result.IsFailure
             ? WriteFailure(context, result.ErrorCode, result.Message)
             : Results.Json(new { message = "删除成功" });
+    }
+
+    /// <summary>
+    /// 村屯坐标批量回填：scope=referenced（默认，有档案引用的村屯）/ county / all；
+    /// 只有村级精度命中才回写；按 QPS 限速，可重复调用分批续跑。
+    /// </summary>
+    private static async Task<IResult> BackfillVillageCoordinatesAsync(
+        VillageCoordinateBackfillRequest? request,
+        HttpContext context,
+        VillageCoordinateBackfillService backfill,
+        INewPermissionService permissions,
+        CancellationToken ct)
+    {
+        if (await DenyManageAsync(context, permissions, ct) is { } denied)
+        {
+            return denied;
+        }
+
+        if (request is null)
+        {
+            return Invalid(context, "请求体不能为空");
+        }
+
+        var result = await backfill.BackfillAsync(request, ct);
+        return result.IsFailure
+            ? WriteFailure(context, result.ErrorCode, result.Message)
+            : Results.Json(result.Value);
     }
 
     // ───────────────────────────── 表结构 / 种子数据 ─────────────────────────────

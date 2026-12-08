@@ -245,3 +245,40 @@ export function seedRegions(): Promise<void> {
 export function clearRegions(): Promise<void> {
   return apiHttp.post('/regions/clear').then(() => undefined)
 }
+
+/** 村屯坐标批量回填结果（高德地理编码）。 */
+export interface VillageCoordinateBackfillResult {
+  scope: string
+  dryRun: boolean
+  scanned: number
+  updated: number
+  notFound: number
+  failed: number
+}
+
+/**
+ * 批量回填村屯经纬度（照片水印坐标兜底）：
+ * 默认只回填有业务档案引用的村屯；按 QPS 限速，可重复调用分批续跑（已回写的不再请求）。
+ */
+export function backfillVillageCoordinates(
+  payload: {
+    scope?: 'referenced' | 'county' | 'all'
+    countyId?: number | null
+    limit?: number
+    dryRun?: boolean
+  } = {},
+): Promise<VillageCoordinateBackfillResult> {
+  return apiHttp
+    .post<VillageCoordinateBackfillResult>(
+      '/regions/villages/backfill-coordinates',
+      {
+        scope: payload.scope ?? 'referenced',
+        countyId: payload.countyId ?? null,
+        limit: payload.limit ?? 500,
+        dryRun: payload.dryRun ?? false,
+      },
+      // 逐村请求高德 + 限速，500 条约 3 分钟；单独放宽超时（默认 20s）
+      { timeout: 240_000 },
+    )
+    .then((response) => response.data)
+}

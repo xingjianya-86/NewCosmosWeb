@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Connection, Delete, Download, Plus } from '@element-plus/icons-vue'
+import { Connection, Delete, Download, Location, Plus } from '@element-plus/icons-vue'
 import { getErrorMessage } from '@/api/http'
 import {
+  backfillVillageCoordinates,
   clearRegions,
   createCity,
   createCounty,
@@ -93,7 +94,7 @@ const errors = reactive<Record<RegionLevel, string>>({
 })
 const tickets: Record<RegionLevel, number> = { city: 0, county: 0, town: 0, village: 0 }
 const deletingKey = ref('')
-const actionLoading = reactive({ schema: false, seed: false, clear: false })
+const actionLoading = reactive({ schema: false, seed: false, clear: false, backfill: false })
 
 const selectedProvince = computed(
   () => provinces.value.find((item) => item.id === selectedProvinceId.value) ?? null,
@@ -638,6 +639,32 @@ async function handleClear(): Promise<void> {
   }
 }
 
+/** 用高德地理编码补全「有业务档案引用」且缺经纬度的村屯（每次最多 200 个，可重复点击续跑）。 */
+async function handleBackfillCoordinates(): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      '将用高德地理编码补全「有业务档案引用」且缺少经纬度的村屯坐标（每次最多 200 个，可重复点击续跑）。确定继续吗？',
+      '回填村屯经纬度',
+      { confirmButtonText: '开始回填', cancelButtonText: '取消', type: 'info' },
+    )
+  } catch {
+    return
+  }
+
+  actionLoading.backfill = true
+  try {
+    const result = await backfillVillageCoordinates({ scope: 'referenced', limit: 200 })
+    ElMessage.success(
+      `回填完成：扫描 ${result.scanned}，回写 ${result.updated}，未命中 ${result.notFound}，失败 ${result.failed}`,
+    )
+    if (result.updated > 0) await loadVillages(selectedTownId.value)
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '回填村屯坐标失败'))
+  } finally {
+    actionLoading.backfill = false
+  }
+}
+
 onMounted(async () => {
   await loadProvinces()
   const first = provinces.value[0]
@@ -660,6 +687,13 @@ onMounted(async () => {
         </el-button>
         <el-button :icon="Download" :loading="actionLoading.seed" @click="handleSeed">
           从种子初始化
+        </el-button>
+        <el-button
+          :icon="Location"
+          :loading="actionLoading.backfill"
+          @click="handleBackfillCoordinates"
+        >
+          回填村屯坐标
         </el-button>
         <el-button
           type="danger"

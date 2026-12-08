@@ -42,3 +42,21 @@ public class RegionVillageSaveRequest
     public int SortOrder { get; set; }
     public bool IsActive { get; set; } = true;
 }
+
+/// <summary>
+/// 村屯坐标批量回填请求（高德地理编码；区划坐标列为空时补录）。
+/// </summary>
+public class VillageCoordinateBackfillRequest
+{
+    /// <summary>回填范围：referenced（有业务档案引用的村屯，默认）/ county（指定县）/ all（全部缺坐标村屯）。</summary>
+    public string Scope { get; set; } = "referenced";
+
+    /// <summary>Scope=county 时必填：nc_regions_counties.id。</summary>
+    public int? CountyId { get; set; }
+
+    /// <summary>本次最多处理条数（1~5000，默认 500；可重复执行分批续跑，已回写的不再调用）。</summary>
+    public int Limit { get; set; } = 500;
+
+    /// <summary>试运行：只查询与解析，不写库。</summary>
+    public bool DryRun { get; set; }
+}
