@@ -252,8 +252,7 @@ counted AS (
     /// 水印上下文按批补齐（2026-11-15 立；2026-12 三改）：姓名 ← 户主档案聚合；
     /// 地址 ← 档案区划代号 JOIN 区划表；经纬度 ← **所在村屯查询信息**（区划坐标列，
     /// 缺失用高德地理编码回写；未配置 Key 回退 Nominatim；不再取设备 GPS）；
-    /// 公示核查 → **最近有公示业务的公示截止日期**（低收入 B 线 / 临时救助已存公示止日）；
-    /// 入户排查 → **档案时间轴时间**（入户调查日）+ 记录创建时分，取不到回退采集时刻；
+    /// 时间 ← **档案时间轴时间**（入户调查日/公示起日）+ 记录创建时分，取不到回退采集时刻；
     /// 天气 ← 水印显示日期当天（按村屯坐标查 Open-Meteo）。
     /// 快照语义：<see cref="PhotoWatermarkInfo.IsResolved"/> 置位后逐张保存不再查库（§8 批内禁 N+1）；
     /// 补齐失败也置位并记 Warn——缺失字段对应水印行省略，绝不阻断照片保存。
@@ -299,14 +298,21 @@ counted AS (
 
             var eventTime = await ResolveWatermarkTimeAsync(idCard, category, watermark.CapturedAt, ct);
 
+            // 公示核查：时间行取**最近有公示业务的公示截止时间**（取不到回退档案时间轴时间）。
+            // 公示止日只有日期，按工时补一个稳定的时分秒（9~17 点，按身份证+日期定，重打不漂移）
             DateTime? publicityDeadline = null;
             if (category == PhotoCategoryConstants.PUBLICITY_CHECK)
-                publicityDeadline = await ResolvePublicityDeadlineAsync(idCard, ct);
+            {
+                var deadline = await ResolvePublicityDeadlineAsync(idCard, ct);
+                if (deadline.HasValue)
+                    publicityDeadline = SynthesizePublicityTime(deadline.Value, idCard);
+            }
 
-            // 天气按水印实际显示日期取：公示核查 → 公示截止日期；入户排查 → 入户调查日
+            // 天气按水印实际显示日期取：公示核查 → 公示截止日；其余 → 档案时间轴时间
             string? weatherText = null;
             if (lat.HasValue && lng.HasValue)
-                weatherText = await LookupWeatherAsync(lat.Value, lng.Value, publicityDeadline ?? eventTime, ct);
+                weatherText = await LookupWeatherAsync(
+                    lat.Value, lng.Value, publicityDeadline?.Date ?? eventTime, ct);
 
             return watermark with
             {
@@ -316,8 +322,8 @@ counted AS (
                 CapturedAt = eventTime,
                 Latitude = lat,
                 Longitude = lng,
-                PublicityDeadline = publicityDeadline,
                 WeatherText = weatherText,
+                PublicityDeadline = publicityDeadline,
                 IsResolved = true,
             };
         }
@@ -711,12 +717,12 @@ LIMIT 1";
     }
 
     /// <summary>
-    /// 公示核查「公示截止日期」（2026-12 三改）：在低收入 + 临时救助中按**创建时间倒序**取
+    /// 公示核查「时间」行（2026-12 三改）：在低收入 + 临时救助中按**创建时间倒序**取
     /// **最近一条有公示**的业务（资产核查/高龄无公示口径不参与）：
     /// 临时救助 → 已存 publicize_end_date 优先，仅有公示起日时按逐笔 3 天曲线推导，
     /// 起止都空（小额快救免公示）跳过看下一条；
     /// 低收入 → 申请日期锚定 B 线（GetTimelineForApplicationDate，与档案产出/时序校验同源）
-    /// 取 PublicityEndDate。取不到返回 null（水印回退「时间：」行）。
+    /// 取 PublicityEndDate。取不到返回 null（水印回退档案时间轴时间）。
     /// </summary>
     private async Task<DateTime?> ResolvePublicityDeadlineAsync(string idCard, CancellationToken ct)
     {
@@ -726,7 +732,7 @@ LIMIT 1";
                 WatermarkBusinessCandidatesSql, ct, idCard.Trim());
             if (rows.IsFailure)
             {
-                LogWarn($"公示截止日期查询失败（水印回退时间行）: {rows.ErrorCode} {rows.Message}");
+                LogWarn($"公示截止时间查询失败（水印回退档案时间轴时间）: {rows.ErrorCode} {rows.Message}");
                 return null;
             }
 
@@ -738,7 +744,7 @@ LIMIT 1";
         }
         catch (Exception ex)
         {
-            LogWarn($"公示截止日期解析失败（水印回退时间行）: {ex.Message}");
+            LogWarn($"公示截止时间解析失败（水印回退档案时间轴时间）: {ex.Message}");
         }
 
         return null;
@@ -771,6 +777,31 @@ LIMIT 1";
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// 公示止日只有日期，水印「时间」行需要时分秒：按工时（9~17 点）补一个**稳定**时刻——
+    /// 由身份证 + 日期做 FNV-1a 哈希取值，同一人同一日期重打照片时刻恒定（不真随机、不漂移）。
+    /// </summary>
+    private static DateTime SynthesizePublicityTime(DateTime date, string idCard)
+    {
+        unchecked
+        {
+            var hash = 2166136261u;
+            foreach (var ch in idCard ?? string.Empty)
+            {
+                hash ^= ch;
+                hash *= 16777619u;
+            }
+
+            hash ^= (uint)date.Date.Ticks;
+            hash *= 16777619u;
+
+            var hour = 9 + (int)(hash % 9);                 // 9~17 点（工作时间）
+            var minute = (int)((hash / 9) % 60);
+            var second = (int)((hash / 540) % 60);
+            return date.Date.AddHours(hour).AddMinutes(minute).AddSeconds(second);
+        }
     }
 
     /// <summary>
