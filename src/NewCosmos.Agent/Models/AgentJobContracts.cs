@@ -100,7 +100,7 @@ public sealed class AgentJobPayload
     [JsonPropertyName("photoDataBase64")]
     public string? PhotoDataBase64 { get; set; }
 
-    /// <summary>照片版式：FULL_PAGE / HALF_PAGE / ID_CARD（PhotoLayoutConstants）。</summary>
+    /// <summary>照片版式：FULL_PAGE / HALF_PAGE / ID_CARD / CORNER（PhotoLayoutConstants）。</summary>
     [JsonPropertyName("photoLayout")]
     public string? PhotoLayout { get; set; }
 

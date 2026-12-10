@@ -7,12 +7,19 @@ import { printPhotos } from '@/api/photos'
 import { getErrorMessage } from '@/api/http'
 import type { PrinterBinding } from '@/types/api'
 import type { PhotoPrintLayout, PhotoPrintResult } from '@/types/photos'
-import { PHOTO_LAYOUT_OPTIONS, photoActionError } from './photoMeta'
+import { buildPhotoLayoutOptions, photoActionError } from './photoMeta'
 
-const props = defineProps<{
-  modelValue: boolean
-  photoIds: number[]
-}>()
+const props = withDefaults(
+  defineProps<{
+    modelValue: boolean
+    photoIds: number[]
+    /** 选中照片是否全部为本人照片/证件照：true 才出现「特殊位置」版式。 */
+    allowCorner?: boolean
+  }>(),
+  {
+    allowCorner: false,
+  },
+)
 
 const emit = defineEmits<{
   (event: 'update:modelValue', value: boolean): void
@@ -39,6 +46,8 @@ const selectedPrinter = computed(
   () => printers.value.find((printer) => printer.id === printerId.value) ?? null,
 )
 const canSubmit = computed(() => photoCount.value > 0 && !submitting.value)
+const layoutOptions = computed(() => buildPhotoLayoutOptions(props.allowCorner))
+const isCornerLayout = computed(() => layout.value === 'CORNER')
 
 const printerHint = computed(() => {
   if (printersLoading.value) return '正在读取已绑定打印机…'
@@ -166,13 +175,16 @@ watch(
       <el-form-item label="打印版式">
         <el-select v-model="layout" placeholder="选择版式">
           <el-option
-            v-for="option in PHOTO_LAYOUT_OPTIONS"
+            v-for="option in layoutOptions"
             :key="option.value || 'default'"
             :label="option.label"
             :value="option.value"
           />
         </el-select>
         <p class="form-hint">「按默认」逐张判断：身份证原寸，其余整页。</p>
+        <p v-if="isCornerLayout" class="form-hint is-warning">
+          特殊位置只打印照片本身（不出姓名/身份证抬头），角落与尺寸由打印端 agent.json 的 photoCorner 配置决定。
+        </p>
       </el-form-item>
 
       <el-form-item label="已绑定打印机">

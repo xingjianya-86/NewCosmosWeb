@@ -39,9 +39,14 @@ const campaignsError = ref('')
 const selectedCampaignId = ref<number | null>(null)
 
 const excelFile = ref<File | null>(null)
-const zipFile = ref<File | null>(null)
+const zipFiles = ref<File[]>([])
 const excelInput = ref<HTMLInputElement | null>(null)
 const zipInput = ref<HTMLInputElement | null>(null)
+
+/** 行号 → 选中的照片文件名（人工改选；未选则用推荐候选）。 */
+const photoSelections = ref<Record<number, string>>({})
+const photoDialogRow = ref<CertificationImportRow | null>(null)
+const photoDialogVisible = ref(false)
 
 const previewing = ref(false)
 const preview = ref<CertificationImportPreview | null>(null)
@@ -51,6 +56,15 @@ const allowAdverseOverwrite = ref(false)
 const applying = ref(false)
 const applyResult = ref<CertificationImportApplyResponse | null>(null)
 
+/** 导入过程日志：预览/应用/错误都落到界面，避免只显示一句失败。 */
+const importLogs = ref<string[]>([])
+
+function addLog(message: string): void {
+  const time = new Date().toLocaleTimeString('zh-CN', { hour12: false })
+  importLogs.value.push(`${time}  ${message}`)
+  if (importLogs.value.length > 300) importLogs.value.splice(0, importLogs.value.length - 300)
+}
+
 const selectedCampaign = computed(
   () => campaigns.value.find((item) => item.id === selectedCampaignId.value) ?? null,
 )
@@ -58,7 +72,10 @@ const selectedCampaign = computed(
 const anomalyRows = computed<CertificationImportRow[]>(() => {
   const rows = preview.value?.rows ?? []
   return rows.filter(
-    (row) => row.matchStatus !== 'Matched' || Boolean(row.errorMessage?.trim()),
+    (row) =>
+      row.matchStatus !== 'Matched' ||
+      Boolean(row.errorMessage?.trim()) ||
+      row.checkStatus !== 'Pass',
   )
 })
 
@@ -68,7 +85,7 @@ const canPreview = computed(
   () =>
     selectedCampaignId.value !== null &&
     Boolean(excelFile.value) &&
-    Boolean(zipFile.value) &&
+    zipFiles.value.length > 0 &&
     !previewing.value,
 )
 
@@ -82,6 +99,13 @@ function matchStatusTone(status: string): ChipTone {
   if (status === 'Matched') return 'pine'
   if (status === 'Unknown' || status === 'NameMismatch') return 'amber'
   if (status === 'Duplicate' || status === 'Invalid' || status === 'Conflict') return 'seal'
+  return 'ink'
+}
+
+function checkStatusTone(status: string): ChipTone {
+  if (status === 'Pass') return 'pine'
+  if (status === 'Warn') return 'amber'
+  if (status === 'Fail') return 'seal'
   return 'ink'
 }
 
@@ -135,22 +159,27 @@ function onExcelPicked(event: Event): void {
     return
   }
   excelFile.value = file
+  if (file) addLog(`已选择 Excel：${file.name}`)
   resetPreview()
 }
 
 function onZipPicked(event: Event): void {
   const input = event.target as HTMLInputElement
-  const file = input.files?.[0] ?? null
+  const picked = Array.from(input.files ?? [])
   input.value = ''
-  if (file && !/\.zip$/i.test(file.name)) {
-    ElMessage.warning('请选择 .zip 文件')
+  if (picked.length === 0) return
+  const invalid = picked.find((file) => !/\.zip$/i.test(file.name))
+  if (invalid) {
+    ElMessage.warning(`不是 ZIP 文件：${invalid.name}`)
     return
   }
-  if (file && file.size > 200 * 1024 * 1024) {
-    ElMessage.warning('ZIP 文件建议不超过 200MB，大批次请按村拆分')
+  const tooLarge = picked.find((file) => file.size > 200 * 1024 * 1024)
+  if (tooLarge) {
+    ElMessage.warning(`单个 ZIP 不能超过 200MB：${tooLarge.name}`)
     return
   }
-  zipFile.value = file
+  zipFiles.value = picked
+  addLog(`已选择图片 ZIP：${picked.map((file) => file.name).join('、')}`)
   resetPreview()
 }
 
@@ -160,7 +189,7 @@ function clearExcel(): void {
 }
 
 function clearZip(): void {
-  zipFile.value = null
+  zipFiles.value = []
   resetPreview()
 }
 
@@ -168,13 +197,40 @@ function resetPreview(): void {
   preview.value = null
   previewError.value = ''
   applyResult.value = null
+  photoSelections.value = {}
+  photoDialogVisible.value = false
+  photoDialogRow.value = null
 }
 
 function resetAll(): void {
   excelFile.value = null
-  zipFile.value = null
+  zipFiles.value = []
   allowAdverseOverwrite.value = false
+  importLogs.value = []
   resetPreview()
+}
+
+function openPhotoPicker(row: CertificationImportRow | Record<string, unknown>): void {
+  photoDialogRow.value = row as CertificationImportRow
+  photoDialogVisible.value = true
+}
+
+function choosePhoto(row: CertificationImportRow, fileName: string): void {
+  photoSelections.value = { ...photoSelections.value, [row.rowNo]: fileName }
+  photoDialogVisible.value = false
+  photoDialogRow.value = null
+}
+
+function onPhotoCandidateChange(fileName: string | number | boolean | undefined): void {
+  const row = photoDialogRow.value
+  if (row && typeof fileName === 'string' && fileName.length > 0) choosePhoto(row, fileName)
+}
+
+function selectedPhotoLabel(row: CertificationImportRow | Record<string, unknown>): string {
+  const item = row as CertificationImportRow
+  const selected = photoSelections.value[item.rowNo] ?? item.selectedPhotoFileName
+  const matched = item.photoCandidates.find((candidate) => candidate.fileName === selected)
+  return matched ? `${matched.fileName.split('/').pop()}` : (selected || '—')
 }
 
 /* ── 预览 / 应用 ────────────────────────────────────────────────── */
@@ -182,26 +238,32 @@ function resetAll(): void {
 async function handlePreview(): Promise<void> {
   const campaignId = selectedCampaignId.value
   const excel = excelFile.value
-  const zip = zipFile.value
+  const zips = zipFiles.value
 
   if (campaignId === null) {
     ElMessage.warning('请先选择认证批次')
     return
   }
-  if (!excel || !zip) {
-    ElMessage.warning('请同时选择 Excel 名单和 ZIP 凭证包')
+  if (!excel || zips.length === 0) {
+    ElMessage.warning('请同时选择 Excel 名单和 ZIP 凭证包（可分卷多选）')
     return
   }
 
   previewing.value = true
   previewError.value = ''
   applyResult.value = null
+  const startedAt = Date.now()
+  addLog(`开始预览：批次 ${selectedCampaign.value?.displayName ?? campaignId}，${excel.name}，${zips.length} 个 ZIP`)
   try {
-    preview.value = await previewCertificationImport(campaignId, excel, zip)
+    preview.value = await previewCertificationImport(campaignId, excel, zips)
+    addLog(`预览完成（${((Date.now() - startedAt) / 1000).toFixed(1)}s）：${preview.value.summary}`)
+    for (const warning of preview.value.warnings) addLog(`提示：${warning}`)
+    for (const error of preview.value.errors) addLog(`错误：${error}`)
     ElMessage.success('预览完成，请核对异常行后再应用')
   } catch (error) {
     preview.value = null
     previewError.value = getErrorMessage(error, '导入预览失败')
+    addLog(`预览失败（${((Date.now() - startedAt) / 1000).toFixed(1)}s）：${previewError.value}`)
   } finally {
     previewing.value = false
   }
@@ -224,14 +286,21 @@ async function handleApply(): Promise<void> {
   }
 
   applying.value = true
+  const startedAt = Date.now()
+  addLog(`开始应用导入：${current.summary}`)
   try {
     applyResult.value = await applyCertificationImport({
       previewId: current.previewId,
       allowAdverseOverwrite: allowAdverseOverwrite.value,
       rowNumbers: null,
+      photoSelections: Object.keys(photoSelections.value).length > 0
+        ? photoSelections.value
+        : null,
     })
+    addLog(`导入完成（${((Date.now() - startedAt) / 1000).toFixed(1)}s）：${applyResult.value.summary}`)
     ElMessage.success('导入已应用')
   } catch (error) {
+    addLog(`导入失败（${((Date.now() - startedAt) / 1000).toFixed(1)}s）：${getErrorMessage(error, '应用导入失败')}`)
     if (error instanceof ApiError) {
       if (error.code === 'PREVIEW_EXPIRED') {
         resetPreview()
@@ -360,18 +429,21 @@ onMounted(() => {
             <span>.zip</span>
           </div>
           <div class="file-actions">
-            <el-button :icon="Upload" @click="pickZip">选择文件</el-button>
-            <el-button v-if="zipFile" link type="danger" @click="clearZip">清除</el-button>
+            <el-button :icon="Upload" @click="pickZip">选择文件（可多选）</el-button>
+            <el-button v-if="zipFiles.length > 0" link type="danger" @click="clearZip">清除</el-button>
           </div>
-          <p v-if="zipFile" class="file-info">
-            <span class="file-name">{{ zipFile.name }}</span>
-            <span class="muted">{{ formatFileSize(zipFile.size) }}</span>
-          </p>
+          <div v-if="zipFiles.length > 0" class="file-info">
+            <p v-for="file in zipFiles" :key="file.name" class="file-info">
+              <span class="file-name">{{ file.name }}</span>
+              <span class="muted">{{ formatFileSize(file.size) }}</span>
+            </p>
+          </div>
           <p v-else class="muted">未选择</p>
           <input
             ref="zipInput"
             type="file"
             accept=".zip"
+            multiple
             class="hidden-input"
             @change="onZipPicked"
           />
@@ -383,7 +455,7 @@ onMounted(() => {
         type="info"
         :closable="false"
         show-icon
-        title="大批次可按村拆分为多个 ZIP，但当前一次预览只能选择一个 ZIP；多包追加会话需等待后端补充接口。"
+        title="大批次可按村拆分为多个 ZIP 一起选择；287 张照片约 763MB，请确保服务端与反向代理放宽上传上限。"
       />
 
       <div class="preview-actions">
@@ -396,7 +468,7 @@ onMounted(() => {
         >
           上传并预览
         </el-button>
-        <el-button v-if="preview || excelFile || zipFile" @click="resetAll">重新开始</el-button>
+        <el-button v-if="preview || excelFile || zipFiles.length > 0" @click="resetAll">重新开始</el-button>
       </div>
     </NcCard>
 
@@ -423,6 +495,9 @@ onMounted(() => {
           <NcStat label="姓名不一致" :value="formatCount(preview.nameMismatchRows)" tone="amber" compact />
           <NcStat label="无效行" :value="formatCount(preview.invalidRows)" tone="seal" compact />
           <NcStat label="状态冲突" :value="formatCount(preview.conflictRows)" tone="seal" compact />
+          <NcStat label="核对通过" :value="formatCount(preview.checkPassRows)" tone="pine" compact />
+          <NcStat label="核对提示" :value="formatCount(preview.checkWarnRows)" tone="amber" compact />
+          <NcStat label="核对不通过" :value="formatCount(preview.checkFailRows)" tone="seal" compact />
           <NcStat label="凭证匹配" :value="`${preview.evidenceMatched} / ${preview.evidenceTotal}`" tone="pine" compact />
           <NcStat label="凭证缺失" :value="formatCount(preview.evidenceMissing)" tone="seal" compact />
           <NcStat label="凭证未匹配" :value="formatCount(preview.evidenceUnmatched)" tone="amber" compact />
@@ -453,6 +528,21 @@ onMounted(() => {
             <li v-for="(item, index) in preview.warnings" :key="`warning-${index}`">{{ item }}</li>
           </ul>
         </el-alert>
+      </NcCard>
+
+      <NcCard title="导入日志" subtitle="预览/应用过程与失败原因（最近 300 条）">
+        <el-progress
+          v-if="previewing || applying"
+          :percentage="100"
+          :indeterminate="true"
+          :duration="3"
+          :show-text="false"
+          class="import-progress"
+        />
+        <div class="import-log">
+          <p v-for="(line, index) in importLogs" :key="`log-${index}`">{{ line }}</p>
+          <p v-if="importLogs.length === 0" class="muted">暂无日志</p>
+        </div>
       </NcCard>
 
       <NcCard
@@ -489,13 +579,57 @@ onMounted(() => {
             </el-table-column>
             <el-table-column label="凭证" min-width="120">
               <template #default="{ row }">
-                <div class="primary-cell">
+                <div v-if="row.matchStatus === 'Duplicate'" class="primary-cell">
+                  <ElderlyChip text="已合并" tone="amber" />
+                  <small>见第 {{ row.mergedIntoRowNo }} 行</small>
+                </div>
+                <div v-else class="primary-cell">
                   <ElderlyChip
                     :text="row.evidenceStatusText || row.evidenceStatus"
                     :tone="evidenceStatusTone(row.evidenceStatus)"
                   />
                   <small>{{ row.matchedEvidenceCount }} / {{ row.expectedEvidenceCount }}</small>
                 </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="三项核对" min-width="170">
+              <template #default="{ row }">
+                <div class="primary-cell">
+                  <template v-if="row.matchStatus === 'Duplicate'">
+                    <ElderlyChip text="已合并" tone="amber" />
+                    <small>照片与结果见第 {{ row.mergedIntoRowNo }} 行</small>
+                  </template>
+                  <template v-else>
+                    <ElderlyChip
+                      :text="row.checkStatusText || row.checkStatus"
+                      :tone="checkStatusTone(row.checkStatus)"
+                    />
+                    <small>{{ row.checkNote || '姓名/身份证/照片均通过' }}</small>
+                  </template>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="定位（只留档）" min-width="170">
+              <template #default="{ row }">
+                <small class="muted">{{ row.location || '—' }}</small>
+              </template>
+            </el-table-column>
+            <el-table-column label="照片" min-width="160">
+              <template #default="{ row }">
+                <template v-if="row.matchStatus === 'Duplicate'">
+                  <span class="muted">照片已合并到第 {{ row.mergedIntoRowNo }} 行</span>
+                </template>
+                <template v-else>
+                  <el-button
+                    link
+                    type="primary"
+                    :disabled="row.photoCandidates.length === 0"
+                    @click="openPhotoPicker(row)"
+                  >
+                    {{ selectedPhotoLabel(row) }}
+                  </el-button>
+                  <small class="muted">（{{ row.photoCandidates.length }} 张）</small>
+                </template>
               </template>
             </el-table-column>
             <el-table-column label="错误信息" min-width="220">
@@ -531,7 +665,29 @@ onMounted(() => {
               <dl class="card-meta">
                 <div><dt>村居</dt><dd>{{ row.village || '—' }}</dd></div>
                 <div><dt>凭证匹配</dt><dd>{{ row.matchedEvidenceCount }} / {{ row.expectedEvidenceCount }}</dd></div>
+                <div>
+                  <dt>三项核对</dt>
+                  <dd>
+                    {{ row.matchStatus === 'Duplicate'
+                      ? `已合并到第 ${row.mergedIntoRowNo} 行`
+                      : (row.checkStatusText || row.checkStatus) }}
+                  </dd>
+                </div>
+                <div><dt>定位</dt><dd>{{ row.location || '—' }}</dd></div>
               </dl>
+              <span v-if="row.matchStatus === 'Duplicate'" class="muted">
+                照片与核对结果已合并到第 {{ row.mergedIntoRowNo }} 行，请到该行选择照片。
+              </span>
+              <el-button
+                v-else
+                link
+                type="primary"
+                :disabled="row.photoCandidates.length === 0"
+                @click="openPhotoPicker(row)"
+              >
+                选择照片：{{ selectedPhotoLabel(row) }}（{{ row.photoCandidates.length }} 张）
+              </el-button>
+              <p v-if="row.checkNote" class="muted">{{ row.checkNote }}</p>
               <p v-if="row.errorMessage" class="error-text">{{ row.errorMessage }}</p>
             </article>
           </div>
@@ -600,6 +756,38 @@ onMounted(() => {
       :image-size="80"
       description="选择 Excel 名单与 ZIP 凭证包后上传预览"
     />
+
+    <el-dialog
+      v-model="photoDialogVisible"
+      :title="`选择保留照片：${photoDialogRow?.name ?? ''}`"
+      width="560px"
+    >
+      <p class="muted">
+        该人有 {{ photoDialogRow?.photoCandidates.length ?? 0 }} 张候选照片，确认后只保存选中这一张（压缩为 WebP）。
+      </p>
+      <el-radio-group
+        v-if="photoDialogRow"
+        :model-value="photoSelections[photoDialogRow.rowNo] ?? photoDialogRow.selectedPhotoFileName"
+        class="photo-options"
+        @update:model-value="onPhotoCandidateChange"
+      >
+        <el-radio
+          v-for="candidate in photoDialogRow.photoCandidates"
+          :key="candidate.entryName"
+          :value="candidate.fileName"
+          class="photo-option"
+        >
+          <span class="mono">{{ candidate.fileName }}</span>
+          <small class="muted">
+            第 {{ candidate.sourceRowNo }} 行 · {{ candidate.submittedAt || '无提交时间' }}
+            <template v-if="candidate.isRecommended"> · 推荐</template>
+          </small>
+        </el-radio>
+      </el-radio-group>
+      <template #footer>
+        <el-button @click="photoDialogVisible = false">取消</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -696,6 +884,26 @@ onMounted(() => {
 
 .file-name {
   overflow-wrap: anywhere;
+}
+
+.import-log {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--el-fill-color-lighter, #f5f7fa);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.import-log p {
+  margin: 0;
+  word-break: break-all;
+}
+
+.import-progress {
+  margin-bottom: 8px;
 }
 
 .muted {

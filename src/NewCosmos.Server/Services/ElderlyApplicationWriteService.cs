@@ -103,10 +103,12 @@ public sealed class ElderlyApplicationWriteService(
 
     /// <summary>
     /// 特殊情况补发试算：按人工起止月逐月取年龄档月标准并切段。
-    /// 身份档优先取 Core 评估结果（评估失败时按「无高补贴身份」降级，月标准缺失仍显式失败）。
+    /// 身份档优先取 Core 评估结果（评估失败时按「无高补贴身份」降级，月标准缺失仍显式失败）；
+    /// 身份生效月以人工指定值（格式合法时）优先，否则用评估值。
     /// </summary>
     public async Task<Result<ElderlyPaybackResult>> EvaluateSpecialPaybackAsync(
-        string? idCard, string? startMonth, string? endMonth, CancellationToken ct = default)
+        string? idCard, string? startMonth, string? endMonth,
+        string? identityEffectiveMonth = null, CancellationToken ct = default)
     {
         var normalized = (idCard ?? string.Empty).Trim();
         if (!IdCardValidator.IsValid(normalized))
@@ -141,10 +143,12 @@ public sealed class ElderlyApplicationWriteService(
         }
 
         var identityFlag = ElderlyBenefitConstants.IdentityNone;
+        var evaluatedEffectiveMonth = string.Empty;
         var evaluateResult = await elderlyService.EvaluateAsync(normalized, start, ct);
         if (evaluateResult.IsSuccess && evaluateResult.Value is not null)
         {
             identityFlag = evaluateResult.Value.IdentityFlag;
+            evaluatedEffectiveMonth = evaluateResult.Value.IdentityEffectiveMonth;
         }
         else
         {
@@ -153,8 +157,13 @@ public sealed class ElderlyApplicationWriteService(
             logger.Warn($"特殊情况补发试算：身份评估未成功，按无高补贴身份计算（{evaluateResult.ErrorCode}）");
         }
 
+        var manualEffectiveMonth = Trim(identityEffectiveMonth);
+        var effectiveMonth = TryParseMonth(manualEffectiveMonth, out _)
+            ? manualEffectiveMonth
+            : evaluatedEffectiveMonth;
+
         var standards = await LoadStandardMapAsync(ct);
-        var segments = BuildSegmentsFromRange(birthDate.Value, start, end, identityFlag, standards);
+        var segments = BuildSegmentsFromRange(birthDate.Value, start, end, identityFlag, standards, effectiveMonth);
         if (segments.Any(s => s.MonthlyAmount <= 0))
         {
             return Result.Failure<ElderlyPaybackResult>(
@@ -411,6 +420,12 @@ public sealed class ElderlyApplicationWriteService(
         if (string.IsNullOrWhiteSpace(request.BankName)) return "请填写社保卡开户行";
         if (string.IsNullOrWhiteSpace(request.BankAccount)) return "请填写社保卡账号";
 
+        var effectiveMonth = Trim(request.IdentityEffectiveMonth);
+        if (effectiveMonth.Length > 0 && !TryParseMonth(effectiveMonth, out _))
+        {
+            return "身份生效月格式应为 yyyy-MM（如 2026-12）";
+        }
+
         if (!request.IsSpecialCase) return null;
 
         if (string.IsNullOrWhiteSpace(request.SpecialReason))
@@ -486,7 +501,8 @@ public sealed class ElderlyApplicationWriteService(
 
         var standards = await LoadStandardMapAsync(ct);
         var segments = BuildSegmentsFromRange(
-            birthDate.Value, start, end, evaluation.IdentityFlag, standards);
+            birthDate.Value, start, end, evaluation.IdentityFlag, standards,
+            ResolveEffectiveMonth(request, evaluation));
         if (segments.Any(s => s.MonthlyAmount <= 0))
         {
             return Result.Failure<ElderlyPaybackResult>(
@@ -506,13 +522,15 @@ public sealed class ElderlyApplicationWriteService(
     /// <summary>
     /// 逐月按年龄档取月标准并切段（与旧版 BuildSegmentsFromRange 算法一致；
     /// 年龄/类别判定仍走 Core 的 ElderlyPaybackCalculator）。
+    /// 身份按 identityEffectiveMonth 逐月生效：该月之前的月份按普通档、当月起按命中身份档。
     /// </summary>
     private static List<ElderlyPaybackSegment> BuildSegmentsFromRange(
         DateTime birthDate,
         DateTime start,
         DateTime end,
         string? identityFlag,
-        IReadOnlyDictionary<string, decimal> standardMap)
+        IReadOnlyDictionary<string, decimal> standardMap,
+        string? identityEffectiveMonth)
     {
         var segments = new List<ElderlyPaybackSegment>();
         ElderlyPaybackSegment? current = null;
@@ -521,7 +539,10 @@ public sealed class ElderlyApplicationWriteService(
         while (cursor <= end)
         {
             var age = ElderlyPaybackCalculator.GetAgeAtMonth(birthDate, cursor);
-            var category = ElderlyPaybackCalculator.GetCategoryForAge(age, identityFlag);
+            var flagAtMonth = ElderlyPaybackCalculator.IsEffectiveAtMonth(cursor, identityEffectiveMonth)
+                ? identityFlag
+                : null;
+            var category = ElderlyPaybackCalculator.GetCategoryForAge(age, flagAtMonth);
             var amount = standardMap.GetValueOrDefault(category);
 
             if (current is null || current.CategoryCode != category || current.MonthlyAmount != amount)
@@ -560,6 +581,19 @@ public sealed class ElderlyApplicationWriteService(
         }
 
         return map;
+    }
+
+    /// <summary>
+    /// 身份生效月取值：特殊情况允许人工指定（格式合法时优先），否则用服务端评估值
+    /// （导入库取首次发放月 / 申请库取首次审批次月）。格式非法的输入不参与计算，
+    /// 由 <see cref="Validate"/> 显式拦截保存。
+    /// </summary>
+    private static string ResolveEffectiveMonth(ElderlyApplicationFormRequest request, ElderlyEvaluateResult evaluation)
+    {
+        var manual = Trim(request.IdentityEffectiveMonth);
+        return TryParseMonth(manual, out _)
+            ? manual
+            : evaluation.IdentityEffectiveMonth ?? string.Empty;
     }
 
     // ───────────────────────────── 实体装配 ─────────────────────────────
@@ -624,6 +658,7 @@ public sealed class ElderlyApplicationWriteService(
             Category = category,
             IdentityFlag = evaluation.IdentityFlag,
             IdentitySource = evaluation.IdentitySource,
+            IdentityEffectiveMonth = ResolveEffectiveMonth(request, evaluation),
             IsCategoryManual = request.IsCategoryManual,
             IssueStartMonth = evaluation.IssueStartMonth,
             IssueAmount = monthlyAmount,

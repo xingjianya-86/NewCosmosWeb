@@ -248,6 +248,10 @@ onMounted(() => {
             <dt>身份比对来源</dt>
             <dd>{{ text(detail.identitySource) }}</dd>
           </div>
+          <div>
+            <dt>身份生效月</dt>
+            <dd>{{ text(detail.identityEffectiveMonth) }}</dd>
+          </div>
         </dl>
       </NcCard>
 

@@ -41,6 +41,7 @@
 | 016 | `016_income_source_cleanup.sql` | 主要收入来源统一：`family_members/caregivers/guardians.main_income_source` 与 `applications.income_source` 的**词表内 5 个中文值** → `IncomeSources.item_key`（自由文本「务农/务工/养老金…」不碰，属开放词表；备份 `nc_sys_incomesrcfix_bak_20261202`（table_name+row_id 可回滚）；含文件末尾自登记。**✅ 2026-12-02 已执行**：实测 0 行命中（该列本就全是 key/空）→ 20×`UPDATE 0`、备份表 0 行、登记成功，实测数已回填文件头注释） |
 | 017 | `017_income_detail_keys.sql` | 收入明细枚举字段统一：`labor_incomes.income_sub_type`、`business_incomes.vendor_type`、`property_incomes.income_type`、`transfer_incomes.income_type`、`rigid_expenditures.expenditure_type` 的已知中文/别名 → Core 英文 key；新增 `business_incomes.business_entity_type` 列。实测 37 行命中（labor 10 / property 1 / transfer 26 / business 0 / rigid 0）；备份 `nc_sys_incomedetailfix_bak_20261203`（table_name+row_id+column_name 可回滚）；含文件末尾自登记。**✅ 2026-12-03 已在 192.168.0.2:5432/new_cosmos 执行**：备份 37 行、UPDATE 37 行、新列已建、登记成功 |
 | 018 | `018_transfer_income_total_fix.sql` | 转移收入「计入收入」修正：月收入体系下 `total_amount = monthly_amount`，修正旧 Web 未回算导致的 0.00；按 Core 同口径重算受影响申请的收入汇总。实测 2 行命中（申请 829：53.77/21.28），备份 `nc_sys_transferincomefix_bak_20261203`（table_name+row_id+application_id 可回滚）；含文件末尾自登记 |
+| 022 | `022_elderly_cert_four_check.sql` | 高龄认证四要素：导入行加 `raw_location/check_status/check_note`；一人一份照片（先软删同人旧图，再把唯一索引改为 `(task_id)`） |
 
 首次部署沿用 `NC_AUTO_MIGRATE=true` 跑完上述迁移后改回 `false`
 （见仓库根 `deploy/README.md` 第 5 节第 3 步）。

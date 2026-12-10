@@ -269,6 +269,12 @@ const router = createRouter({
           meta: { title: '年度认证报表' },
         },
         {
+          path: 'elderly/certifications/person-reports',
+          name: 'elderly-certifications-person-reports',
+          component: () => import('@/views/elderly/ElderlyCertificationPersonReportView.vue'),
+          meta: { title: '年度认证报告单' },
+        },
+        {
           path: 'elderly/certifications/info-changes',
           name: 'elderly-certifications-info-changes',
           component: () => import('@/views/elderly/ElderlyInfoChangeListView.vue'),
@@ -355,14 +361,13 @@ const router = createRouter({
         {
           path: 'archives/photos',
           name: 'archive-photos',
-          component: () => import('@/views/archives/ArchivePhotoView.vue'),
-          meta: { title: '档案照片查询' },
+          component: () => import('@/views/photos/PhotoCenterView.vue'),
+          meta: { title: '档案照片' },
         },
         {
           path: 'photo-backfill',
           name: 'photo-backfill',
-          component: () => import('@/views/photos/PhotoCenterView.vue'),
-          meta: { title: '照片中心' },
+          redirect: (to) => ({ path: '/archives/photos', query: to.query }),
         },
         {
           path: 'system/data-center',

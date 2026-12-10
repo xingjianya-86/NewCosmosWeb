@@ -235,6 +235,7 @@ public sealed class ElderlyQueryService(
             row.IsCategoryManual,
             row.IdentityFlag ?? string.Empty,
             row.IdentitySource ?? string.Empty,
+            row.IdentityEffectiveMonth ?? string.Empty,
             row.IssueAmount,
             row.IssueStartMonth ?? string.Empty,
             row.BankName ?? string.Empty,

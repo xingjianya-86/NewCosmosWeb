@@ -48,6 +48,17 @@ export const PHOTO_LAYOUT_OPTIONS: Array<{ value: PhotoPrintLayout; label: strin
   { value: 'ID_CARD', label: '证件原寸' },
 ]
 
+/** 特殊位置版式文案；只在选中照片全部为本人照片/证件照时追加。 */
+export const PHOTO_CORNER_LAYOUT_LABEL = '特殊位置（证件照）'
+
+/** 版式下拉选项：allowCorner=true 时追加「特殊位置」（纸张角落由打印端配置决定）。 */
+export function buildPhotoLayoutOptions(
+  allowCorner: boolean,
+): Array<{ value: PhotoPrintLayout; label: string }> {
+  if (!allowCorner) return PHOTO_LAYOUT_OPTIONS
+  return [...PHOTO_LAYOUT_OPTIONS, { value: 'CORNER', label: PHOTO_CORNER_LAYOUT_LABEL }]
+}
+
 /**
  * 各业务域的常用证件类别（与服务端 PhotoEndpoints.RequiredCategoriesByDomain 同口径）。
  * 用于在接口只返回已传张数时推算“未传”，避免列表只显示半截信息。

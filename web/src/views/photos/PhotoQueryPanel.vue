@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Download, Printer, Refresh, Search, View } from '@element-plus/icons-vue'
-import { deletePhoto, exportPhotoZip, listPhotoCategories, listPhotos } from '@/api/photos'
-import type { PhotoCategory, PhotoRecord } from '@/types/photos'
+import { Delete, Download, Plus, Printer, Refresh, Search, View } from '@element-plus/icons-vue'
+import { deletePhoto, exportPhotoZip, listPhotoCategories, listPhotos, uploadPersonPhoto } from '@/api/photos'
+import type { PhotoCategory, PhotoRecord, PhotoUploadInput } from '@/types/photos'
 import NcCard from '@/components/NcCard.vue'
 import NcStatusDot from '@/components/NcStatusDot.vue'
 import PhotoPreviewDialog from './PhotoPreviewDialog.vue'
@@ -11,6 +11,7 @@ import PhotoPrintDialog from './PhotoPrintDialog.vue'
 import PhotoThumb from './PhotoThumb.vue'
 import {
   FALLBACK_PHOTO_CATEGORIES,
+  MAX_PHOTO_BYTES,
   PHOTO_PAGE_SIZE,
   categoryLabelFrom,
   displayPhotoName,
@@ -48,6 +49,14 @@ const previewVisible = ref(false)
 const previewPhoto = ref<PhotoRecord | null>(null)
 const printVisible = ref(false)
 
+// ── 插入照片（未建档人员也可按身份证归档） ──
+const insertVisible = ref(false)
+const insertIdCard = ref('')
+const insertCategory = ref('')
+const insertFile = ref<File | null>(null)
+const insertFileInput = ref<HTMLInputElement | null>(null)
+const inserting = ref(false)
+
 let listTicket = 0
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PHOTO_PAGE_SIZE)))
@@ -57,6 +66,14 @@ const allPageSelected = computed(
 )
 const selectedCount = computed(() => selectedIds.value.length)
 const hasFilter = computed(() => Boolean(keyword.value.trim() || category.value))
+const allowCornerPrint = computed(() => {
+  if (selectedIds.value.length === 0) return false
+  const selected = items.value.filter((item) => selectedIds.value.includes(item.id))
+  return (
+    selected.length === selectedIds.value.length &&
+    selected.every((item) => item.category.toUpperCase() === 'PERSON_PHOTO')
+  )
+})
 
 function categoryText(photo: PhotoRecord): string {
   return categoryLabelFrom(categories.value, photo.category, photo.categoryLabel)
@@ -115,6 +132,63 @@ function reset(): void {
 function handleCategoryChange(): void {
   page.value = 1
   void loadList()
+}
+
+// ── 插入照片 ──
+
+function openInsert(): void {
+  const kw = keyword.value.trim()
+  insertIdCard.value = /^\d{17}[\dXx]$/.test(kw) ? kw.toUpperCase() : ''
+  insertCategory.value = category.value || categories.value[0]?.code || FALLBACK_PHOTO_CATEGORIES[0].code
+  insertFile.value = null
+  insertVisible.value = true
+}
+
+function onInsertFileChange(event: Event): void {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0] ?? null
+  if (file && file.size > MAX_PHOTO_BYTES) {
+    ElMessage.warning('照片不能超过 10MB')
+    input.value = ''
+    insertFile.value = null
+    return
+  }
+  insertFile.value = file
+}
+
+async function submitInsert(): Promise<void> {
+  const idCard = insertIdCard.value.trim().toUpperCase()
+  if (!/^\d{17}[\dXx]$/.test(idCard)) {
+    ElMessage.warning('请输入 18 位身份证号')
+    return
+  }
+  if (!insertCategory.value) {
+    ElMessage.warning('请选择照片类别')
+    return
+  }
+  if (!insertFile.value) {
+    ElMessage.warning('请选择要插入的照片文件')
+    return
+  }
+
+  inserting.value = true
+  try {
+    const input: PhotoUploadInput = {
+      file: insertFile.value,
+      category: insertCategory.value,
+    }
+    await uploadPersonPhoto(idCard, input)
+    ElMessage.success('照片已插入（不在档案中的人员也已按身份证归档）')
+    insertVisible.value = false
+    insertFile.value = null
+    keyword.value = idCard
+    page.value = 1
+    await loadList()
+  } catch (error) {
+    ElMessage.error(photoActionError(error, '照片插入失败', '插入照片', 'ARCHIVE_MANAGE'))
+  } finally {
+    inserting.value = false
+  }
 }
 
 function goPage(next: number): void {
@@ -256,6 +330,7 @@ defineExpose({ reload: loadList })
         <el-button class="refresh-button" :icon="Refresh" :loading="loading" @click="loadList">
           刷新
         </el-button>
+        <el-button :icon="Plus" native-type="button" @click="openInsert">插入照片</el-button>
       </form>
 
       <div class="selection-bar">
@@ -386,8 +461,41 @@ defineExpose({ reload: loadList })
       </template>
     </NcCard>
 
+    <el-dialog v-model="insertVisible" title="插入档案照片" width="520px">
+      <el-form label-width="90px">
+        <el-form-item label="身份证号">
+          <el-input v-model="insertIdCard" maxlength="18" placeholder="18 位身份证号（不在档案也可归档）" />
+        </el-form-item>
+        <el-form-item label="照片类别">
+          <el-select v-model="insertCategory" placeholder="请选择类别" style="width: 100%">
+            <el-option
+              v-for="item in categories"
+              :key="item.code"
+              :label="item.label"
+              :value="item.code"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="照片文件">
+          <input
+            ref="insertFileInput"
+            type="file"
+            accept="image/*"
+            style="display: none"
+            @change="onInsertFileChange"
+          />
+          <el-button @click="insertFileInput?.click()">选择文件</el-button>
+          <span v-if="insertFile" class="insert-file-name">{{ insertFile.name }}</span>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="insertVisible = false">取消</el-button>
+        <el-button type="primary" :loading="inserting" @click="submitInsert">插入照片</el-button>
+      </template>
+    </el-dialog>
+
     <PhotoPreviewDialog v-model="previewVisible" :photo="previewPhoto" />
-    <PhotoPrintDialog v-model="printVisible" :photo-ids="selectedIds" />
+    <PhotoPrintDialog v-model="printVisible" :photo-ids="selectedIds" :allow-corner="allowCornerPrint" />
   </div>
 </template>
 
@@ -670,5 +778,11 @@ defineExpose({ reload: loadList })
   .footer-bar :deep(.el-pagination) {
     margin-left: 0;
   }
+}
+
+.insert-file-name {
+  margin-left: 10px;
+  color: #64748b;
+  font-size: 13px;
 }
 </style>

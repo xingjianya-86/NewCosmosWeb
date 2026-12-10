@@ -179,7 +179,7 @@ LIMIT 1";
         string? operatorName,
         CancellationToken ct = default)
     {
-        var trimmedIdCard = idCard?.Trim() ?? string.Empty;
+        var trimmedIdCard = IdCardValidator.Normalize(idCard);
         if (!IdCardValidator.IsValid(trimmedIdCard))
         {
             return Result.Failure<long>(
@@ -213,12 +213,20 @@ LIMIT 1";
         }
 
         var ownerResult = await ResolveOwnerAsync(trimmedIdCard, ct);
+        ArchivePhotoOwner owner;
         if (ownerResult.IsFailure)
         {
-            return Result.Failure<long>(ownerResult.ErrorCode!, ownerResult.Message!);
+            // 未建档也允许按身份证归档：姓名留空（照片名只带后4位），application_id 留空
+            if (ownerResult.ErrorCode != ErrorCodes.RECORD_NOT_FOUND)
+                return Result.Failure<long>(ownerResult.ErrorCode!, ownerResult.Message!);
+
+            owner = new ArchivePhotoOwner();
+        }
+        else
+        {
+            owner = ownerResult.Value;
         }
 
-        var owner = ownerResult.Value;
         var sequenceResult = await ResolveNextSequenceAsync(trimmedIdCard, trimmedCategory, ct);
         if (sequenceResult.IsFailure)
         {
@@ -409,7 +417,7 @@ FROM nc_biz_archive_photos";
     public async Task<Result<ArchivePhotoOwner>> ResolveOwnerAsync(
         string idCard, CancellationToken ct = default)
     {
-        var trimmed = idCard?.Trim() ?? string.Empty;
+        var trimmed = IdCardValidator.Normalize(idCard);
         if (!IdCardValidator.IsValid(trimmed))
         {
             return Result.Failure<ArchivePhotoOwner>(
