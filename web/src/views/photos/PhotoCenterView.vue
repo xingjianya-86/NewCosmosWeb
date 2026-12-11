@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type {
@@ -20,6 +20,7 @@ interface BackfillPanelExpose {
 
 interface QueryPanelExpose {
   reload: () => void
+  searchPerson: (idCard: string) => void
 }
 
 interface PendingPanelExpose {
@@ -84,6 +85,14 @@ function handleCaptureFinished(_summary: PhotoCaptureSummary): void {
   backfillRef.value?.reload()
 }
 
+/** 人员补全行「照片」：切到照片查询标签并按该人身份证检索。 */
+function openPhotos(idCard: string): void {
+  const id = (idCard || '').trim()
+  if (!id) return
+  activeTab.value = 'query'
+  void nextTick(() => queryRef.value?.searchPerson(id))
+}
+
 function handleTabChange(name: string | number): void {
   if (name === 'query') queryRef.value?.reload()
   else if (name === 'pending') pendingRef.value?.reload()
@@ -132,6 +141,7 @@ onMounted(() => {
           :initial-domain="initialDomain"
           :initial-status="initialStatus"
           @open-capture="openCapture"
+          @open-photos="openPhotos"
         />
       </el-tab-pane>
 

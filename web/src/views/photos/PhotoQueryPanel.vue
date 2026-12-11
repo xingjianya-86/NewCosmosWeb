@@ -294,7 +294,17 @@ onMounted(() => {
   void loadList()
 })
 
-defineExpose({ reload: loadList })
+/** 由外部（人员补全行「照片」）按身份证直接检索。 */
+function searchPerson(idCard: string): void {
+  const id = (idCard || '').trim()
+  if (!id) return
+  keyword.value = id
+  category.value = ''
+  page.value = 1
+  void loadList()
+}
+
+defineExpose({ reload: loadList, searchPerson })
 </script>
 
 <template>
