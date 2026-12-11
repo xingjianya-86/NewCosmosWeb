@@ -191,6 +191,9 @@ public sealed class AgentBatchPart
     /// <summary>本页实际打印份数（服务端已算好；0 表示沿用任务份数）。</summary>
     public int Copies { get; set; }
 
+    /// <summary>本模板是否双面打印；null = 沿用任务级 IsDuplex。</summary>
+    public bool? IsDuplex { get; set; }
+
     public Dictionary<string, string> Fields { get; set; } = new(StringComparer.Ordinal);
 
     public List<Dictionary<string, string>> TableRows { get; set; } = new();

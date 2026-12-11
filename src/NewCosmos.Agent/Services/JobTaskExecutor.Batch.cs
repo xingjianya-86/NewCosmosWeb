@@ -231,9 +231,11 @@ public sealed partial class JobTaskExecutor
                 // 打印份数优先取服务端算好的 part.Copies（模板配置份数 × 任务份数），
                 // 0/未下发的旧任务沿用任务份数。
                 var partCopies = Math.Clamp(part.Copies > 0 ? part.Copies : copies, 1, 99);
+                // 逐模板双面：part.IsDuplex 缺省（旧任务/照片）时回退任务级设置。
+                var partDuplex = part.IsDuplex ?? isDuplex;
 
                 var warning = await _printer
-                    .PrintAsync(partPdf, partSource, source.FileType, printerName, partCopies, isDuplex, ct)
+                    .PrintAsync(partPdf, partSource, source.FileType, printerName, partCopies, partDuplex, ct)
                     .ConfigureAwait(false);
 
                 combinedWarning = CombineWarnings(combinedWarning, warning);

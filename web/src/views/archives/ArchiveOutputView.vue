@@ -149,14 +149,38 @@ const isRemoteMode = computed(() => (context.value?.docTypes.length ?? 0) > 0)
 
 const templates = ref<ArchiveOutputTemplate[]>([])
 const selectedTemplateIds = ref<number[]>([])
+/** 逐模板双面开关：模板 id → 是否双面（默认 true）。 */
+const templateDuplex = ref<Record<number, boolean>>({})
 const templatesLoading = ref(false)
 const templatesError = ref('')
 const previewTemplateId = ref<number | null>(null)
 let templatesInitialized = false
 
+function toggleTemplate(templateId: number, checked: boolean): void {
+  if (checked) {
+    if (!selectedTemplateIds.value.includes(templateId)) {
+      selectedTemplateIds.value = [...selectedTemplateIds.value, templateId]
+    }
+  } else {
+    selectedTemplateIds.value = selectedTemplateIds.value.filter((id) => id !== templateId)
+  }
+}
+
+function setAllTemplatesDuplex(value: boolean): void {
+  const next: Record<number, boolean> = { ...templateDuplex.value }
+  for (const template of templates.value) next[template.id] = value
+  templateDuplex.value = next
+}
+
 const selectedTemplates = computed(() =>
   templates.value.filter((template) => selectedTemplateIds.value.includes(template.id)),
 )
+const allTemplatesDuplex = computed({
+  get: () =>
+    templates.value.length > 0 &&
+    templates.value.every((template) => templateDuplex.value[template.id] ?? true),
+  set: (value: boolean) => setAllTemplatesDuplex(value),
+})
 const allTemplatesSelected = computed(
   () =>
     templates.value.length > 0 && selectedTemplateIds.value.length === templates.value.length,
@@ -190,6 +214,11 @@ async function loadTemplates(): Promise<void> {
       ? list.filter((t) => current.docTypes.includes(t.docType))
       : list
     templates.value = filtered
+    const nextDuplex: Record<number, boolean> = {}
+    for (const template of filtered) {
+      nextDuplex[template.id] = templateDuplex.value[template.id] ?? true
+    }
+    templateDuplex.value = nextDuplex
     const available = new Set(filtered.map((template) => template.id))
 
     if (!templatesInitialized) {
@@ -208,6 +237,7 @@ async function loadTemplates(): Promise<void> {
   } catch (loadError) {
     templates.value = []
     selectedTemplateIds.value = []
+    templateDuplex.value = {}
     previewTemplateId.value = null
     templatesError.value = getErrorMessage(loadError, '输出模板加载失败')
   } finally {
@@ -260,9 +290,13 @@ async function loadPrinters(): Promise<void> {
 }
 
 const copies = ref<number | undefined>(1)
-const isDuplex = ref(true)
 
 const copiesCount = computed(() => Math.min(99, Math.max(1, Math.round(copies.value || 1))))
+
+/** 每模板最终份数 = 模板默认份数 × 份数倍数。 */
+function templateFinalCopies(template: ArchiveOutputTemplate): number {
+  return Math.min(99, Math.max(1, (template.copies || 1) * copiesCount.value))
+}
 
 /* ───────────────────────── 输出任务 ───────────────────────── */
 
@@ -275,7 +309,7 @@ interface OutputJobState {
   templateNames: string[]
   printerName: string
   copies: number
-  isDuplex: boolean
+  templateOptions: { templateId: number; isDuplex: boolean }[]
   errorMessage: string
   createdAt: string
 }
@@ -303,6 +337,15 @@ const canSubmit = computed(
     templates.value.length > 0 &&
     selectedTemplateIds.value.length > 0,
 )
+
+const jobDuplexText = computed(() => {
+  const options = currentJob.value?.templateOptions ?? []
+  if (options.length === 0) return '双面按模板'
+  const duplexCount = options.filter((option) => option.isDuplex).length
+  if (duplexCount === options.length) return '全部双面'
+  if (duplexCount === 0) return '全部单面'
+  return `${duplexCount}/${options.length} 个模板双面`
+})
 
 const jobStatusLabel = computed(() => {
   const job = currentJob.value
@@ -382,6 +425,11 @@ async function submit(mode: ArchiveOutputMode): Promise<void> {
   submittingMode.value = mode
   jobError.value = ''
 
+  const templateOptions = selectedTemplates.value.map((template) => ({
+    templateId: template.id,
+    isDuplex: templateDuplex.value[template.id] ?? true,
+  }))
+
   try {
     const result = await createArchiveOutputJob({
       businessType: current.businessType,
@@ -391,7 +439,8 @@ async function submit(mode: ArchiveOutputMode): Promise<void> {
       templateIds: selectedTemplates.value.map((template) => template.id),
       mode,
       copies: mode === 'print' ? copiesCount.value : undefined,
-      isDuplex: mode === 'print' ? isDuplex.value : undefined,
+      isDuplex: mode === 'print' ? allTemplatesDuplex.value : undefined,
+      templateOptions: mode === 'print' ? templateOptions : undefined,
       printerBindingId: printer.id,
       printerName: printer.printerName,
     })
@@ -407,7 +456,7 @@ async function submit(mode: ArchiveOutputMode): Promise<void> {
         : selectedTemplates.value.map((template) => template.name),
       printerName: `${printer.deviceName} · ${printer.printerName}`,
       copies: mode === 'print' ? copiesCount.value : 1,
-      isDuplex: mode === 'print' ? isDuplex.value : false,
+      templateOptions,
       errorMessage: '',
       createdAt: new Date().toISOString(),
     }
@@ -450,7 +499,6 @@ async function pollJob(): Promise<void> {
       errorMessage: found.errorMessage || job.errorMessage,
       printerName: found.printerName || job.printerName,
       copies: found.copies || job.copies,
-      isDuplex: found.isDuplex,
     }
 
     if (isArchiveJobTerminal(found.status)) stopPolling()
@@ -577,6 +625,7 @@ watch(
     templatesInitialized = false
     templates.value = []
     selectedTemplateIds.value = []
+    templateDuplex.value = {}
     previewTemplateId.value = null
     templatesError.value = ''
     info.value = null
@@ -663,6 +712,29 @@ onBeforeUnmount(() => {
             </el-select>
           </div>
 
+        </div>
+
+        <p class="toolbar-hint">
+          <el-icon><InfoFilled /></el-icon>
+          <span>{{ previewHint }}</span>
+        </p>
+
+        <p v-if="printersError" class="toolbar-warning">
+          {{ printersError }}；预览/打印/保存均需已绑定打印机。
+          <el-button link type="primary" size="small" @click="loadPrinters">重新加载</el-button>
+        </p>
+        <p v-else-if="!printersLoading && printers.length === 0" class="toolbar-warning">
+          当前账号未绑定打印机，预览/打印/保存均需先绑定打印机。
+          <el-button link type="primary" size="small" @click="goPrinters">去绑定打印机</el-button>
+        </p>
+        <p v-else-if="selectedPrinter && !selectedPrinter.online" class="toolbar-warning">
+          所选打印机离线：任务会进入队列，等待该电脑的 Agent 上线后执行。
+        </p>
+      </NcCard>
+
+      <!-- 打印设置：与桌面/安卓同构；逐模板双面在模板行内单独设置 -->
+      <NcCard title="打印设置" subtitle="打印机、份数倍数与整单双面；每个模板行内可单独调整双面">
+        <div class="print-settings">
           <div class="toolbar-item">
             <span class="toolbar-label">打印机</span>
             <el-select
@@ -690,7 +762,7 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="toolbar-item">
-            <span class="toolbar-label">份数</span>
+            <span class="toolbar-label">份数倍数</span>
             <el-input-number
               v-model="copies"
               :min="1"
@@ -703,26 +775,17 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="toolbar-item toolbar-item--switch">
-            <span class="toolbar-label">双面打印</span>
-            <el-switch v-model="isDuplex" />
+            <span class="toolbar-label">全部双面</span>
+            <el-switch
+              :model-value="allTemplatesDuplex"
+              @update:model-value="(value) => setAllTemplatesDuplex(Boolean(value))"
+            />
           </div>
         </div>
 
         <p class="toolbar-hint">
           <el-icon><InfoFilled /></el-icon>
-          <span>{{ previewHint }}</span>
-        </p>
-
-        <p v-if="printersError" class="toolbar-warning">
-          {{ printersError }}；预览/打印/保存均需已绑定打印机。
-          <el-button link type="primary" size="small" @click="loadPrinters">重新加载</el-button>
-        </p>
-        <p v-else-if="!printersLoading && printers.length === 0" class="toolbar-warning">
-          当前账号未绑定打印机，预览/打印/保存均需先绑定打印机。
-          <el-button link type="primary" size="small" @click="goPrinters">去绑定打印机</el-button>
-        </p>
-        <p v-else-if="selectedPrinter && !selectedPrinter.online" class="toolbar-warning">
-          所选打印机离线：任务会进入队列，等待该电脑的 Agent 上线后执行。
+          <span>每模板最终份数 = 模板默认份数 × 份数倍数；双面可在模板行内单独关闭。</span>
         </p>
       </NcCard>
 
@@ -772,30 +835,45 @@ onBeforeUnmount(() => {
             animated
           />
 
-          <el-checkbox-group
-            v-else-if="templates.length > 0"
-            v-model="selectedTemplateIds"
-            class="template-list"
-          >
-            <el-checkbox
+          <div v-else-if="templates.length > 0" class="template-list">
+            <div
               v-for="template in templates"
               :key="template.id"
-              :value="template.id"
               class="template-item"
+              :class="{ 'is-checked': selectedTemplateIds.includes(template.id) }"
             >
-              <span class="template-content">
-                <span class="template-name">{{ template.name }}</span>
-                <span class="template-tags">
-                  <span v-if="template.fileType" class="template-tag template-tag--file">
-                    {{ template.fileType }}
-                  </span>
-                  <span v-if="template.docType" class="template-tag">
-                    {{ template.docType }}
+              <el-checkbox
+                :model-value="selectedTemplateIds.includes(template.id)"
+                class="template-check"
+                @update:model-value="(checked) => toggleTemplate(template.id, Boolean(checked))"
+              >
+                <span class="template-content">
+                  <span class="template-name">{{ template.name }}</span>
+                  <span class="template-tags">
+                    <span v-if="template.fileType" class="template-tag template-tag--file">
+                      {{ template.fileType }}
+                    </span>
+                    <span v-if="template.docType" class="template-tag">
+                      {{ template.docType }}
+                    </span>
                   </span>
                 </span>
-              </span>
-            </el-checkbox>
-          </el-checkbox-group>
+              </el-checkbox>
+
+              <div class="template-print-options">
+                <span class="template-copies">默认 {{ template.copies || 1 }} 份</span>
+                <span class="template-final-copies">
+                  ×{{ copiesCount }} = {{ templateFinalCopies(template) }} 份
+                </span>
+                <span class="template-duplex-label">双面</span>
+                <el-switch
+                  :model-value="templateDuplex[template.id] ?? true"
+                  size="small"
+                  @update:model-value="(value) => (templateDuplex[template.id] = Boolean(value))"
+                />
+              </div>
+            </div>
+          </div>
 
           <el-empty
             v-else-if="!templatesLoading"
@@ -875,7 +953,7 @@ onBeforeUnmount(() => {
                 <dd>
                   {{
                     currentJob.mode === 'print'
-                      ? `${currentJob.copies} 份 · ${currentJob.isDuplex ? '双面' : '单面'}`
+                      ? `${currentJob.copies} 份 · ${jobDuplexText}`
                       : '—'
                   }}
                 </dd>
@@ -1000,6 +1078,13 @@ onBeforeUnmount(() => {
 
 /* ── 工具栏 ───────────────────────────────────────────────────── */
 .toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 18px;
+}
+
+.print-settings {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
@@ -1140,7 +1225,9 @@ onBeforeUnmount(() => {
 
 .template-item {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   width: 100%;
   height: auto;
   margin: 0;
@@ -1165,8 +1252,13 @@ onBeforeUnmount(() => {
   background-color: var(--nc-seal-soft);
 }
 
+.template-item :deep(.el-checkbox) {
+  flex: 1;
+  min-width: 0;
+}
+
 .template-item :deep(.el-checkbox__input) {
-  margin-top: 2px;
+  margin-top: 0;
 }
 
 .template-item :deep(.el-checkbox__label) {
@@ -1174,6 +1266,32 @@ onBeforeUnmount(() => {
   min-width: 0;
   padding-left: 8px;
   overflow: hidden;
+}
+
+.template-print-options {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.template-copies,
+.template-final-copies {
+  color: var(--nc-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.template-final-copies {
+  color: var(--nc-ink-2);
+  font-weight: 600;
+}
+
+.template-duplex-label {
+  margin-left: 4px;
+  color: var(--nc-muted);
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .template-content {
@@ -1431,6 +1549,15 @@ onBeforeUnmount(() => {
     flex-direction: row;
     justify-content: space-between;
     padding-bottom: 0;
+  }
+
+  .template-item {
+    flex-wrap: wrap;
+  }
+
+  .template-print-options {
+    width: 100%;
+    padding-left: 26px;
   }
 
   .action-bar {

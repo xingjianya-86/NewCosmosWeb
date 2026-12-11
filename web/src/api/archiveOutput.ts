@@ -118,6 +118,8 @@ function normalizeTemplate(value: unknown): ArchiveOutputTemplate | null {
     fileType: toText(raw.fileType),
     docType: toText(raw.docType),
     sortOrder: toNumber(raw.sortOrder),
+    // 模板默认份数；旧服务端未返回时按 1 份处理。
+    copies: Math.max(1, Math.round(toNumber(raw.copies, 1))),
     // 契约明确 defaultSelected；缺省时按“默认全选”处理。
     defaultSelected: raw.defaultSelected === undefined ? true : Boolean(raw.defaultSelected),
   }

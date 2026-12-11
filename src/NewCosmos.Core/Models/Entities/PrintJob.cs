@@ -339,6 +339,12 @@ public sealed class PrintBatchPart
     /// </summary>
     public int Copies { get; set; }
 
+    /// <summary>
+    /// 本模板是否双面打印（逐模板独立；null = 未指定，执行端回退任务级 IsDuplex）。
+    /// 仅打印模式使用，预览/保存忽略。
+    /// </summary>
+    public bool? IsDuplex { get; set; }
+
     public Dictionary<string, string> Fields { get; set; } = new(StringComparer.Ordinal);
 
     public List<Dictionary<string, string>> TableRows { get; set; } = new();

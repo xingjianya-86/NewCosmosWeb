@@ -459,18 +459,62 @@ public sealed partial class ArchiveProductionDataService(
                 rowsResult.Message ?? "加载模板失败");
         }
 
-        var templates = (rowsResult.Value ?? [])
+        var rows = rowsResult.Value ?? [];
+
+        // 模板默认份数：与桌面 BaseCopies 同口径（config_json 的
+        // copiesByClassification[分类] → copies → 1）。查不到/解析失败降级 1 份，不阻断清单。
+        var effectiveClassification = classification;
+        if (string.IsNullOrWhiteSpace(effectiveClassification) && businessId is > 0)
+        {
+            effectiveClassification = await TryResolveClassificationAsync(
+                NormalizeBusinessType(businessType), businessId.Value, ct);
+        }
+        var copiesByTemplateId = await LoadTemplateDefaultCopiesAsync(
+            rows.Select(template => template.Id).ToArray(), effectiveClassification, ct);
+
+        var templates = rows
             .Select(template => new ArchiveOutputTemplateResponse(
                 template.Id,
                 template.Name,
                 NormalizeFileType(template.FileType),
                 template.DocType ?? string.Empty,
                 template.SortOrder,
+                copiesByTemplateId.GetValueOrDefault(template.Id, 1),
                 // 清单里只剩适用模板，全选即「按分类与流程该打的都打」。
                 DefaultSelected: true))
             .ToList();
 
         return Result.Success(templates);
+    }
+
+    /// <summary>
+    /// 批量读取模板默认份数（config_json 的 copiesByClassification → copies → 1）。
+    /// 解析失败/查不到一律按 1 份降级，不影响模板清单加载。
+    /// </summary>
+    private async Task<Dictionary<long, int>> LoadTemplateDefaultCopiesAsync(
+        long[] templateIds,
+        string? classification,
+        CancellationToken ct)
+    {
+        var copies = new Dictionary<long, int>();
+        if (templateIds.Length == 0) return copies;
+
+        var configsResult = await database.QueryAsync<PrintTemplateMetaRow>(
+            "SELECT id, config_json FROM nc_biz_templates WHERE id = ANY($1::bigint[])",
+            ct,
+            templateIds);
+        if (configsResult.IsFailure)
+        {
+            logger.Warn($"读取模板默认份数失败，按 1 份降级: {configsResult.Message}");
+            return copies;
+        }
+
+        foreach (var row in configsResult.Value ?? [])
+        {
+            copies[row.Id] = ReadDirectoryTemplateConfig(row.ConfigJson, classification).Copies;
+        }
+
+        return copies;
     }
 
     /// <summary>
@@ -734,6 +778,11 @@ public sealed partial class ArchiveProductionDataService(
         var period = DateTime.Now.ToString("yyyyMM", CultureInfo.InvariantCulture);
         var orderedTemplates = SortTemplates(templatesResult.Value);
         var jobCopies = Math.Clamp(request.Copies ?? 1, 1, 99);
+        var defaultDuplex = request.IsDuplex ?? true;
+        var templateDuplexById = (request.TemplateOptions ?? [])
+            .Where(option => option.TemplateId > 0)
+            .GroupBy(option => option.TemplateId)
+            .ToDictionary(group => group.Key, group => group.Last().IsDuplex);
 
         // 目录行需要本次勾选的模板清单（名称/排序/日期字段/份数），
         // 与旧版 BuildDirectoryRows 的 Templates 集合同口径。
@@ -816,6 +865,7 @@ public sealed partial class ArchiveProductionDataService(
                         ? BuildFileName(template.Name, extension)
                         : BuildFileName($"{template.Name}_{expanded.NameSuffix}", extension),
                     Copies = partCopies,
+                    IsDuplex = templateDuplexById.GetValueOrDefault(template.Id, defaultDuplex),
                     Fields = expanded.Fields,
                     TableRows = expanded.NameSuffix is null ? partRows : []
                 });
@@ -836,7 +886,7 @@ public sealed partial class ArchiveProductionDataService(
             TargetDeviceId = target.DeviceId,
             TargetPrinter = target.PrinterName,
             Copies = jobCopies,
-            IsDuplex = request.IsDuplex ?? true,
+            IsDuplex = defaultDuplex,
             Fields = new Dictionary<string, string>(StringComparer.Ordinal),
             TableRows = [],
             RequestedBy = user.Id,
@@ -1387,7 +1437,12 @@ public sealed record ArchiveOutputTemplateResponse(
     string FileType,
     string DocType,
     int SortOrder,
+    /// <summary>模板默认份数（config_json 的 copiesByClassification → copies → 1）。</summary>
+    int Copies,
     bool DefaultSelected);
+
+/// <summary>逐模板打印选项（模板级双面；未传时回退整单 IsDuplex）。</summary>
+public sealed record ArchiveOutputTemplateOption(long TemplateId, bool IsDuplex);
 
 /// <summary>POST /api/archives/output/jobs 请求体。</summary>
 public sealed record ArchiveOutputJobRequest(
@@ -1399,6 +1454,7 @@ public sealed record ArchiveOutputJobRequest(
     string? Mode,
     int? Copies,
     bool? IsDuplex,
+    List<ArchiveOutputTemplateOption>? TemplateOptions,
     long? PrinterBindingId,
     string? PrinterName);
 
