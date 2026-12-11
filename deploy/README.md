@@ -126,7 +126,7 @@ deploy/
 
 `newcosmos-server` 与 `nc-ocr-api` 的端口绑定在 `10.110.0.2`，该地址由 `zt-moon`（host 网络）容器提供。Docker 开机时各 Compose 项目并行启动，存在“应用容器先于 ZeroTier 地址就绪”的竞态；绑定失败会以 `ExitCode=255` 退出。
 
-只保留**一个补偿层**：`deploy/app-2/` 下的 `newcosmos-reconcile.sh` + `.service` + `.timer`。不额外加 boot service、cron，也不改 Compose 的 `restart: unless-stopped`。
+只保留**一个补偿层**：`deploy/app-2/` 下的 `newcosmos-reconcile.sh` + `.service` + `.timer`。不额外加 boot service、cron，也不改 Compose 的 `restart: unless-stopped`。正常发布由 `deploy-server.ps1` 自动安装并启用；下面的命令用于首次接入或手工修复。
 
 安装（`.2`）：
 
