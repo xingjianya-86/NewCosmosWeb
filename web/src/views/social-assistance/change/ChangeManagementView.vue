@@ -377,9 +377,8 @@ async function handleImportedRow(item: ImportedArchiveItem): Promise<void> {
   const sourceLabel = item.sourceDisplay || '历史导入库'
   try {
     await ElMessageBox.confirm(
-      `「${item.applicantName}」在当前档案库中尚未建档（来源：${sourceLabel}）。\n\n` +
-        '将先创建一份草稿档案并进入五步表单；补全并归档后，才能办理变更。\n' +
-        '取消不会产生档案。',
+      `「${item.applicantName}」在当前档案库中尚未建档（来源：${sourceLabel}）。` +
+        '将先创建一份草稿档案并进入五步表单，补全并归档后才能办理变更；取消不会产生档案。',
       '导入库建档',
       {
         type: 'warning',
