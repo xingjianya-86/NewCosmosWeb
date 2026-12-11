@@ -35,6 +35,7 @@ public sealed class ReprintJobService(
         string mode,
         int copies,
         bool isDuplex,
+        IReadOnlyDictionary<long, bool>? templateDuplex,
         long? printerBindingId,
         string? printerName,
         string batchNo,
@@ -71,7 +72,8 @@ public sealed class ReprintJobService(
                 dataResult.Message ?? "打印数据装配失败");
         }
 
-        var partsResult = await BuildPartsAsync(ids, dataResult.Value, null, user, ct);
+        var partsResult = await BuildPartsAsync(
+            ids, dataResult.Value, null, isDuplex, templateDuplex, user, ct);
         if (partsResult.IsFailure || partsResult.Value is null)
         {
             return Result.Failure<ReprintJobCreated>(
@@ -106,6 +108,7 @@ public sealed class ReprintJobService(
         string mode,
         int copies,
         bool isDuplex,
+        IReadOnlyDictionary<long, bool>? templateDuplex,
         long? printerBindingId,
         string? printerName,
         UserDto user,
@@ -174,7 +177,8 @@ public sealed class ReprintJobService(
                 }
             }
 
-            var partsResult = await BuildPartsAsync(recordTemplateIds, dataResult.Value, templateCache, user, ct);
+            var partsResult = await BuildPartsAsync(
+                recordTemplateIds, dataResult.Value, templateCache, isDuplex, templateDuplex, user, ct);
             if (partsResult.IsFailure || partsResult.Value is null)
             {
                 errors.Add($"{record.Name}: {partsResult.Message ?? "模板加载失败"}");
@@ -322,6 +326,8 @@ public sealed class ReprintJobService(
         IReadOnlyList<long> templateIds,
         ReprintPrintData data,
         Dictionary<long, PrintTemplateMetaRow>? templateCache,
+        bool defaultDuplex,
+        IReadOnlyDictionary<long, bool>? templateDuplex,
         UserDto user,
         CancellationToken ct)
     {
@@ -404,6 +410,7 @@ public sealed class ReprintJobService(
                 TemplateId = meta.Id,
                 TemplateName = meta.Name,
                 FileName = BuildFileName(meta.Name, extension),
+                IsDuplex = templateDuplex?.GetValueOrDefault(meta.Id, defaultDuplex) ?? defaultDuplex,
                 Fields = fields,
                 TableRows = tableRows
             });

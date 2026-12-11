@@ -20,7 +20,8 @@ public sealed partial class JobTaskExecutor
         string sourceType,
         string sourcePath,
         string pdfPath,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool isPreview = false)
     {
         try
         {
@@ -40,7 +41,9 @@ public sealed partial class JobTaskExecutor
                 sourceBytes = await File.ReadAllBytesAsync(sourcePath, ct).ConfigureAwait(false);
             }
 
-            return BuildRecord(templateName, fileName, sourceType, pdfBytes, sourceBytes);
+            var record = BuildRecord(templateName, fileName, sourceType, pdfBytes, sourceBytes);
+            record.IsPreview = isPreview;
+            return record;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

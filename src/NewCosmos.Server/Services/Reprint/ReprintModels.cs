@@ -123,6 +123,7 @@ public sealed record ReprintTemplateOption(
     string DocType,
     string FileType,
     IReadOnlyList<string> Categories,
+    int Copies,
     bool IsApplicable,
     bool IsDefaultSelected);
 

@@ -60,7 +60,7 @@ public sealed partial class JobTaskExecutor
 
         return mode switch
         {
-            BatchModePreview => await PreviewBatchAsync(jobNo, parts, sources, ct).ConfigureAwait(false),
+            BatchModePreview => await PreviewBatchAsync(job.Id, jobNo, parts, sources, ct).ConfigureAwait(false),
             BatchModePrint => await PrintBatchAsync(
                 job.Id, jobNo, parts, sources, printerName, copies, isDuplex, ct).ConfigureAwait(false),
             BatchModeSave => await SaveBatchAsync(job.Id, jobNo, batch, parts, sources, ct).ConfigureAwait(false),
@@ -106,6 +106,7 @@ public sealed partial class JobTaskExecutor
 
     /// <summary>预览：逐 part 渲染 PDF → 真合并为一个 PDF → 系统阅读器打开（保留最近 N 个）。</summary>
     private async Task<string?> PreviewBatchAsync(
+        long jobId,
         string jobNo,
         IReadOnlyList<AgentBatchPart> parts,
         IReadOnlyDictionary<long, BatchTemplateSource> sources,
@@ -160,6 +161,19 @@ public sealed partial class JobTaskExecutor
 
         _logger.Info(
             $"[JobTask] 批量预览 PDF 已生成: No={jobNo}, Parts={parts.Count}, Bytes={new FileInfo(mergedPath).Length}");
+
+        // Web 预览：回传合并后的预览 PDF（status=Preview，不进补打历史）。
+        var previewRecord = await TryReadRecordAsync(
+                null,
+                BuildRecordFileName(null, jobNo, "pdf"),
+                "pdf",
+                string.Empty,
+                mergedPath,
+                ct,
+                isPreview: true)
+            .ConfigureAwait(false);
+        await UploadRecordAsync(jobId, previewRecord, ct).ConfigureAwait(false);
+
         _files.OpenWithShell(mergedPath);
         _logger.Info($"[JobTask] 已调用系统默认阅读器打开批量预览: No={jobNo}");
 

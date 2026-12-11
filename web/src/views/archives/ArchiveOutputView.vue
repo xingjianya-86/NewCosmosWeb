@@ -14,14 +14,25 @@ import {
 import {
   completeArchiveOutput,
   createArchiveOutputJob,
+  downloadArchiveOutputFile,
+  getArchiveOutputPreview,
   getArchiveProduction,
+  listArchiveOutputFiles,
   listArchiveOutputTemplates,
 } from '@/api/archiveOutput'
 import { getErrorMessage } from '@/api/http'
 import { listPrinters } from '@/api/printers'
+import { listPersonPhotos, printPhotos } from '@/api/photos'
 import { describePrintJobError, listPrintJobs } from '@/api/archivePrint'
-import type { ArchiveOutputMode, ArchiveOutputTemplate, ArchiveProductionInfo } from '@/types/archiveOutput'
+import type {
+  ArchiveOutputFile,
+  ArchiveOutputMode,
+  ArchiveOutputTemplate,
+  ArchiveProductionInfo,
+} from '@/types/archiveOutput'
 import type { PrinterBinding } from '@/types/api'
+import type { PhotoPrintLayout, PhotoRecord } from '@/types/photos'
+import { PHOTO_LAYOUT_OPTIONS } from '@/views/photos/photoMeta'
 import NcCard from '@/components/NcCard.vue'
 import NcPageHeader from '@/components/NcPageHeader.vue'
 import NcStatusDot from '@/components/NcStatusDot.vue'
@@ -291,11 +302,96 @@ async function loadPrinters(): Promise<void> {
 
 const copies = ref<number | undefined>(1)
 
+/* ───────────────────────── 打印照片（随档案一起打印） ───────────── */
+
+const includePhotos = ref(false)
+const photos = ref<PhotoRecord[]>([])
+const photoSelections = ref<Record<number, boolean>>({})
+const photoLayouts = ref<Record<number, PhotoPrintLayout>>({})
+const photosLoading = ref(false)
+const photosError = ref('')
+
+async function loadPhotos(): Promise<void> {
+  const idCard = info.value?.applicantIdCard?.trim()
+  if (!idCard) {
+    photos.value = []
+    photosError.value = '未找到申请人身份证号，无法加载照片'
+    return
+  }
+
+  photosLoading.value = true
+  photosError.value = ''
+  try {
+    const list = await listPersonPhotos(idCard)
+    photos.value = list
+    const nextSelections: Record<number, boolean> = {}
+    const nextLayouts: Record<number, PhotoPrintLayout> = {}
+    for (const photo of list) {
+      nextSelections[photo.id] = photoSelections.value[photo.id] ?? true
+      nextLayouts[photo.id] = photoLayouts.value[photo.id] ?? ''
+    }
+    photoSelections.value = nextSelections
+    photoLayouts.value = nextLayouts
+  } catch (error) {
+    photos.value = []
+    photosError.value = getErrorMessage(error, '照片加载失败')
+  } finally {
+    photosLoading.value = false
+  }
+}
+
+const selectedPhotos = computed(() =>
+  photos.value.filter((photo) => photoSelections.value[photo.id]),
+)
+
+watch(includePhotos, (enabled) => {
+  if (enabled && photos.value.length === 0 && !photosLoading.value) void loadPhotos()
+})
+
+async function printSelectedPhotos(): Promise<{ okCount: number; failures: string[] }> {
+  const selected = selectedPhotos.value
+  if (selected.length === 0) return { okCount: 0, failures: [] }
+
+  // 每张照片可选不同版式；按版式分组调用，沿用现有照片打印接口。
+  const groups = new Map<string, number[]>()
+  for (const photo of selected) {
+    const layout = photoLayouts.value[photo.id] || ''
+    const ids = groups.get(layout) ?? []
+    ids.push(photo.id)
+    groups.set(layout, ids)
+  }
+
+  let okCount = 0
+  const failures: string[] = []
+  for (const [layout, photoIds] of groups) {
+    try {
+      const result = await printPhotos({
+        photoIds,
+        layout: (layout || undefined) as PhotoPrintLayout | undefined,
+        bindingId: selectedPrinterId.value,
+        printerName: selectedPrinter.value?.printerName,
+      })
+      okCount += result.successCount
+      failures.push(...result.failures.map((failure) => failure.message))
+    } catch (error) {
+      failures.push(getErrorMessage(error, '照片打印失败'))
+    }
+  }
+  return { okCount, failures }
+}
+
 const copiesCount = computed(() => Math.min(99, Math.max(1, Math.round(copies.value || 1))))
 
 /** 每模板最终份数 = 模板默认份数 × 份数倍数。 */
 function templateFinalCopies(template: ArchiveOutputTemplate): number {
   return Math.min(99, Math.max(1, (template.copies || 1) * copiesCount.value))
+}
+
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
 /* ───────────────────────── 输出任务 ───────────────────────── */
@@ -424,6 +520,9 @@ async function submit(mode: ArchiveOutputMode): Promise<void> {
   submitting.value = true
   submittingMode.value = mode
   jobError.value = ''
+  outputFiles.value = []
+  outputFilesError.value = ''
+  revokePreviewUrl()
 
   const templateOptions = selectedTemplates.value.map((template) => ({
     templateId: template.id,
@@ -461,7 +560,19 @@ async function submit(mode: ArchiveOutputMode): Promise<void> {
       createdAt: new Date().toISOString(),
     }
 
-    ElMessage.success(successMessage(mode))
+    const photoResult =
+      mode === 'print' && includePhotos.value
+        ? await printSelectedPhotos()
+        : { okCount: 0, failures: [] }
+
+    ElMessage.success(
+      photoResult.okCount > 0
+        ? `${successMessage(mode)}；照片 ${photoResult.okCount} 张已推送`
+        : successMessage(mode),
+    )
+    if (photoResult.failures.length > 0) {
+      ElMessage.warning(`部分照片未推送：${photoResult.failures.join('；')}`)
+    }
     startPolling()
   } catch (submitError) {
     jobError.value = getErrorMessage(submitError, '输出任务提交失败')
@@ -479,6 +590,7 @@ async function pollJob(): Promise<void> {
   if (!job || job.id <= 0) return
   if (isArchiveJobTerminal(job.status)) {
     stopPolling()
+    handleJobTerminal(job)
     return
   }
 
@@ -501,7 +613,10 @@ async function pollJob(): Promise<void> {
       copies: found.copies || job.copies,
     }
 
-    if (isArchiveJobTerminal(found.status)) stopPolling()
+    if (isArchiveJobTerminal(found.status)) {
+      stopPolling()
+      handleJobTerminal(currentJob.value)
+    }
   } catch {
     // 轮询失败保留上次状态，用户可手动刷新。
   } finally {
@@ -526,6 +641,78 @@ function stopPolling(): void {
     window.clearInterval(pollTimer)
     pollTimer = undefined
   }
+}
+
+/* ───────────────────────── PDF 预览 / 输出文件 ───────────────── */
+
+const previewPdfUrl = ref('')
+const previewLoading = ref(false)
+const previewError = ref('')
+const outputFiles = ref<ArchiveOutputFile[]>([])
+const outputFilesLoading = ref(false)
+const outputFilesError = ref('')
+
+function revokePreviewUrl(): void {
+  if (previewPdfUrl.value) {
+    URL.revokeObjectURL(previewPdfUrl.value)
+    previewPdfUrl.value = ''
+  }
+}
+
+async function loadPreview(jobId: number): Promise<void> {
+  revokePreviewUrl()
+  previewLoading.value = true
+  previewError.value = ''
+  try {
+    const blob = await getArchiveOutputPreview(jobId)
+    previewPdfUrl.value = URL.createObjectURL(blob)
+  } catch (error) {
+    previewError.value = getErrorMessage(error, '预览加载失败')
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+async function loadOutputFiles(jobId: number): Promise<void> {
+  outputFilesLoading.value = true
+  outputFilesError.value = ''
+  try {
+    outputFiles.value = await listArchiveOutputFiles(jobId)
+  } catch (error) {
+    outputFiles.value = []
+    outputFilesError.value = getErrorMessage(error, '输出文件加载失败')
+  } finally {
+    outputFilesLoading.value = false
+  }
+}
+
+async function downloadOutputFile(
+  file: ArchiveOutputFile,
+  type: 'pdf' | 'source',
+): Promise<void> {
+  try {
+    const blob = await downloadArchiveOutputFile(
+      file.id,
+      type,
+      context.value?.businessType,
+    )
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = file.fileName
+    link.click()
+    URL.revokeObjectURL(url)
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '文件下载失败'))
+  }
+}
+
+function handleJobTerminal(job: OutputJobState): void {
+  if (job.mode === 'preview') {
+    void loadPreview(job.id)
+    return
+  }
+  void loadOutputFiles(job.id)
 }
 
 function refreshAll(): void {
@@ -629,6 +816,14 @@ watch(
     previewTemplateId.value = null
     templatesError.value = ''
     info.value = null
+    includePhotos.value = false
+    photos.value = []
+    photoSelections.value = {}
+    photoLayouts.value = {}
+    photosError.value = ''
+    revokePreviewUrl()
+    outputFiles.value = []
+    outputFilesError.value = ''
     void loadInfo()
     void loadTemplates()
   },
@@ -642,6 +837,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   stopPolling()
+  revokePreviewUrl()
 })
 </script>
 
@@ -787,6 +983,78 @@ onBeforeUnmount(() => {
           <el-icon><InfoFilled /></el-icon>
           <span>每模板最终份数 = 模板默认份数 × 份数倍数；双面可在模板行内单独关闭。</span>
         </p>
+      </NcCard>
+
+      <!-- 打印照片：随档案一起打印，固定单面 -->
+      <NcCard title="打印照片" subtitle="随档案一起打印；照片固定单面，每张可选版式">
+        <div class="photo-toolbar">
+          <span class="toolbar-label">打印照片</span>
+          <el-switch v-model="includePhotos" />
+          <span v-if="includePhotos" class="photo-count">
+            已选 {{ selectedPhotos.length }} / {{ photos.length }} 张
+          </span>
+        </div>
+
+        <template v-if="includePhotos">
+          <el-alert
+            v-if="photosError"
+            class="panel-error"
+            type="warning"
+            :title="photosError"
+            :closable="false"
+            show-icon
+          >
+            <el-button link type="primary" @click="loadPhotos">重新加载</el-button>
+          </el-alert>
+
+          <div v-else-if="photosLoading" class="photo-loading">正在加载照片…</div>
+
+          <p v-else-if="photos.length === 0" class="empty-tip">
+            该申请人暂无照片，可到「档案 → 照片补传」采集后再打印。
+          </p>
+
+          <div v-else class="photo-list">
+            <div v-for="photo in photos" :key="photo.id" class="photo-row">
+              <el-checkbox v-model="photoSelections[photo.id]" />
+              <span class="photo-name">
+                {{ photo.categoryLabel || photo.category || '照片' }}
+                <span class="photo-file">{{ photo.photoName || `#${photo.id}` }}</span>
+              </span>
+              <el-select
+                v-model="photoLayouts[photo.id]"
+                class="photo-layout"
+                size="small"
+              >
+                <el-option
+                  v-for="option in PHOTO_LAYOUT_OPTIONS"
+                  :key="option.value"
+                  :value="option.value"
+                  :label="option.label"
+                />
+              </el-select>
+            </div>
+          </div>
+        </template>
+      </NcCard>
+
+      <!-- PDF 预览：预览任务由 Agent 回传后内嵌展示 -->
+      <NcCard title="PDF 预览" subtitle="预览任务完成后由本机 Agent 回传，浏览器内嵌查看">
+        <div v-if="previewLoading" class="photo-loading">正在加载预览…</div>
+        <el-alert
+          v-else-if="previewError"
+          class="panel-error"
+          type="warning"
+          :title="previewError"
+          :closable="false"
+          show-icon
+        />
+        <iframe
+          v-else-if="previewPdfUrl"
+          :src="previewPdfUrl"
+          class="pdf-preview-frame"
+          title="PDF 预览"
+        />
+        <p v-else class="empty-tip">点击「预览选中」后，在此查看生成的 PDF。</p>
       </NcCard>
 
       <!-- 模板 + 任务状态 -->
@@ -981,6 +1249,49 @@ onBeforeUnmount(() => {
         </NcCard>
       </div>
 
+      <!-- 输出文件：保存任务由 Agent 回传 -->
+      <NcCard title="输出文件" subtitle="保存任务完成后由本机 Agent 回传，可下载 PDF / 源文件">
+        <div v-if="outputFilesLoading" class="photo-loading">正在加载输出文件…</div>
+        <el-alert
+          v-else-if="outputFilesError"
+          class="panel-error"
+          type="warning"
+          :title="outputFilesError"
+          :closable="false"
+          show-icon
+        />
+        <p v-else-if="outputFiles.length === 0" class="empty-tip">
+          暂无输出文件，先生成（保存）再预览/打印。
+        </p>
+        <div v-else class="output-file-list">
+          <div v-for="file in outputFiles" :key="file.id" class="output-file-row">
+            <span class="output-file-name">{{ file.fileName }}</span>
+            <span class="output-file-meta">
+              {{ file.templateName || '未命名模板' }} · PDF {{ formatFileSize(file.pdfSize) }}
+            </span>
+            <div class="output-file-actions">
+              <el-button
+                v-if="file.hasPdf"
+                link
+                type="primary"
+                size="small"
+                @click="downloadOutputFile(file, 'pdf')"
+              >
+                下载 PDF
+              </el-button>
+              <el-button
+                v-if="file.hasSource"
+                link
+                size="small"
+                @click="downloadOutputFile(file, 'source')"
+              >
+                下载源文件
+              </el-button>
+            </div>
+          </div>
+        </div>
+      </NcCard>
+
       <!-- 底部操作栏 -->
       <div class="action-bar">
         <el-button :icon="ArrowLeft" @click="goBack">返回</el-button>
@@ -1148,6 +1459,106 @@ onBeforeUnmount(() => {
   border-left: 2px solid var(--nc-amber);
   background-color: var(--nc-amber-soft);
   color: var(--nc-amber-dark);
+}
+
+.pdf-preview-frame {
+  width: 100%;
+  height: 520px;
+  border: 1px solid var(--nc-line-faint);
+  border-radius: var(--nc-radius-xs);
+  background-color: var(--nc-paper-soft);
+}
+
+.output-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.output-file-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--nc-line-faint);
+  border-radius: var(--nc-radius-xs);
+  background-color: var(--nc-paper-soft);
+}
+
+.output-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nc-ink);
+  font-size: var(--nc-text-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.output-file-meta {
+  flex: none;
+  color: var(--nc-muted);
+  font-size: 11px;
+}
+
+.output-file-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.photo-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.photo-count,
+.photo-loading {
+  color: var(--nc-muted);
+  font-size: var(--nc-text-xs);
+}
+
+.photo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  margin-top: 10px;
+  overflow-y: auto;
+}
+
+.photo-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--nc-line-faint);
+  border-radius: var(--nc-radius-xs);
+  background-color: var(--nc-paper-soft);
+}
+
+.photo-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nc-ink);
+  font-size: var(--nc-text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.photo-file {
+  margin-left: 6px;
+  color: var(--nc-muted);
+  font-size: 11px;
+}
+
+.photo-layout {
+  width: 150px;
+  flex: none;
 }
 
 .template-option {

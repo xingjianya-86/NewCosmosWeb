@@ -31,6 +31,8 @@ export interface ArchiveProductionInfo {
   sidebarGroups: ArchiveProductionSidebarGroup[]
   classification: string
   operationOverride: string
+  /** 申请人身份证号（档案输出页按人加载照片用）。 */
+  applicantIdCard: string
 }
 
 export interface ArchiveProductionQuery {
@@ -95,6 +97,18 @@ export interface ArchiveOutputJobResult {
   status: string
   jobKind: string
   templates: ArchiveOutputJobTemplate[]
+}
+
+/** 档案输出任务已回传的输出文件。 */
+export interface ArchiveOutputFile {
+  id: number
+  templateName: string
+  fileName: string
+  pdfSize: number
+  sourceSize: number
+  createdAt: string
+  hasPdf: boolean
+  hasSource: boolean
 }
 
 export interface ArchiveOutputCompleteInput {

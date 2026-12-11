@@ -75,7 +75,7 @@ export function useAssetPrintDialog() {
   const printerId = ref<number | null>(null)
   const mode = ref<PrintJobMode>('print')
   const copies = ref(1)
-  const isDuplex = ref(false)
+  const isDuplex = ref(true)
 
   const selectedTemplate = computed(
     () => templates.value.find((template) => template.id === templateId.value) ?? null,
@@ -144,7 +144,7 @@ export function useAssetPrintDialog() {
     templateId.value = templates.value[0]?.id ?? null
     mode.value = 'print'
     copies.value = 1
-    isDuplex.value = false
+    isDuplex.value = true
     if (printerId.value === null) {
       const preferred =
         printers.value.find((printer) => printer.isDefault && printer.online)

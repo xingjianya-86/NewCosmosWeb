@@ -185,6 +185,7 @@ function normalizeTemplate(value: unknown): ReprintTemplate | null {
     name: toText(raw.name).trim() || `模板 #${id}`,
     fileType: toText(raw.fileType),
     docType: toText(raw.docType),
+    copies: Math.max(1, Math.round(toNumber(raw.copies, 1))),
     isSelected: toBoolean(raw.isSelected, false),
     isApplicable: toBoolean(raw.isApplicable, true),
   }
@@ -418,6 +419,7 @@ export async function createReprintJob(
       templateIds: input.templateIds,
       copies: Math.max(1, Math.min(99, Math.round(input.copies))),
       isDuplex: input.isDuplex,
+      templateOptions: input.templateOptions,
       printerBindingId: input.printerBindingId,
       printerName: input.printerName,
     })
@@ -458,6 +460,7 @@ export async function createReprintBatch(
       mode: input.mode,
       copies: Math.max(1, Math.min(99, Math.round(input.copies))),
       isDuplex: input.isDuplex,
+      templateOptions: input.templateOptions,
       keyword: input.keyword?.trim() || undefined,
     })
     .then((response) => response.data)

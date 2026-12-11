@@ -272,6 +272,10 @@ public sealed class AgentPrintRecord
     [JsonPropertyName("pdfSize")]
     public long PdfSize { get; set; }
 
+    /// <summary>预览产物：仅用于 Web 内嵌预览，不进入补打历史。</summary>
+    [JsonPropertyName("isPreview")]
+    public bool IsPreview { get; set; }
+
     [JsonPropertyName("sourceSize")]
     public long SourceSize { get; set; }
 }

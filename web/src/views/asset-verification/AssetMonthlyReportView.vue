@@ -47,7 +47,7 @@ const printersError = ref('')
 const outputStatus = ref<MonthlyReportStatus | 'all'>('0')
 const outputAction = ref<'preview' | 'print' | null>(null)
 const copies = ref(1)
-const isDuplex = ref(false)
+const isDuplex = ref(true)
 let requestTicket = 0
 
 interface OutputStatusOption {

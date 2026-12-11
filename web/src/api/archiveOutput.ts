@@ -1,6 +1,7 @@
 import type {
   ArchiveOutputCompleteInput,
   ArchiveOutputCompleteResult,
+  ArchiveOutputFile,
   ArchiveOutputJobInput,
   ArchiveOutputJobResult,
   ArchiveOutputJobTemplate,
@@ -103,6 +104,7 @@ function normalizeProduction(
       .filter((group): group is ArchiveProductionSidebarGroup => group !== null),
     classification: toText(raw.classification),
     operationOverride: toText(raw.operationOverride),
+    applicantIdCard: toText(raw.applicantIdCard),
   }
 }
 
@@ -197,6 +199,55 @@ export function createArchiveOutputJob(
   return apiHttp
     .post<unknown>('/archives/output/jobs', payload)
     .then((response) => normalizeJob(response.data))
+}
+
+function normalizeOutputFile(value: unknown): ArchiveOutputFile | null {
+  const raw = asRecord(value)
+  if (!raw) return null
+  const id = toNullableNumber(raw.id)
+  if (id === null) return null
+  return {
+    id,
+    templateName: toText(raw.templateName),
+    fileName: toText(raw.fileName) || `#${id}`,
+    pdfSize: toNumber(raw.pdfSize),
+    sourceSize: toNumber(raw.sourceSize),
+    createdAt: toText(raw.createdAt),
+    hasPdf: Boolean(raw.hasPdf),
+    hasSource: Boolean(raw.hasSource),
+  }
+}
+
+/** 读取输出任务预览 PDF（Agent 回传的 status=Preview 留痕）。 */
+export async function getArchiveOutputPreview(jobId: number): Promise<Blob> {
+  const response = await apiHttp.get<Blob>(`/archives/output/jobs/${jobId}/preview`, {
+    responseType: 'blob',
+  })
+  return response.data
+}
+
+/** 输出任务已回传的文件清单。 */
+export async function listArchiveOutputFiles(jobId: number): Promise<ArchiveOutputFile[]> {
+  const data = await apiHttp
+    .get<unknown>(`/archives/output/jobs/${jobId}/files`)
+    .then((response) => response.data)
+
+  return unwrapItems(data)
+    .map(normalizeOutputFile)
+    .filter((item): item is ArchiveOutputFile => item !== null)
+}
+
+/** 下载单条输出文件的 PDF 或源文件。 */
+export async function downloadArchiveOutputFile(
+  recordId: number,
+  type: 'pdf' | 'source',
+  businessType?: string,
+): Promise<Blob> {
+  const response = await apiHttp.get<Blob>(`/archives/output/files/${recordId}`, {
+    params: { type, businessType: businessType || undefined },
+    responseType: 'blob',
+  })
+  return response.data
 }
 
 /** 完成归档：将当前业务标记为已归档。 */

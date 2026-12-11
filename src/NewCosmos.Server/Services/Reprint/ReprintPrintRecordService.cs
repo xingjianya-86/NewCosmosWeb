@@ -39,6 +39,7 @@ public sealed class ReprintPrintRecordService(IDatabaseService database)
                                     COALESCE(OCTET_LENGTH(pdf_data), 0) AS PdfSize
                              FROM nc_biz_print_records
                              WHERE business_type = $1 AND business_id = $2
+                               AND COALESCE(status, '') <> 'Preview'
                              ORDER BY created_at DESC
                              LIMIT $3";
 
@@ -86,6 +87,7 @@ public sealed class ReprintPrintRecordService(IDatabaseService database)
         const string sql = @"SELECT id, template_name, pdf_data, COALESCE(pdf_path, '') AS PdfPath, created_at
                              FROM nc_biz_print_records
                              WHERE business_type = $1 AND business_id = $2
+                               AND COALESCE(status, '') <> 'Preview'
                              ORDER BY created_at DESC
                              OFFSET $3 LIMIT 1";
 
@@ -236,7 +238,7 @@ public sealed class ReprintPrintRecordService(IDatabaseService database)
                 job.RequestedBy,
                 job.RequestedByName ?? string.Empty,
                 job.ApplicantIdCard ?? string.Empty,
-                PrintJobConstants.StatusCompleted,
+                record.IsPreview ? "Preview" : PrintJobConstants.StatusCompleted,
                 remark);
 
             if (insertResult.IsFailure)
