@@ -1,0 +1,12 @@
+[Unit]
+Description=Restrict Docker-published PostgreSQL 5432 to LAN/ZeroTier/Docker
+After=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/newcosmos-docker-firewall.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
