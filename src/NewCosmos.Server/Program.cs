@@ -159,6 +159,7 @@ builder.Services.AddSingleton<IElderlyApplicationService, ElderlyApplicationServ
 // 普惠高龄年度认证：批次/名单/凭证/停发回写与 Excel+ZIP 导入（算法全部在 Core）。
 builder.Services.AddSingleton<IElderlyCertificationService, ElderlyCertificationService>();
 builder.Services.AddSingleton<IElderlyCertificationImportService, ElderlyCertificationImportService>();
+builder.Services.AddSingleton<ElderlyCertificationPersonReportService>();
 // 高龄年度认证 Web API：查询/写服务 Scoped，导入预览会话 Singleton（临时文件 + 内存会话）。
 builder.Services.AddScoped<ElderlyCertificationQueryService>();
 builder.Services.AddScoped<ElderlyCertificationWriteService>();

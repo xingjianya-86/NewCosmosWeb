@@ -100,7 +100,7 @@ public sealed class AgentJobPayload
     [JsonPropertyName("photoDataBase64")]
     public string? PhotoDataBase64 { get; set; }
 
-    /// <summary>照片版式：FULL_PAGE / HALF_PAGE / ID_CARD（PhotoLayoutConstants）。</summary>
+    /// <summary>照片版式：FULL_PAGE / HALF_PAGE / ID_CARD / CORNER（PhotoLayoutConstants）。</summary>
     [JsonPropertyName("photoLayout")]
     public string? PhotoLayout { get; set; }
 
@@ -191,6 +191,9 @@ public sealed class AgentBatchPart
     /// <summary>本页实际打印份数（服务端已算好；0 表示沿用任务份数）。</summary>
     public int Copies { get; set; }
 
+    /// <summary>本模板是否双面打印；null = 沿用任务级 IsDuplex。</summary>
+    public bool? IsDuplex { get; set; }
+
     public Dictionary<string, string> Fields { get; set; } = new(StringComparer.Ordinal);
 
     public List<Dictionary<string, string>> TableRows { get; set; } = new();
@@ -268,6 +271,10 @@ public sealed class AgentPrintRecord
 
     [JsonPropertyName("pdfSize")]
     public long PdfSize { get; set; }
+
+    /// <summary>预览产物：仅用于 Web 内嵌预览，不进入补打历史。</summary>
+    [JsonPropertyName("isPreview")]
+    public bool IsPreview { get; set; }
 
     [JsonPropertyName("sourceSize")]
     public long SourceSize { get; set; }

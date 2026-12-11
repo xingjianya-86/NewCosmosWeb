@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type {
@@ -20,6 +20,7 @@ interface BackfillPanelExpose {
 
 interface QueryPanelExpose {
   reload: () => void
+  searchPerson: (idCard: string) => void
 }
 
 interface PendingPanelExpose {
@@ -49,8 +50,10 @@ const initialQueryKeyword = queryText(route.query.keyword) || initialIdCard
 const initialCategory = queryText(route.query.category)
 const presetCategory = queryText(route.query.photoCategory) || initialCategory
 
+const autoQuery = queryText(route.query.auto) === '1' || Boolean(queryText(route.query.returnTo))
+
 const activeTab = ref<'backfill' | 'query' | 'pending'>(
-  queryText(route.query.tab) === 'query'
+  autoQuery || queryText(route.query.tab) === 'query'
     ? 'query'
     : queryText(route.query.tab) === 'pending'
       ? 'pending'
@@ -82,6 +85,14 @@ function handleCaptureFinished(_summary: PhotoCaptureSummary): void {
   backfillRef.value?.reload()
 }
 
+/** 人员补全行「照片」：切到照片查询标签并按该人身份证检索。 */
+function openPhotos(idCard: string): void {
+  const id = (idCard || '').trim()
+  if (!id) return
+  activeTab.value = 'query'
+  void nextTick(() => queryRef.value?.searchPerson(id))
+}
+
 function handleTabChange(name: string | number): void {
   if (name === 'query') queryRef.value?.reload()
   else if (name === 'pending') pendingRef.value?.reload()
@@ -93,6 +104,8 @@ watch(captureVisible, (open) => {
 })
 
 onMounted(() => {
+  // 业务列表带 auto=1 / returnTo 进入：直接看该人照片，不再弹采集框
+  if (autoQuery) return
   if (!initialIdCard) return
   if (!isIdCard(initialIdCard)) {
     ElMessage.warning('入口身份证号格式不正确，已按关键字查询')
@@ -115,8 +128,8 @@ onMounted(() => {
 <template>
   <div class="nc-page photo-center">
     <NcPageHeader
-      title="照片中心"
-      description="四个业务域共用同一套照片库：按人员补全证件与核查照片，按条件查询、导出与推送打印。照片仅存内网，不上传外网。"
+      title="档案照片"
+      description="查询 / 采集 / 人员补全 / 待归属 / 扫描识别 / 导出打印；四个业务域共用同一套照片库，不在档案人员也可按身份证归档。照片仅存内网，不上传外网。"
       kicker="全局 · 照片"
     />
 
@@ -128,6 +141,7 @@ onMounted(() => {
           :initial-domain="initialDomain"
           :initial-status="initialStatus"
           @open-capture="openCapture"
+          @open-photos="openPhotos"
         />
       </el-tab-pane>
 

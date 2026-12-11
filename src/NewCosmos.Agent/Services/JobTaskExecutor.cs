@@ -157,6 +157,19 @@ public sealed partial class JobTaskExecutor : IJobTaskExecutor
                 }
 
                 _logger.Info($"[JobTask] 预览 PDF 已生成: No={jobNo}, Bytes={new FileInfo(pdfPath).Length}");
+
+                // Web 预览：回传预览 PDF（status=Preview，不进补打历史），供浏览器内嵌查看。
+                var previewRecord = await TryReadRecordAsync(
+                        job.TemplateName,
+                        BuildRecordFileName(job.TemplateName, jobNo, fileType),
+                        fileType,
+                        sourcePath,
+                        pdfPath,
+                        ct,
+                        isPreview: true)
+                    .ConfigureAwait(false);
+                await UploadRecordAsync(job.Id, previewRecord, ct).ConfigureAwait(false);
+
                 _files.OpenWithShell(pdfPath);
                 _logger.Info($"[JobTask] 已调用系统默认阅读器打开预览: No={jobNo}");
 

@@ -95,17 +95,19 @@ export function evaluateElderly(
     .then((response) => response.data)
 }
 
-/** 特殊补发区间重算（手动起止月）。 */
+/** 特殊补发区间重算（手动起止月 + 可选身份生效月）。 */
 export function evaluateElderlySpecial(
   idCard: string,
   startMonth: string,
   endMonth: string,
+  identityEffectiveMonth?: string,
 ): Promise<ElderlyEvaluateResult['payback']> {
   return apiHttp
     .post<ElderlyEvaluateResult['payback']>('/elderly/evaluate/special', {
       idCard,
       startMonth,
       endMonth,
+      identityEffectiveMonth: identityEffectiveMonth || null,
     })
     .then((response) => response.data)
 }

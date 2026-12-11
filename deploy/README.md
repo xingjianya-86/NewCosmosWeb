@@ -122,6 +122,63 @@ deploy/
 - **认证同源**：登录/刷新/登出走 `https://cosmos.sua17.cn/api/auth/*`，refresh cookie 只存在 `.1`。
 - **业务跨源**：业务 API 直连 `.2`，前端带 `Authorization: Bearer <sessionId>` 和 `X-NC-Device`，不依赖跨站 Cookie。
 
+### 2.1 容器自愈（ZeroTier 地址竞态）
+
+`newcosmos-server` 与 `nc-ocr-api` 的端口绑定在 `10.110.0.2`，该地址由 `zt-moon`（host 网络）容器提供。Docker 开机时各 Compose 项目并行启动，存在“应用容器先于 ZeroTier 地址就绪”的竞态；绑定失败会以 `ExitCode=255` 退出。
+
+只保留**一个补偿层**：`deploy/app-2/` 下的 `newcosmos-reconcile.sh` + `.service` + `.timer`。不额外加 boot service、cron，也不改 Compose 的 `restart: unless-stopped`。正常发布由 `deploy-server.ps1` 自动安装并启用；下面的命令用于首次接入或手工修复。
+
+安装（`.2`）：
+
+```bash
+sudo install -d -m 0755 /etc/newcosmos
+sudo install -m 0755 deploy/app-2/newcosmos-reconcile.sh /usr/local/sbin/newcosmos-reconcile.sh
+sudo install -m 0644 deploy/app-2/newcosmos-reconcile.service /etc/systemd/system/
+sudo install -m 0644 deploy/app-2/newcosmos-reconcile.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now newcosmos-reconcile.timer
+```
+
+行为：
+
+- 每 2 分钟检查一次，开机 45 秒先试一次；`10.110.0.2` 未就绪时直接退出，下一轮自动重试。
+- 只有容器处于 `exited` 且 `ExitCode=255` 时才拉起，精准修复端口绑定竞态。
+- 手动 `docker stop`（0/143）、应用崩溃、OOM（137）、发布中的 `created/restarting` 都不动，避免掩盖真实问题或与发布抢跑。
+- 维护窗口：`sudo touch /etc/newcosmos/maintenance` 暂停自愈；恢复时删除该文件。
+
+### 2.2 Docker 发布端口限制（PostgreSQL 5432）
+
+`www-postgres` 以 `0.0.0.0:5432` 发布，Docker 会绕过 `ufw`。用一层 `DOCKER-USER` 规则把 5432 限制为：
+
+- 宿主本地 `127.0.0.1`
+- LAN `192.168.0.0/16`
+- ZeroTier `10.110.0.0/24`
+- Docker 网桥 `172.16.0.0/12`（容器经 `host.docker.internal` 访问）
+- 其余来源 `DROP`
+
+只影响 5432，不影响其它 Docker 端口。文件：
+
+- `deploy/app-2/newcosmos-docker-firewall.sh`
+- `deploy/app-2/newcosmos-docker-firewall.service`
+
+正常发布由 `deploy-server.ps1` 自动安装并重启该 unit；手工安装：
+
+```bash
+sudo install -m 0755 deploy/app-2/newcosmos-docker-firewall.sh /usr/local/sbin/newcosmos-docker-firewall.sh
+sudo install -m 0644 deploy/app-2/newcosmos-docker-firewall.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now newcosmos-docker-firewall.service
+```
+
+验证：
+
+```bash
+iptables -S DOCKER-USER
+# 应看到 4 条 5432 ACCEPT + 1 条 5432 DROP + RETURN
+```
+
+注意：脚本会 `iptables -F DOCKER-USER` 后重建规则；当前该链只有 Docker 默认的 `RETURN`。若以后有其它自定义 `DOCKER-USER` 规则，需要改成追加/去重而不是清空。
+
 ---
 
 ## 3. 前置条件

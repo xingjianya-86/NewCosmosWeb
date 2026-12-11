@@ -31,6 +31,7 @@ const loadError = ref('')
 
 const selectedKeys = ref<string[]>([])
 const copies = ref(1)
+const isDuplex = ref(true)
 
 const forms = computed(() => report.value?.forms ?? [])
 const hasSelection = computed(() => selectedKeys.value.length > 0)
@@ -186,7 +187,7 @@ async function submitJob(
       formKeys: keys,
       mode,
       copies: mode === 'print' ? normalizedCopies() : undefined,
-      isDuplex: false,
+      isDuplex: mode === 'print' ? isDuplex.value : undefined,
     })
     lastJob.value = {
       job,
@@ -356,6 +357,11 @@ function handleOpenFolder(): void {
               aria-label="打印份数"
             />
             <span class="copies-hint">1-99</span>
+          </div>
+
+          <div class="copies-row">
+            <span class="copies-label">双面打印</span>
+            <el-switch v-model="isDuplex" />
           </div>
 
           <div class="action-stack">

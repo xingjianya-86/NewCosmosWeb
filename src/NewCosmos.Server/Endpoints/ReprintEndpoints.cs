@@ -568,7 +568,8 @@ public static class ReprintEndpoints
             templateIds,
             request.Mode ?? "print",
             request.Copies ?? 1,
-            request.IsDuplex ?? false,
+            request.IsDuplex ?? true,
+            BuildTemplateDuplexMap(request.TemplateOptions),
             request.PrinterBindingId,
             request.PrinterName,
             ReprintJobService.NewBatchNo(),
@@ -658,7 +659,8 @@ public static class ReprintEndpoints
             templateIds,
             request.Mode ?? "print",
             request.Copies ?? 1,
-            request.IsDuplex ?? false,
+            request.IsDuplex ?? true,
+            BuildTemplateDuplexMap(request.TemplateOptions),
             request.PrinterBindingId,
             request.PrinterName,
             user,
@@ -870,12 +872,24 @@ public static class ReprintEndpoints
         item.Classification,
         item.ChainType);
 
+    private static IReadOnlyDictionary<long, bool>? BuildTemplateDuplexMap(
+        IReadOnlyList<ReprintTemplateOptionInput>? options)
+    {
+        if (options is not { Count: > 0 }) return null;
+
+        return options
+            .Where(option => option.TemplateId > 0)
+            .GroupBy(option => option.TemplateId)
+            .ToDictionary(group => group.Key, group => group.Last().IsDuplex);
+    }
+
     private static ReprintTemplateDto ToTemplateDto(ReprintTemplateOption option) => new(
         option.TemplateId,
         option.Name,
         option.DocType,
         option.FileType,
         option.Categories,
+        option.Copies,
         option.IsApplicable,
         option.IsDefaultSelected);
 

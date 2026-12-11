@@ -17,7 +17,7 @@ export type PhotoDomain =
 export type PhotoBackfillStatus = '' | 'unuploaded' | 'partial' | 'uploaded'
 
 /** 照片打印版式；空字符串 = 按默认（身份证原寸，其余整页）。 */
-export type PhotoPrintLayout = '' | 'FULL_PAGE' | 'HALF_PAGE' | 'ID_CARD'
+export type PhotoPrintLayout = '' | 'FULL_PAGE' | 'HALF_PAGE' | 'ID_CARD' | 'CORNER'
 
 export interface PhotoCategory {
   code: string

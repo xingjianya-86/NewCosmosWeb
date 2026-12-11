@@ -24,11 +24,11 @@ public sealed class ElderlyCertificationImportSessionService(
     /// <summary>Excel 名单上限 20MB。</summary>
     public const long MaxExcelBytes = 20L * 1024 * 1024;
 
-    /// <summary>单个图片 ZIP 上限 200MB。</summary>
+    /// <summary>单个图片 ZIP 上限 200MB（多分卷合计可达请求体上限）。</summary>
     public const long MaxZipBytes = 200L * 1024 * 1024;
 
-    /// <summary>multipart 请求体上限：Excel + ZIP + 表单头开销（约 224MB）。</summary>
-    public const long MaxRequestBodyBytes = 224L * 1024 * 1024;
+    /// <summary>multipart 请求体上限：本批 287 张约 763MB，留 1.2GB 余量；反向代理需同步放宽。</summary>
+    public const long MaxRequestBodyBytes = 1200L * 1024 * 1024;
 
     private const string RootFolderName = "nc-elderly-cert";
     private static readonly TimeSpan SessionLifetime = TimeSpan.FromHours(24);
@@ -47,7 +47,7 @@ public sealed class ElderlyCertificationImportSessionService(
         int userId,
         long campaignId,
         IFormFile? excel,
-        IFormFile? zip,
+        IReadOnlyList<IFormFile> zips,
         CancellationToken ct = default)
     {
         if (campaignId <= 0)
@@ -62,10 +62,10 @@ public sealed class ElderlyCertificationImportSessionService(
                 ErrorCodes.VALIDATION_FAILED, "请选择 Excel 名单文件（字段名 excel）");
         }
 
-        if (zip is null || zip.Length <= 0)
+        if (zips.Count == 0 || zips.All(z => z.Length <= 0))
         {
             return Result.Failure<ElderlyCertImportPreviewResponse>(
-                ErrorCodes.VALIDATION_FAILED, "请选择图片 ZIP 文件（字段名 zip）");
+                ErrorCodes.VALIDATION_FAILED, "请选择图片 ZIP 文件（字段名 zip，可多选）");
         }
 
         var excelExtension = Path.GetExtension(excel.FileName ?? string.Empty);
@@ -82,25 +82,28 @@ public sealed class ElderlyCertificationImportSessionService(
                 ErrorCodes.VALIDATION_FAILED, "Excel 文件不能超过 20MB");
         }
 
-        var zipExtension = Path.GetExtension(zip.FileName ?? string.Empty);
-        if (string.IsNullOrWhiteSpace(zipExtension)
-            || !ZipExtensions.Contains(zipExtension, StringComparer.OrdinalIgnoreCase))
+        foreach (var zip in zips)
         {
-            return Result.Failure<ElderlyCertImportPreviewResponse>(
-                ErrorCodes.VALIDATION_FAILED, "图片压缩包仅支持 .zip 文件");
-        }
+            var zipExtension = Path.GetExtension(zip.FileName ?? string.Empty);
+            if (string.IsNullOrWhiteSpace(zipExtension)
+                || !ZipExtensions.Contains(zipExtension, StringComparer.OrdinalIgnoreCase))
+            {
+                return Result.Failure<ElderlyCertImportPreviewResponse>(
+                    ErrorCodes.VALIDATION_FAILED, "图片压缩包仅支持 .zip 文件");
+            }
 
-        if (zip.Length > MaxZipBytes)
-        {
-            return Result.Failure<ElderlyCertImportPreviewResponse>(
-                ErrorCodes.VALIDATION_FAILED, "图片 ZIP 不能超过 200MB");
+            if (zip.Length > MaxZipBytes)
+            {
+                return Result.Failure<ElderlyCertImportPreviewResponse>(
+                    ErrorCodes.VALIDATION_FAILED, $"单个图片 ZIP 不能超过 200MB：{zip.FileName}");
+            }
         }
 
         var previewId = Interlocked.Increment(ref _nextPreviewId);
         var directory = BuildPreviewDirectory(previewId);
         var excelPath = Path.Combine(
             directory, "roster" + excelExtension.ToLowerInvariant());
-        var zipPath = Path.Combine(directory, "evidence.zip");
+        var zipPaths = new List<string>();
 
         // 进程重启后 previewId 从 1 重新计数，可能命中上一进程残留的同名目录。
         if (Directory.Exists(directory))
@@ -120,15 +123,24 @@ public sealed class ElderlyCertificationImportSessionService(
                     ErrorCodes.VALIDATION_FAILED, excelSave.Error!);
             }
 
-            var zipSave = await SaveUploadAsync(zip, zipPath, isExcel: false, zipExtension, ct);
-            if (!zipSave.Ok)
+            for (var i = 0; i < zips.Count; i++)
             {
-                TryDeleteDirectory(directory);
-                return Result.Failure<ElderlyCertImportPreviewResponse>(
-                    ErrorCodes.VALIDATION_FAILED, zipSave.Error!);
+                var zip = zips[i];
+                var zipPath = Path.Combine(directory, $"evidence_{i + 1}.zip");
+                var zipSave = await SaveUploadAsync(
+                    zip, zipPath, isExcel: false,
+                    Path.GetExtension(zip.FileName ?? string.Empty), ct);
+                if (!zipSave.Ok)
+                {
+                    TryDeleteDirectory(directory);
+                    return Result.Failure<ElderlyCertImportPreviewResponse>(
+                        ErrorCodes.VALIDATION_FAILED, zipSave.Error!);
+                }
+                zipPaths.Add(zipPath);
             }
 
-            var previewResult = await importService.PreviewAsync(campaignId, excelPath, zipPath, ct);
+            var previewResult = await importService.PreviewAsync(
+                campaignId, excelPath, zipPaths, photoDirectory: null, ct);
             if (previewResult.IsFailure)
             {
                 TryDeleteDirectory(directory);
@@ -137,15 +149,19 @@ public sealed class ElderlyCertificationImportSessionService(
             }
 
             var preview = previewResult.Value;
+            var zipHashes = new List<string>();
+            foreach (var path in zipPaths)
+                zipHashes.Add(await ComputeFileHashAsync(path, ct));
+
             var session = new PreviewSession(
                 previewId,
                 userId,
                 campaignId,
                 directory,
                 excelPath,
-                zipPath,
+                zipPaths,
                 preview.ExcelHash,
-                preview.ZipHash,
+                string.Join(",", zipHashes),
                 DateTime.UtcNow,
                 preview);
 
@@ -228,16 +244,18 @@ public sealed class ElderlyCertificationImportSessionService(
             if (DateTime.UtcNow - session.CreatedAtUtc > SessionLifetime
                 || !Directory.Exists(session.Directory)
                 || !File.Exists(session.ExcelPath)
-                || !File.Exists(session.ZipPath))
+                || session.ZipPaths.Any(p => !File.Exists(p)))
             {
                 TryDeleteDirectory(session.Directory);
                 return PreviewExpired();
             }
 
             var excelHash = await ComputeFileHashAsync(session.ExcelPath, ct);
-            var zipHash = await ComputeFileHashAsync(session.ZipPath, ct);
+            var zipHashes = new List<string>();
+            foreach (var path in session.ZipPaths)
+                zipHashes.Add(await ComputeFileHashAsync(path, ct));
             if (!string.Equals(excelHash, session.ExcelHash, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(zipHash, session.ZipHash, StringComparison.OrdinalIgnoreCase))
+                || !string.Equals(string.Join(",", zipHashes), session.ZipHash, StringComparison.OrdinalIgnoreCase))
             {
                 // 文件已变化，预览结论不再可信：删除会话，强制重新预览。
                 TryDeleteDirectory(session.Directory);
@@ -250,13 +268,17 @@ public sealed class ElderlyCertificationImportSessionService(
             {
                 CampaignId = session.CampaignId,
                 ExcelPath = session.ExcelPath,
-                ZipPath = session.ZipPath,
+                ZipPath = session.ZipPaths.FirstOrDefault() ?? string.Empty,
+                ZipPaths = session.ZipPaths,
                 OperatorName = operatorName,
                 AllowAdverseOverwrite = request.AllowAdverseOverwrite,
                 ExcelHash = session.ExcelHash,
                 ZipHash = session.ZipHash,
                 RowNumbers = request.RowNumbers is { Count: > 0 }
                     ? new HashSet<int>(request.RowNumbers)
+                    : null,
+                PhotoSelections = request.PhotoSelections is { Count: > 0 }
+                    ? new Dictionary<int, string>(request.PhotoSelections)
                     : null
             };
 
@@ -292,6 +314,7 @@ public sealed class ElderlyCertificationImportSessionService(
                 row.IdCard ?? string.Empty,
                 row.Name ?? string.Empty,
                 row.Village ?? string.Empty,
+                row.Location ?? string.Empty,
                 row.CertStatus ?? string.Empty,
                 row.CertStatusName,
                 row.VerifyMethod ?? string.Empty,
@@ -303,7 +326,19 @@ public sealed class ElderlyCertificationImportSessionService(
                 row.MatchStatus ?? string.Empty,
                 row.MatchStatusName,
                 row.ErrorMessage ?? string.Empty,
-                row.TaskId))
+                row.TaskId,
+                row.MergedIntoRowNo,
+                row.NameCheck,
+                row.IdCardCheck,
+                row.PhotoCheck,
+                row.CheckStatus,
+                row.CheckStatusName,
+                row.CheckNote ?? string.Empty,
+                row.SelectedPhotoFileName ?? string.Empty,
+                row.PhotoCandidates.Select(c => new ElderlyCertPhotoCandidateDto(
+                        c.FileName, c.EntryName, c.SourceRowNo,
+                        ToDateOnly(c.SubmittedAt), c.IsRecommended))
+                    .ToList()))
             .ToList();
 
         var unmatched = preview.UnmatchedEntries
@@ -329,6 +364,10 @@ public sealed class ElderlyCertificationImportSessionService(
             preview.EvidenceMatched,
             preview.EvidenceMissing,
             preview.EvidenceUnmatched,
+            preview.HasResultColumn,
+            preview.CheckPassRows,
+            preview.CheckWarnRows,
+            preview.CheckFailRows,
             preview.SummaryText,
             rows,
             unmatched,
@@ -516,7 +555,7 @@ public sealed class ElderlyCertificationImportSessionService(
         long campaignId,
         string directory,
         string excelPath,
-        string zipPath,
+        IReadOnlyList<string> zipPaths,
         string excelHash,
         string zipHash,
         DateTime createdAtUtc,
@@ -527,7 +566,7 @@ public sealed class ElderlyCertificationImportSessionService(
         public long CampaignId { get; } = campaignId;
         public string Directory { get; } = directory;
         public string ExcelPath { get; } = excelPath;
-        public string ZipPath { get; } = zipPath;
+        public IReadOnlyList<string> ZipPaths { get; } = zipPaths;
         public string ExcelHash { get; } = excelHash ?? string.Empty;
         public string ZipHash { get; } = zipHash ?? string.Empty;
         public DateTime CreatedAtUtc { get; } = createdAtUtc;

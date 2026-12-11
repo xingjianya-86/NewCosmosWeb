@@ -52,7 +52,7 @@ public static class WorkerRunner
 
         var renderer = new TemplateJobRenderer(logger);
         var printer = new JobPrinter(renderer, logger);
-        var photoPrinter = new PhotoJobPrinter(logger);
+        var photoPrinter = new PhotoJobPrinter(logger, settings.PhotoCorner);
         var templates = new TemplateCache(logger);
         var executor = new JobTaskExecutor(
             renderer, printer, files, templates, logger, settings.PreviewKeepCount, settings.OutputRoot,
@@ -72,6 +72,10 @@ public static class WorkerRunner
         AgentConsole.Info($"输出目录: {settings.OutputRoot}（批量保存按 分类\\期间 组织）");
         AgentConsole.Info($"模板缓存: {templates.Root}（≥200MB 自动清理最旧）");
         AgentConsole.Info($"预览保留最近 {settings.PreviewKeepCount} 个 PDF");
+        AgentConsole.Info(
+            $"照片特殊位置: {settings.PhotoCorner.Corner} " +
+            $"{settings.PhotoCorner.WidthMm}×{settings.PhotoCorner.HeightMm}mm " +
+            $"距边 {settings.PhotoCorner.MarginXMm}/{settings.PhotoCorner.MarginYMm}mm");
 
         return await worker.RunAsync(ct).ConfigureAwait(false);
     }

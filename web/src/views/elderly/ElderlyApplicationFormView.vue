@@ -70,6 +70,7 @@ interface FormState {
   isCategoryManual: boolean
   identityFlag: string
   identitySource: string
+  identityEffectiveMonth: string
   issueStartMonth: string
   issueAmount: number
   paybackStartMonth: string
@@ -331,6 +332,7 @@ function createEmptyForm(): FormState {
     isCategoryManual: false,
     identityFlag: '',
     identitySource: '',
+    identityEffectiveMonth: '',
     issueStartMonth: '',
     issueAmount: 0,
     paybackStartMonth: '',
@@ -415,6 +417,7 @@ async function runEvaluation(showMessage = true): Promise<void> {
     form.category = result.category
     form.identityFlag = result.identityFlag
     form.identitySource = result.identitySource
+    form.identityEffectiveMonth = result.identityEffectiveMonth
     form.issueStartMonth = result.issueStartMonth
     form.issueAmount = result.issueAmount
     form.paybackStartMonth = result.payback.startMonth
@@ -510,7 +513,12 @@ async function recalcSpecialPayback(): Promise<void> {
     return
   }
   try {
-    const result = await evaluateElderlySpecial(form.idCard.trim(), start, end)
+    const result = await evaluateElderlySpecial(
+      form.idCard.trim(),
+      start,
+      end,
+      form.identityEffectiveMonth?.trim() || undefined,
+    )
     segments.value = result.segments ?? []
     form.paybackMonths = result.totalMonths
     form.paybackAmount = result.totalAmount
@@ -573,6 +581,9 @@ function validateForm(): string | null {
   if (!form.hukouVillage) return '请选择户籍村/社区'
   if (!form.bankName.trim()) return '请填写社保卡开户行'
   if (!form.bankAccount.trim()) return '请填写社保卡账号'
+  if (form.identityEffectiveMonth && !/^\d{4}-\d{2}$/.test(form.identityEffectiveMonth.trim())) {
+    return '身份生效月格式应为 yyyy-MM（如 2026-12）'
+  }
   if (!evaluated.value) return '请先通过身份证评估享受类别与补发金额'
   if (form.isSpecialCase && !form.specialReason.trim()) return '请填写特殊情况原因说明'
   if (form.isSpecialCase) {
@@ -623,6 +634,7 @@ function buildRequest(): ElderlyApplicationFormRequest {
     isCategoryManual: form.isCategoryManual,
     paybackStartMonth: form.paybackStartMonth,
     paybackEndMonth: form.paybackEndMonth,
+    identityEffectiveMonth: form.identityEffectiveMonth,
     paybackReason: form.paybackReason,
     isSpecialCase: form.isSpecialCase,
     specialReason: form.specialReason.trim(),
@@ -814,6 +826,7 @@ async function load(): Promise<void> {
       isCategoryManual: app.isCategoryManual,
       identityFlag: app.identityFlag,
       identitySource: app.identitySource,
+      identityEffectiveMonth: app.identityEffectiveMonth,
       issueStartMonth: app.issueStartMonth,
       issueAmount: app.issueAmount,
       paybackStartMonth: app.paybackStartMonth,
@@ -1214,6 +1227,18 @@ onMounted(() => {
             <label class="field">
               <span class="field-label">身份比对结果</span>
               <el-input :model-value="form.identityFlag" readonly />
+            </label>
+            <label class="field">
+              <span class="field-label">身份生效月</span>
+              <el-date-picker
+                v-model="form.identityEffectiveMonth"
+                type="month"
+                value-format="YYYY-MM"
+                :disabled="isView || !form.isSpecialCase"
+                placeholder="该月起按高补贴档"
+                style="width: 100%"
+                @change="recalcSpecialPayback"
+              />
             </label>
             <label class="field">
               <span class="field-label">受理日期</span>

@@ -29,6 +29,9 @@ public static class ArchiveOutputEndpoints
         app.MapGet($"{Prefix}/production", GetProductionAsync);
         app.MapGet($"{Prefix}/output/templates", GetOutputTemplatesAsync);
         app.MapPost($"{Prefix}/output/jobs", CreateOutputJobAsync);
+        app.MapGet($"{Prefix}/output/jobs/{{jobId:long}}/preview", GetOutputPreviewAsync);
+        app.MapGet($"{Prefix}/output/jobs/{{jobId:long}}/files", GetOutputFilesAsync);
+        app.MapGet($"{Prefix}/output/files/{{recordId:long}}", DownloadOutputFileAsync);
         app.MapPost($"{Prefix}/output/complete", CompleteOutputAsync);
 
         return app;
@@ -159,6 +162,83 @@ public static class ArchiveOutputEndpoints
         return result.IsFailure
             ? MapResult(context, result)
             : Results.Json(result.Value);
+    }
+
+    /// <summary>GET /api/archives/output/jobs/{jobId}/preview → application/pdf</summary>
+    private static async Task<IResult> GetOutputPreviewAsync(
+        long jobId,
+        HttpContext context,
+        INewPermissionService permissions,
+        ArchivePrintQueueService queue,
+        ArchiveProductionDataService production,
+        CancellationToken ct)
+    {
+        var jobResult = await queue.GetByIdAsync(jobId, ct);
+        if (jobResult.IsFailure || jobResult.Value is null)
+        {
+            return NotFound(context, "输出任务不存在");
+        }
+
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, ResolveReadPermission(jobResult.Value.BusinessType), ct);
+        if (denied is not null) return denied;
+
+        if (context.GetCurrentUser() is not { } user) return Unauthorized(context);
+
+        var result = await production.GetOutputPreviewAsync(jobId, user.Id, ct);
+        if (result.IsFailure) return MapResult(context, result);
+
+        return Results.File(result.Value!, "application/pdf", $"preview-{jobId}.pdf");
+    }
+
+    /// <summary>GET /api/archives/output/jobs/{jobId}/files → 输出文件清单</summary>
+    private static async Task<IResult> GetOutputFilesAsync(
+        long jobId,
+        HttpContext context,
+        INewPermissionService permissions,
+        ArchivePrintQueueService queue,
+        ArchiveProductionDataService production,
+        CancellationToken ct)
+    {
+        var jobResult = await queue.GetByIdAsync(jobId, ct);
+        if (jobResult.IsFailure || jobResult.Value is null)
+        {
+            return NotFound(context, "输出任务不存在");
+        }
+
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, ResolveReadPermission(jobResult.Value.BusinessType), ct);
+        if (denied is not null) return denied;
+
+        if (context.GetCurrentUser() is not { } user) return Unauthorized(context);
+
+        var result = await production.GetOutputFilesAsync(jobId, user.Id, ct);
+        return result.IsFailure
+            ? MapResult(context, result)
+            : Results.Json(result.Value);
+    }
+
+    /// <summary>GET /api/archives/output/files/{recordId}?type=pdf|source → 文件下载</summary>
+    private static async Task<IResult> DownloadOutputFileAsync(
+        long recordId,
+        string? type,
+        string? businessType,
+        HttpContext context,
+        INewPermissionService permissions,
+        ArchiveProductionDataService production,
+        CancellationToken ct)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, ResolveReadPermission(businessType), ct);
+        if (denied is not null) return denied;
+
+        if (context.GetCurrentUser() is not { } user) return Unauthorized(context);
+
+        var result = await production.GetOutputFileAsync(recordId, user.Id, type, ct);
+        if (result.IsFailure) return MapResult(context, result);
+
+        var file = result.Value!;
+        return Results.File(file.Data, file.ContentType, file.FileName);
     }
 
     /// <summary>

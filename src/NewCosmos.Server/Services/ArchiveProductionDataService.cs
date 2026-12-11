@@ -198,7 +198,8 @@ public sealed partial class ArchiveProductionDataService(
             summary,
             groups,
             classification,
-            string.Empty));
+            string.Empty,
+            app.ApplicantIdCard ?? string.Empty));
     }
 
     private async Task<Result<ArchiveProductionResponse>> BuildAssetProductionAsync(
@@ -301,7 +302,8 @@ public sealed partial class ArchiveProductionDataService(
             summary,
             groups,
             ClassificationConstants.AssetVerification,
-            string.Empty));
+            string.Empty,
+            GetField(fields, FieldKeys.APPLICANT_ID_CARD)));
     }
 
     private async Task<Result<ArchiveProductionResponse>> BuildTempReliefProductionAsync(
@@ -376,7 +378,8 @@ public sealed partial class ArchiveProductionDataService(
             summary,
             groups,
             app.ReliefType,
-            string.Empty));
+            string.Empty,
+            app.ApplicantIdCard ?? string.Empty));
     }
 
     private async Task<Result<ArchiveProductionResponse>> BuildRecoveryProductionAsync(
@@ -437,7 +440,8 @@ public sealed partial class ArchiveProductionDataService(
             summary,
             groups,
             RecoveryPrintDataService.Category,
-            string.Empty));
+            string.Empty,
+            record.IdCard ?? string.Empty));
     }
 
     // ───────────────────────────── 2. 输出模板 ─────────────────────────────
@@ -459,18 +463,62 @@ public sealed partial class ArchiveProductionDataService(
                 rowsResult.Message ?? "加载模板失败");
         }
 
-        var templates = (rowsResult.Value ?? [])
+        var rows = rowsResult.Value ?? [];
+
+        // 模板默认份数：与桌面 BaseCopies 同口径（config_json 的
+        // copiesByClassification[分类] → copies → 1）。查不到/解析失败降级 1 份，不阻断清单。
+        var effectiveClassification = classification;
+        if (string.IsNullOrWhiteSpace(effectiveClassification) && businessId is > 0)
+        {
+            effectiveClassification = await TryResolveClassificationAsync(
+                NormalizeBusinessType(businessType), businessId.Value, ct);
+        }
+        var copiesByTemplateId = await LoadTemplateDefaultCopiesAsync(
+            rows.Select(template => template.Id).ToArray(), effectiveClassification, ct);
+
+        var templates = rows
             .Select(template => new ArchiveOutputTemplateResponse(
                 template.Id,
                 template.Name,
                 NormalizeFileType(template.FileType),
                 template.DocType ?? string.Empty,
                 template.SortOrder,
+                copiesByTemplateId.GetValueOrDefault(template.Id, 1),
                 // 清单里只剩适用模板，全选即「按分类与流程该打的都打」。
                 DefaultSelected: true))
             .ToList();
 
         return Result.Success(templates);
+    }
+
+    /// <summary>
+    /// 批量读取模板默认份数（config_json 的 copiesByClassification → copies → 1）。
+    /// 解析失败/查不到一律按 1 份降级，不影响模板清单加载。
+    /// </summary>
+    private async Task<Dictionary<long, int>> LoadTemplateDefaultCopiesAsync(
+        long[] templateIds,
+        string? classification,
+        CancellationToken ct)
+    {
+        var copies = new Dictionary<long, int>();
+        if (templateIds.Length == 0) return copies;
+
+        var configsResult = await database.QueryAsync<PrintTemplateMetaRow>(
+            "SELECT id, config_json FROM nc_biz_templates WHERE id = ANY($1::bigint[])",
+            ct,
+            templateIds);
+        if (configsResult.IsFailure)
+        {
+            logger.Warn($"读取模板默认份数失败，按 1 份降级: {configsResult.Message}");
+            return copies;
+        }
+
+        foreach (var row in configsResult.Value ?? [])
+        {
+            copies[row.Id] = ReadDirectoryTemplateConfig(row.ConfigJson, classification).Copies;
+        }
+
+        return copies;
     }
 
     /// <summary>
@@ -734,6 +782,11 @@ public sealed partial class ArchiveProductionDataService(
         var period = DateTime.Now.ToString("yyyyMM", CultureInfo.InvariantCulture);
         var orderedTemplates = SortTemplates(templatesResult.Value);
         var jobCopies = Math.Clamp(request.Copies ?? 1, 1, 99);
+        var defaultDuplex = request.IsDuplex ?? true;
+        var templateDuplexById = (request.TemplateOptions ?? [])
+            .Where(option => option.TemplateId > 0)
+            .GroupBy(option => option.TemplateId)
+            .ToDictionary(group => group.Key, group => group.Last().IsDuplex);
 
         // 目录行需要本次勾选的模板清单（名称/排序/日期字段/份数），
         // 与旧版 BuildDirectoryRows 的 Templates 集合同口径。
@@ -816,6 +869,7 @@ public sealed partial class ArchiveProductionDataService(
                         ? BuildFileName(template.Name, extension)
                         : BuildFileName($"{template.Name}_{expanded.NameSuffix}", extension),
                     Copies = partCopies,
+                    IsDuplex = templateDuplexById.GetValueOrDefault(template.Id, defaultDuplex),
                     Fields = expanded.Fields,
                     TableRows = expanded.NameSuffix is null ? partRows : []
                 });
@@ -824,6 +878,8 @@ public sealed partial class ArchiveProductionDataService(
 
         var jobRequest = new PrintJobRequest
         {
+            // 档案输出批次号：预览/保存/打印回传的留痕按它归组，供 Web 预览与输出文件列表查询。
+            BatchNo = $"ARC{DateTime.Now:yyyyMMddHHmmssfff}{Random.Shared.Next(100, 1000)}",
             BusinessType = normalized,
             BusinessId = request.BusinessId.Value,
             Classification = context.Classification,
@@ -836,7 +892,7 @@ public sealed partial class ArchiveProductionDataService(
             TargetDeviceId = target.DeviceId,
             TargetPrinter = target.PrinterName,
             Copies = jobCopies,
-            IsDuplex = request.IsDuplex ?? true,
+            IsDuplex = defaultDuplex,
             Fields = new Dictionary<string, string>(StringComparer.Ordinal),
             TableRows = [],
             RequestedBy = user.Id,
@@ -862,6 +918,185 @@ public sealed partial class ArchiveProductionDataService(
             orderedTemplates
                 .Select(template => new ArchiveOutputJobTemplate(template.Id, template.Name))
                 .ToList()));
+    }
+
+    // ───────────────────────────── 4. Web 预览 / 输出文件 ─────────────────────────────
+
+    /// <summary>
+    /// 读取档案输出任务的预览 PDF（Agent 回传 status=Preview 的留痕）。
+    /// 仅任务发起人可读；无预览记录时返回 NOT_FOUND。
+    /// </summary>
+    public async Task<Result<byte[]>> GetOutputPreviewAsync(
+        long jobId,
+        int userId,
+        CancellationToken ct = default)
+    {
+        var jobResult = await queue.GetByIdAsync(jobId, ct);
+        if (jobResult.IsFailure || jobResult.Value is null)
+        {
+            return Result.Failure<byte[]>(
+                jobResult.ErrorCode ?? ErrorCodes.NOT_FOUND,
+                jobResult.Message ?? "输出任务不存在");
+        }
+
+        var job = jobResult.Value;
+        if (job.RequestedBy is int owner && owner != userId)
+        {
+            return Result.Failure<byte[]>(ErrorCodes.PERMISSION_DENIED, "无权查看该输出任务");
+        }
+
+        var batchNo = FirstNonEmpty(job.BatchNo, job.JobNo);
+        if (string.IsNullOrWhiteSpace(batchNo))
+        {
+            return Result.Failure<byte[]>(ErrorCodes.NOT_FOUND, "任务缺少批次号");
+        }
+
+        var previewResult = await database.ExecuteScalarAsync<byte[]>(
+            @"SELECT pdf_data FROM nc_biz_print_records
+              WHERE batch_no = $1 AND status = 'Preview' AND pdf_data IS NOT NULL
+              ORDER BY created_at DESC LIMIT 1",
+            ct,
+            batchNo);
+        if (previewResult.IsFailure)
+        {
+            return Result.Failure<byte[]>(
+                previewResult.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
+                previewResult.Message ?? "读取预览失败");
+        }
+
+        return previewResult.Value is { Length: > 0 }
+            ? Result.Success(previewResult.Value)
+            : Result.Failure<byte[]>(ErrorCodes.NOT_FOUND, "预览尚未生成或已清理");
+    }
+
+    /// <summary>列出档案输出任务已回传的输出文件（排除预览留痕）。</summary>
+    public async Task<Result<List<ArchiveOutputFileDto>>> GetOutputFilesAsync(
+        long jobId,
+        int userId,
+        CancellationToken ct = default)
+    {
+        var jobResult = await queue.GetByIdAsync(jobId, ct);
+        if (jobResult.IsFailure || jobResult.Value is null)
+        {
+            return Result.Failure<List<ArchiveOutputFileDto>>(
+                jobResult.ErrorCode ?? ErrorCodes.NOT_FOUND,
+                jobResult.Message ?? "输出任务不存在");
+        }
+
+        var job = jobResult.Value;
+        if (job.RequestedBy is int owner && owner != userId)
+        {
+            return Result.Failure<List<ArchiveOutputFileDto>>(
+                ErrorCodes.PERMISSION_DENIED, "无权查看该输出任务");
+        }
+
+        var batchNo = FirstNonEmpty(job.BatchNo, job.JobNo);
+        if (string.IsNullOrWhiteSpace(batchNo))
+        {
+            return Result.Success(new List<ArchiveOutputFileDto>());
+        }
+
+        var rowsResult = await database.QueryAsync<ArchiveOutputFileRow>(
+            @"SELECT id,
+                     COALESCE(template_name, '') AS TemplateName,
+                     COALESCE(remark, '') AS Remark,
+                     COALESCE(source_type, '') AS SourceType,
+                     COALESCE(OCTET_LENGTH(pdf_data), 0) AS PdfSize,
+                     COALESCE(OCTET_LENGTH(source_data), 0) AS SourceSize,
+                     created_at AS CreatedAt
+              FROM nc_biz_print_records
+              WHERE batch_no = $1 AND COALESCE(status, '') <> 'Preview'
+              ORDER BY created_at ASC, id ASC",
+            ct,
+            batchNo);
+        if (rowsResult.IsFailure)
+        {
+            return Result.Failure<List<ArchiveOutputFileDto>>(
+                rowsResult.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
+                rowsResult.Message ?? "输出文件查询失败");
+        }
+
+        var files = (rowsResult.Value ?? [])
+            .Select(row => new ArchiveOutputFileDto(
+                row.Id,
+                row.TemplateName,
+                ResolveOutputFileName(row.TemplateName, row.Remark, row.SourceType, "pdf"),
+                row.PdfSize,
+                row.SourceSize,
+                row.CreatedAt,
+                row.PdfSize > 0,
+                row.SourceSize > 0))
+            .ToList();
+
+        return Result.Success(files);
+    }
+
+    /// <summary>下载单条输出文件（type=pdf/source）。仅留痕经办人可读。</summary>
+    public async Task<Result<ArchiveOutputFileBytes>> GetOutputFileAsync(
+        long recordId,
+        int userId,
+        string? type,
+        CancellationToken ct = default)
+    {
+        var rowResult = await database.QuerySingleAsync<ArchiveOutputFileBytesRow>(
+            @"SELECT id,
+                     COALESCE(template_name, '') AS TemplateName,
+                     COALESCE(remark, '') AS Remark,
+                     COALESCE(source_type, '') AS SourceType,
+                     pdf_data AS PdfData,
+                     source_data AS SourceData
+              FROM nc_biz_print_records
+              WHERE id = $1 AND operator_id = $2 AND COALESCE(status, '') <> 'Preview'",
+            ct,
+            recordId,
+            userId);
+        if (rowResult.IsFailure || rowResult.Value is null)
+        {
+            return Result.Failure<ArchiveOutputFileBytes>(
+                rowResult.ErrorCode ?? ErrorCodes.NOT_FOUND,
+                rowResult.Message ?? "输出文件不存在");
+        }
+
+        var row = rowResult.Value;
+        var isSource = string.Equals(type, "source", StringComparison.OrdinalIgnoreCase);
+        var data = isSource ? row.SourceData : row.PdfData;
+        if (data is not { Length: > 0 })
+        {
+            return Result.Failure<ArchiveOutputFileBytes>(
+                ErrorCodes.NOT_FOUND,
+                isSource ? "该记录没有源文件" : "该记录没有 PDF");
+        }
+
+        var extension = isSource
+            ? (string.IsNullOrWhiteSpace(row.SourceType) ? "bin" : row.SourceType.Trim().ToLowerInvariant())
+            : "pdf";
+        var fileName = ResolveOutputFileName(row.TemplateName, row.Remark, row.SourceType, extension);
+
+        return Result.Success(new ArchiveOutputFileBytes(
+            data,
+            fileName,
+            isSource ? "application/octet-stream" : "application/pdf"));
+    }
+
+    private static string ResolveOutputFileName(
+        string? templateName,
+        string? remark,
+        string? sourceType,
+        string extension)
+    {
+        if (!string.IsNullOrWhiteSpace(remark))
+        {
+            var marker = remark.IndexOf("|file=", StringComparison.Ordinal);
+            if (marker >= 0)
+            {
+                var name = remark[(marker + "|file=".Length)..].Trim();
+                if (name.Length > 0) return name;
+            }
+        }
+
+        var baseName = string.IsNullOrWhiteSpace(templateName) ? "output" : templateName.Trim();
+        var ext = string.IsNullOrWhiteSpace(extension) ? sourceType : extension;
+        return string.IsNullOrWhiteSpace(ext) ? baseName : $"{baseName}.{ext.TrimStart('.')}";
     }
 
     private async Task<Result<List<PrintTemplateMetaRow>>> LoadTemplatesByIdsAsync(
@@ -1367,7 +1602,9 @@ public sealed record ArchiveProductionResponse(
     IReadOnlyList<ArchiveProductionSummaryItem> Summary,
     IReadOnlyList<ArchiveProductionSidebarGroup> SidebarGroups,
     string Classification,
-    string OperationOverride);
+    string OperationOverride,
+    /// <summary>申请人身份证号（档案输出页按人加载照片用）。</summary>
+    string ApplicantIdCard);
 
 /// <summary>制作页顶部摘要项。</summary>
 public sealed record ArchiveProductionSummaryItem(string Label, string Value);
@@ -1387,7 +1624,12 @@ public sealed record ArchiveOutputTemplateResponse(
     string FileType,
     string DocType,
     int SortOrder,
+    /// <summary>模板默认份数（config_json 的 copiesByClassification → copies → 1）。</summary>
+    int Copies,
     bool DefaultSelected);
+
+/// <summary>逐模板打印选项（模板级双面；未传时回退整单 IsDuplex）。</summary>
+public sealed record ArchiveOutputTemplateOption(long TemplateId, bool IsDuplex);
 
 /// <summary>POST /api/archives/output/jobs 请求体。</summary>
 public sealed record ArchiveOutputJobRequest(
@@ -1399,6 +1641,7 @@ public sealed record ArchiveOutputJobRequest(
     string? Mode,
     int? Copies,
     bool? IsDuplex,
+    List<ArchiveOutputTemplateOption>? TemplateOptions,
     long? PrinterBindingId,
     string? PrinterName);
 
@@ -1412,6 +1655,43 @@ public sealed record ArchiveOutputJobResponse(
     string Status,
     string JobKind,
     IReadOnlyList<ArchiveOutputJobTemplate> Templates);
+
+/// <summary>档案输出任务已回传的输出文件。</summary>
+public sealed record ArchiveOutputFileDto(
+    long Id,
+    string TemplateName,
+    string FileName,
+    long PdfSize,
+    long SourceSize,
+    DateTime CreatedAt,
+    bool HasPdf,
+    bool HasSource);
+
+/// <summary>输出文件下载内容。</summary>
+public sealed record ArchiveOutputFileBytes(byte[] Data, string FileName, string ContentType);
+
+/// <summary>输出文件清单原始行。</summary>
+public sealed class ArchiveOutputFileRow
+{
+    public long Id { get; set; }
+    public string TemplateName { get; set; } = string.Empty;
+    public string Remark { get; set; } = string.Empty;
+    public string SourceType { get; set; } = string.Empty;
+    public long PdfSize { get; set; }
+    public long SourceSize { get; set; }
+    public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>输出文件下载原始行。</summary>
+public sealed class ArchiveOutputFileBytesRow
+{
+    public long Id { get; set; }
+    public string TemplateName { get; set; } = string.Empty;
+    public string Remark { get; set; } = string.Empty;
+    public string SourceType { get; set; } = string.Empty;
+    public byte[]? PdfData { get; set; }
+    public byte[]? SourceData { get; set; }
+}
 
 /// <summary>POST /api/archives/output/complete 请求体。</summary>
 public sealed record ArchiveOutputCompleteRequest(string? BusinessType, long? BusinessId);

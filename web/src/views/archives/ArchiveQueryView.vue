@@ -424,7 +424,7 @@ const printers = ref<PrinterBinding[]>([])
 const selectedPrinterId = ref<number | null>(null)
 const printerError = ref('')
 const copies = ref(1)
-const isDuplex = ref(false)
+const isDuplex = ref(true)
 
 const selectedPrinter = computed(
   () =>

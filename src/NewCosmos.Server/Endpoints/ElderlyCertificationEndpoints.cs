@@ -33,6 +33,12 @@ public static class ElderlyCertificationEndpoints
         app.MapGet(
             "/api/elderly/certifications/campaigns/{id:long}/reports/{formKey}.pdf",
             GetReportPdfAsync);
+        app.MapGet(
+            "/api/elderly/certifications/tasks/{id:long}/report.pdf",
+            GetPersonReportPdfAsync);
+        app.MapGet(
+            "/api/elderly/certifications/campaigns/{id:long}/reports/PERSON.zip",
+            GetPersonReportsZipAsync);
 
         // 2.2 名单 / 任务 / 凭证
         app.MapGet(
@@ -230,6 +236,72 @@ public static class ElderlyCertificationEndpoints
             isPdf
                 ? "application/pdf"
                 : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            fileDownloadName: file.FileName,
+            enableRangeProcessing: true);
+    }
+
+    private static async Task<IResult> GetPersonReportPdfAsync(
+        long id,
+        HttpContext context,
+        INewPermissionService permissions,
+        ElderlyCertificationReportQueryService reports,
+        CancellationToken ct)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.ELDERLY_VIEW, ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        if (context.GetUserId() is not { } userId)
+        {
+            return Unauthorized(context);
+        }
+
+        var result = await reports.ExportPersonPdfAsync(userId, id, ct);
+        if (result.IsFailure)
+        {
+            return MapCertificationResult(context, result);
+        }
+
+        var file = result.Value;
+        return Results.File(
+            file.Content,
+            "application/pdf",
+            fileDownloadName: file.FileName,
+            enableRangeProcessing: true);
+    }
+
+    private static async Task<IResult> GetPersonReportsZipAsync(
+        long id,
+        HttpContext context,
+        INewPermissionService permissions,
+        ElderlyCertificationReportQueryService reports,
+        CancellationToken ct)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.ELDERLY_VIEW, ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        if (context.GetUserId() is not { } userId)
+        {
+            return Unauthorized(context);
+        }
+
+        var result = await reports.ExportPersonReportsZipAsync(userId, id, ct);
+        if (result.IsFailure)
+        {
+            return MapCertificationResult(context, result);
+        }
+
+        var file = result.Value;
+        return Results.File(
+            file.Content,
+            "application/zip",
             fileDownloadName: file.FileName,
             enableRangeProcessing: true);
     }
@@ -553,7 +625,7 @@ public static class ElderlyCertificationEndpoints
         }
 
         var excel = form.Files.GetFile("excel");
-        var zip = form.Files.GetFile("zip");
+        var zips = form.Files.GetFiles("zip");
 
         var visible = await query.GetVisibleCampaignAsync(userId, campaignId, ct);
         if (visible.IsFailure)
@@ -561,7 +633,7 @@ public static class ElderlyCertificationEndpoints
             return MapCertificationResult(context, visible);
         }
 
-        var result = await sessions.PreviewAsync(userId, campaignId, excel, zip, ct);
+        var result = await sessions.PreviewAsync(userId, campaignId, excel, zips, ct);
         return result.IsFailure
             ? MapImportResult(context, result)
             : Results.Json(result.Value);

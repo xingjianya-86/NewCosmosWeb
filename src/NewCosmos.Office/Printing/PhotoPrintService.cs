@@ -39,6 +39,11 @@ public class PhotoPrintService : IPhotoPrintService
         if (photoData == null || photoData.Length == 0)
             return Result.Failure(ErrorCodes.VALIDATION_FAILED, "照片数据为空，无法打印");
 
+        // 特殊位置由新版 Agent 的 GDI+ 路径按配置定位；本类（legacy Office 代理）不实现，
+        // 明确失败而不是静默按普通版式出图，避免位置错误。
+        if (PhotoLayoutConstants.IsCorner(layout))
+            return Result.Failure(ErrorCodes.PRINT_FAILED, "当前打印代理不支持特殊位置版式，请升级到新版 Agent");
+
         if (!ImageTranscoder.TryToJpeg(photoData, out var printJpeg))
             return Result.Failure(ErrorCodes.PRINT_FAILED, "照片格式无法转换为打印格式");
 

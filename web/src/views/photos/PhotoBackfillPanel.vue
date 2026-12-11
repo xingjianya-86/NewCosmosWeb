@@ -40,6 +40,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (event: 'open-capture', people: PhotoCapturePerson[], startIndex: number): void
+  (event: 'open-photos', idCard: string): void
 }>()
 
 const isNarrow = useMediaQuery('(max-width: 900px)')
@@ -103,6 +104,10 @@ function openSelected(): void {
 
 function openSingle(item: PhotoBackfillItem): void {
   emit('open-capture', [toCapturePerson(item)], 0)
+}
+
+function openPhotos(item: PhotoBackfillItem): void {
+  emit('open-photos', item.idCard)
 }
 
 async function loadList(options: { clearSelection?: boolean } = { clearSelection: true }): Promise<void> {
@@ -362,8 +367,11 @@ defineExpose({ reload })
             </template>
           </el-table-column>
 
-          <el-table-column label="操作" width="92" align="right" fixed="right">
+          <el-table-column label="操作" width="150" align="right" fixed="right">
             <template #default="{ row }">
+              <el-button link type="primary" @click="openPhotos(row as PhotoBackfillItem)">
+                照片
+              </el-button>
               <el-button link type="primary" :icon="View" @click="openSingle(row as PhotoBackfillItem)">
                 查看
               </el-button>
@@ -406,7 +414,10 @@ defineExpose({ reload })
                 </div>
               </div>
             </div>
-            <el-button link type="primary" :icon="View" @click="openSingle(row)">查看</el-button>
+            <div class="mobile-actions">
+              <el-button link type="primary" @click="openPhotos(row)">照片</el-button>
+              <el-button link type="primary" :icon="View" @click="openSingle(row)">查看</el-button>
+            </div>
           </article>
         </div>
 
@@ -627,6 +638,13 @@ defineExpose({ reload })
   gap: 4px;
   flex: 1;
   min-width: 0;
+}
+
+.mobile-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
 }
 
 .mobile-head {

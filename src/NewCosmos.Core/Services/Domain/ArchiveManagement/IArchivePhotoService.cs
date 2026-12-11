@@ -47,6 +47,12 @@ public interface IArchivePhotoService
     Task<Result<PhotoOwner>> ResolveOwnerAsync(string idCard, CancellationToken ct = default);
 
     /// <summary>
+    /// 解析照片插入归属人（允许未建档）：身份证合法即可归档；命中档案带出姓名/业务 ID，
+    /// 未命中返回空姓名且 <c>IsInArchive=false</c>。待归属归属仍走 <see cref="ResolveOwnerAsync"/>。
+    /// </summary>
+    Task<Result<PhotoOwnerLookup>> ResolveOwnerForInsertAsync(string idCard, CancellationToken ct = default);
+
+    /// <summary>
     /// 批量插入照片（PC 端）：与手机端采集走**同一个**保存入口
     /// （压缩 WebP 单张 ≤500KB、命名 姓名_后4位_类别_编号、编号往下递增不覆盖），
     /// 返回逐张成败统计；部分失败不回滚已成功张（与手机端批量采集口径一致）。

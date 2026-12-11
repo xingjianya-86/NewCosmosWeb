@@ -84,7 +84,7 @@ public class PrintJob
     /// <summary>照片二进制（WebP/JPEG/PNG，JobKind=Photo 时有值；PC 代理转 JPEG 后打印，无需回查照片表）</summary>
     public byte[]? PhotoData { get; set; }
 
-    /// <summary>照片打印版式（PhotoLayoutConstants：整页/半页/证件原寸）</summary>
+    /// <summary>照片打印版式（PhotoLayoutConstants：整页/半页/证件原寸/特殊位置）</summary>
     public string? PhotoLayout { get; set; }
 
     /// <summary>照片类别（PhotoCategoryConstants，展示/留痕用）</summary>
@@ -338,6 +338,12 @@ public sealed class PrintBatchPart
     /// 仅打印模式使用，预览/保存忽略。
     /// </summary>
     public int Copies { get; set; }
+
+    /// <summary>
+    /// 本模板是否双面打印（逐模板独立；null = 未指定，执行端回退任务级 IsDuplex）。
+    /// 仅打印模式使用，预览/保存忽略。
+    /// </summary>
+    public bool? IsDuplex { get; set; }
 
     public Dictionary<string, string> Fields { get; set; } = new(StringComparer.Ordinal);
 

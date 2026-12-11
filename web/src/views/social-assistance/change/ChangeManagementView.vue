@@ -311,7 +311,7 @@ async function handleMigrateImported(item: ImportedArchiveItem): Promise<void> {
       await loadDetail(result.applicationId)
       if (isNarrow.value) detailDrawerVisible.value = true
     } else {
-      ElMessage.success('建档成功，请补全档案信息后办理变更')
+      ElMessage.success('建档成功，请补全并归档后再办理变更')
       // 记录来源页：补全表单 → 档案制作中心 → 返回时可一路回到动态管理
       //（否则「返回」只能退回补表单，表单返回键又硬编码去业务申请工作流，永远回不到本页）。
       void router.push({
@@ -367,18 +367,24 @@ async function loadHistory(applicationId: number, ticket: number): Promise<void>
   }
 }
 
-/** 导入库行点击：已建档 → 看档案；未建档 → 确认后建档并办理。 */
+/** 导入库行点击：已建档 → 看档案；未建档 → 确认后建档并引导五步表单补全。 */
 async function handleImportedRow(item: ImportedArchiveItem): Promise<void> {
   if (item.existingApplicationId) {
     await openImportedExisting(item.existingApplicationId)
     return
   }
 
+  const sourceLabel = item.sourceDisplay || '历史导入库'
   try {
     await ElMessageBox.confirm(
-      `「${item.applicantName}」尚未建档，是否现在建档并办理变更？建档后档案为草稿，需在五步表单补全。`,
+      `「${item.applicantName}」在当前档案库中尚未建档（来源：${sourceLabel}）。` +
+        '将先创建一份草稿档案并进入五步表单，补全并归档后才能办理变更；取消不会产生档案。',
       '导入库建档',
-      { type: 'warning', confirmButtonText: '建档并办理', cancelButtonText: '取消' },
+      {
+        type: 'warning',
+        confirmButtonText: '建档并去补全',
+        cancelButtonText: '暂不建档',
+      },
     )
   } catch {
     return
@@ -909,7 +915,7 @@ function handleRefresh(): void {
                     :loading="importingKey === `${row.imported?.sourceTable}#${row.imported?.sourceId}`"
                     @click.stop="handleImportedRow(row.imported as ImportedArchiveItem)"
                   >
-                    建档并办理
+                    建档并补全
                   </el-button>
                   <el-button v-else link type="primary" @click.stop="selectRow(row as DisplayRow)">
                     查看
@@ -975,7 +981,7 @@ function handleRefresh(): void {
                     :loading="importingKey === `${row.imported?.sourceTable}#${row.imported?.sourceId}`"
                     @click.stop="handleImportedRow(row.imported as ImportedArchiveItem)"
                   >
-                    建档并办理
+                    建档并补全
                   </el-button>
                 </div>
               </article>

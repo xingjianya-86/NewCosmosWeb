@@ -328,6 +328,14 @@ function goReports(): void {
   })
 }
 
+function goPersonReports(): void {
+  void router.push({
+    path: '/elderly/certifications/person-reports',
+    query:
+      selectedCampaignId.value === null ? {} : { campaignId: String(selectedCampaignId.value) },
+  })
+}
+
 function goInfoChanges(): void {
   void router.push({
     path: '/elderly/certifications/info-changes',
@@ -542,6 +550,9 @@ onBeforeUnmount(() => {
           <el-button link :disabled="!hasCampaign" @click="goStopPreview">停发预览</el-button>
           <el-button link :icon="Document" :disabled="!hasCampaign" @click="goReports">
             报表
+          </el-button>
+          <el-button link :icon="Document" :disabled="!hasCampaign" @click="goPersonReports">
+            报告单
           </el-button>
           <el-button link :icon="Edit" @click="goInfoChanges">变更审批</el-button>
         </div>

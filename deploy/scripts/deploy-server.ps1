@@ -190,8 +190,13 @@ $Dockerfile = Join-Path $AppDir "Dockerfile.server"
 $ComposeFile = Join-Path $AppDir "docker-compose.yml"
 $DockerIgnore = Join-Path $AppDir ".dockerignore"
 $UnitFile = Join-Path $AppDir "newcosmos-server.service"
+$ReconcileScript = Join-Path $AppDir "newcosmos-reconcile.sh"
+$ReconcileService = Join-Path $AppDir "newcosmos-reconcile.service"
+$ReconcileTimer = Join-Path $AppDir "newcosmos-reconcile.timer"
+$DockerFirewallScript = Join-Path $AppDir "newcosmos-docker-firewall.sh"
+$DockerFirewallService = Join-Path $AppDir "newcosmos-docker-firewall.service"
 
-foreach ($f in @($Dockerfile, $ComposeFile, $DockerIgnore, $UnitFile)) {
+foreach ($f in @($Dockerfile, $ComposeFile, $DockerIgnore, $UnitFile, $ReconcileScript, $ReconcileService, $ReconcileTimer, $DockerFirewallScript, $DockerFirewallService)) {
     if (-not (Test-Path -LiteralPath $f -PathType Leaf)) {
         throw "缺少部署文件：$f"
     }
@@ -347,7 +352,7 @@ if ($Mode -eq "docker") {
 set -e
 umask 077
 install -d -m 0700 '/srv/newcosmos/backups/server-config-__STAMP__'
-for f in docker-compose.yml Dockerfile.server .dockerignore; do
+for f in docker-compose.yml Dockerfile.server .dockerignore newcosmos-reconcile.sh newcosmos-reconcile.service newcosmos-reconcile.timer newcosmos-docker-firewall.sh newcosmos-docker-firewall.service; do
   if [ -f '__ROOT__/'$f ]; then
     cp -a '__ROOT__/'$f '/srv/newcosmos/backups/server-config-__STAMP__/'$f
   fi
@@ -359,6 +364,11 @@ done
     Copy-ToRemote -LocalPath $ComposeFile -TargetHost $AppHost -RemotePath "$RemoteRoot/docker-compose.yml.new"
     Copy-ToRemote -LocalPath $Dockerfile -TargetHost $AppHost -RemotePath "$RemoteRoot/Dockerfile.server.new"
     Copy-ToRemote -LocalPath $DockerIgnore -TargetHost $AppHost -RemotePath "$RemoteRoot/.dockerignore.new"
+    Copy-ToRemote -LocalPath $ReconcileScript -TargetHost $AppHost -RemotePath "$RemoteRoot/newcosmos-reconcile.sh.new"
+    Copy-ToRemote -LocalPath $ReconcileService -TargetHost $AppHost -RemotePath "$RemoteRoot/newcosmos-reconcile.service.new"
+    Copy-ToRemote -LocalPath $ReconcileTimer -TargetHost $AppHost -RemotePath "$RemoteRoot/newcosmos-reconcile.timer.new"
+    Copy-ToRemote -LocalPath $DockerFirewallScript -TargetHost $AppHost -RemotePath "$RemoteRoot/newcosmos-docker-firewall.sh.new"
+    Copy-ToRemote -LocalPath $DockerFirewallService -TargetHost $AppHost -RemotePath "$RemoteRoot/newcosmos-docker-firewall.service.new"
 
     $installConfigCmd = Expand-RemoteTemplate -Template @'
 set -e
@@ -371,6 +381,24 @@ chmod 600 server.env
 mv -f docker-compose.yml.new docker-compose.yml
 mv -f Dockerfile.server.new Dockerfile.server
 mv -f .dockerignore.new .dockerignore
+mv -f newcosmos-reconcile.sh.new newcosmos-reconcile.sh
+mv -f newcosmos-reconcile.service.new newcosmos-reconcile.service
+mv -f newcosmos-reconcile.timer.new newcosmos-reconcile.timer
+mv -f newcosmos-docker-firewall.sh.new newcosmos-docker-firewall.sh
+mv -f newcosmos-docker-firewall.service.new newcosmos-docker-firewall.service
+# Windows 工作区可能以 CRLF 检出；安装前统一为 LF，避免 systemd 执行 shell 脚本失败。
+sed -i 's/\r$//' newcosmos-reconcile.sh newcosmos-reconcile.service newcosmos-reconcile.timer \
+  newcosmos-docker-firewall.sh newcosmos-docker-firewall.service
+install -d -m 0755 /etc/newcosmos
+install -m 0755 newcosmos-reconcile.sh /usr/local/sbin/newcosmos-reconcile.sh
+install -m 0644 newcosmos-reconcile.service /etc/systemd/system/newcosmos-reconcile.service
+install -m 0644 newcosmos-reconcile.timer /etc/systemd/system/newcosmos-reconcile.timer
+install -m 0755 newcosmos-docker-firewall.sh /usr/local/sbin/newcosmos-docker-firewall.sh
+install -m 0644 newcosmos-docker-firewall.service /etc/systemd/system/newcosmos-docker-firewall.service
+systemctl daemon-reload
+systemctl enable newcosmos-reconcile.timer
+systemctl enable newcosmos-docker-firewall.service
+systemctl restart newcosmos-docker-firewall.service
 command -v docker >/dev/null 2>&1 || { echo "ERROR: docker 未安装" >&2; exit 22; }
 docker compose version >/dev/null 2>&1 || { echo "ERROR: 需要 docker compose v2" >&2; exit 23; }
 command -v curl >/dev/null 2>&1 || { echo "ERROR: 需要 curl 做健康检查" >&2; exit 24; }
@@ -401,6 +429,7 @@ docker compose up -d --no-deps server
 for i in $(seq 1 30); do
   if curl -fsS --max-time 3 http://127.0.0.1:8787/health >/dev/null 2>&1; then
     echo "health: ok"
+    systemctl start newcosmos-reconcile.timer
     docker compose ps
     exit 0
   fi

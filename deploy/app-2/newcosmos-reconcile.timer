@@ -1,0 +1,13 @@
+[Unit]
+Description=Periodically reconcile NewCosmos containers
+
+[Timer]
+# 开机 45 秒先试一次；之后每 2 分钟检查一次。
+# 地址未就绪时脚本直接退出，下一次自动重试，不需要额外的 boot service 或 cron。
+OnBootSec=45s
+OnUnitActiveSec=2min
+AccuracySec=15s
+Unit=newcosmos-reconcile.service
+
+[Install]
+WantedBy=timers.target

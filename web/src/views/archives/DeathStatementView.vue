@@ -1130,7 +1130,7 @@ const canOutput = computed(
 )
 
 const copies = ref<number | undefined>(1)
-const isDuplex = ref(false)
+const isDuplex = ref(true)
 const copiesCount = computed(() =>
   Math.min(99, Math.max(1, Math.round(copies.value || 1))),
 )

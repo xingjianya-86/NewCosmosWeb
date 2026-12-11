@@ -63,6 +63,7 @@ public sealed record ReprintTemplateDto(
     string DocType,
     string FileType,
     IReadOnlyList<string> Categories,
+    int Copies,
     bool IsApplicable,
     bool IsDefaultSelected)
 {
@@ -96,8 +97,12 @@ public sealed record ReprintJobRequest(
     List<long>? TemplateIds,
     int? Copies,
     bool? IsDuplex,
+    List<ReprintTemplateOptionInput>? TemplateOptions,
     long? PrinterBindingId,
     string? PrinterName);
+
+/// <summary>逐模板补打选项（模板级双面）。</summary>
+public sealed record ReprintTemplateOptionInput(long TemplateId, bool IsDuplex);
 
 /// <summary>POST /api/reprint/batch 请求体。</summary>
 public sealed record ReprintBatchRequest(
@@ -108,6 +113,7 @@ public sealed record ReprintBatchRequest(
     string? Mode,
     int? Copies,
     bool? IsDuplex,
+    List<ReprintTemplateOptionInput>? TemplateOptions,
     long? PrinterBindingId,
     string? PrinterName,
     string? Keyword = null);
@@ -133,4 +139,5 @@ public sealed record AgentPrintRecordInput(
     string? SourceBase64,
     string? SourceType,
     long? PdfSize,
-    long? SourceSize);
+    long? SourceSize,
+    bool IsPreview = false);
