@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { ArrowLeft, Download, Edit, Printer, Refresh } from '@element-plus/icons-vue'
+import { ArrowLeft, Document, Download, Edit, Printer, Refresh } from '@element-plus/icons-vue'
 import { getErrorMessage } from '@/api/http'
 import {
   downloadCertificationReport,
@@ -95,6 +95,15 @@ function selectCampaign(value: number | string): void {
 function goInfoChanges(): void {
   void router.push({
     path: '/elderly/certifications/info-changes',
+    query:
+      selectedCampaignId.value === null ? {} : { campaignId: String(selectedCampaignId.value) },
+  })
+}
+
+/** 个人报告单：沿用现有报告单页（单人预览/下载 + 全量 ZIP） */
+function goPersonReports(): void {
+  void router.push({
+    path: '/elderly/certifications/person-reports',
     query:
       selectedCampaignId.value === null ? {} : { campaignId: String(selectedCampaignId.value) },
   })
@@ -270,6 +279,9 @@ onMounted(() => {
         </el-button>
         <el-button :icon="Refresh" :loading="campaignsLoading" @click="loadCampaigns()">
           刷新批次
+        </el-button>
+        <el-button :icon="Document" :disabled="selectedCampaignId === null" @click="goPersonReports">
+          报告单
         </el-button>
         <el-button :icon="Edit" @click="goInfoChanges">变更审批</el-button>
       </template>

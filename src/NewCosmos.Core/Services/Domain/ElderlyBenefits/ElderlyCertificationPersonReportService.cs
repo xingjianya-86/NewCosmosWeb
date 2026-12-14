@@ -59,7 +59,7 @@ public sealed class ElderlyCertificationPersonReportService : BaseService
                    t.result_note,
                    c.campaign_no,
                    c.year,
-                   c.display_name,
+                   c.name AS display_name,
                    COALESCE(NULLIF(tw.town_name, ''),
                             CASE WHEN position('|' in COALESCE(t.hukou_address, '')) > 0
                                  THEN NULLIF(split_part(t.hukou_address, '|', 4), '') END) AS town_name,
