@@ -15,7 +15,7 @@ namespace NewCosmos.Server.Endpoints;
 /// 「下发 → Agent 认领 → 执行 → 回传」，与 <c>TemplateBatch</c> 的
 /// <c>open-folder</c>（非打印本机操作）同一套通道语义。
 /// <para>
-/// 本端点只负责入队；公文字体安装、ZeroTier 接入等具体执行逻辑由 Agent 的
+/// 本端点只负责入队；公文字体安装等具体执行逻辑由 Agent 的
 /// <c>LocalOpExecutor</c> 按 <c>fields.op</c> 分发执行（见 Agent README §12）。
 /// 结果查询复用 <c>GET /api/print/jobs</c>：成功消息带 <c>RESULT:</c> 前缀 + JSON，失败走 error_message。
 /// </para>
@@ -38,7 +38,7 @@ public static class LocalOpEndpoints
 
     /// <summary>
     /// POST /api/devices/{deviceId}/local-ops
-    /// body: { "op": "zerotier.join", "args": { ... } } —— args 可省略。
+    /// body: { "op": "font.check", "args": { ... } } —— args 可省略。
     /// <para>
     /// 权限：打印机绑定类端点（<c>PrinterEndpoints</c>）只校验登录、没有权限码，
     /// 而本机操作是改机器状态的运维动作，故取「系统运维」域的

@@ -409,12 +409,6 @@ const router = createRouter({
           meta: { title: '银行流水核对' },
         },
         {
-          path: 'system/network-access',
-          name: 'network-access',
-          component: () => import('@/views/system/NetworkAccessView.vue'),
-          meta: { title: '网络接入' },
-        },
-        {
           path: 'system/organizations',
           name: 'system-organizations',
           component: () => import('@/views/system/organizations/OrganizationView.vue'),

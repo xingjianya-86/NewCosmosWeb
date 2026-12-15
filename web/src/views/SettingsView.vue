@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Connection, Download, Lock, Refresh } from '@element-plus/icons-vue'
+import { Download, Lock, Refresh } from '@element-plus/icons-vue'
 import NcCard from '@/components/NcCard.vue'
 import NcPageHeader from '@/components/NcPageHeader.vue'
 import FontInstallCard from '@/views/system/FontInstallCard.vue'
@@ -17,7 +16,6 @@ import {
 import { getErrorMessage } from '@/api/http'
 import type { ClientRelease, SessionPolicy } from '@/api/settings'
 
-const router = useRouter()
 const auth = useAuthStore()
 const user = computed(() => auth.user)
 
@@ -147,23 +145,6 @@ onMounted(() => {
       <p class="hint">
         登录端每 {{ policy?.heartbeatDesktopSeconds ?? 60 }} 秒心跳一次；被顶号或强制下线后约 60 秒内退出。
       </p>
-    </NcCard>
-
-    <NcCard
-      title="本机维护"
-      subtitle="由目标电脑上的 NewCosmos Agent 执行；需该设备在线并具备对应能力（心跳上报）。"
-    >
-      <div class="maint-grid">
-        <article class="maint-card">
-          <div>
-            <strong>网络接入</strong>
-            <span>ZeroTier 异地组网 · 私有化/公共服务器可选</span>
-          </div>
-          <el-button type="primary" :icon="Connection" @click="router.push('/system/network-access')">
-            打开
-          </el-button>
-        </article>
-      </div>
     </NcCard>
 
     <FontInstallCard />

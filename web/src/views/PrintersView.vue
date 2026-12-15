@@ -61,7 +61,7 @@ const rules: FormRules<typeof form> = {
 const selectedDevice = computed(() => devices.value.find((device) => device.id === form.deviceId))
 const printerOptions = computed(() => selectedDevice.value?.printers ?? [])
 
-/** 设备下拉标签：附上心跳上报的本机操作能力码（font / zerotier …）与 Agent 版本，便于判断能否下发本机操作。 */
+/** 设备下拉标签：附上心跳上报的本机操作能力码（font …）与 Agent 版本，便于判断能否下发本机操作。 */
 function deviceLabel(device: PrinterDevice): string {
   const caps = device.capabilities ?? []
   const tag = caps.length > 0 ? ` · ${caps.join(' · ')}` : ''
