@@ -233,7 +233,6 @@ function handleOpenFolder(): void {
     <NcPageHeader
       title="高龄津贴月报表"
       description="按月统计高龄津贴新增与停发数据"
-      kicker="普惠高龄 · 月报表"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="router.push('/elderly')">返回工作台</el-button>
@@ -771,8 +770,8 @@ function handleOpenFolder(): void {
 }
 
 .job-status.is-failed {
-  background-color: var(--nc-seal-soft);
-  color: var(--nc-seal-dark);
+  background-color: var(--nc-danger-soft);
+  color: var(--nc-danger-dark);
 }
 
 .job-meta {

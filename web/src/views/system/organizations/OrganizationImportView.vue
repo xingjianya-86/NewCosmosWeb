@@ -229,7 +229,6 @@ onMounted(() => {
     <NcPageHeader
       title="组织数据导入"
       description="从Excel文件批量导入组织数据"
-      kicker="系统 · 经办机构"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="goBack">返回组织管理</el-button>
@@ -601,7 +600,7 @@ onMounted(() => {
 }
 
 .result-tile--danger {
-  border-left-color: var(--nc-seal);
+  border-left-color: var(--nc-danger);
 }
 
 .result-tile span {
@@ -651,7 +650,7 @@ onMounted(() => {
 }
 
 .message-list--danger {
-  border-left: 3px solid var(--nc-seal);
+  border-left: 3px solid var(--nc-danger);
 }
 
 .message-list--warn {

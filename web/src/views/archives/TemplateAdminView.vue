@@ -854,7 +854,6 @@ onMounted(() => {
     <NcPageHeader
       title="文书模板管理"
       description="维护档案文书模板、文档类型、使用分类与字段映射配置"
-      kicker="救助档案 · 文书模板"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="goBack">返回档案查询</el-button>

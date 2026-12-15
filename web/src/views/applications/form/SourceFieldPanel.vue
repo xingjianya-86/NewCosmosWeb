@@ -678,7 +678,7 @@ onMounted(() => {
   margin-left: auto;
   padding: 1px 6px;
   border: 1px solid var(--nc-line);
-  border-radius: 2px;
+  border-radius: var(--nc-radius-md);
   background-color: var(--nc-paper-2);
   color: var(--nc-muted-2, #666);
   font-size: 11px;

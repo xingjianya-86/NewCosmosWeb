@@ -201,6 +201,11 @@ export interface ApplicationFormModel {
    * 历史在享值，**不因经济数据变动而重算** → 前端禁用 Step5 分类认定并给出提示。
    */
   completionRequired?: boolean
+  /**
+   * 计赡养费人口（年赡养费乘数：月赡养费 × 月数 × 本值；独立于申请表家庭人口）。
+   * 0 = 未单独核定（展示/计算回退申请表家庭人口）；修改后为人工核定的正整数，不随成员增减自动改写。
+   */
+  alimonyFamilySize: number
   basic: ApplicationFormBasic
   members: ApplicationFormMember[]
   supporters: ApplicationFormSupporter[]
@@ -221,6 +226,7 @@ export function createEmptyForm(): ApplicationFormModel {
     currentStep: 1,
     applicationType: 'LowIncome',
     completionRequired: false,
+    alimonyFamilySize: 0,
     basic: {
       hukouType: 'Rural',
       applicantName: '',

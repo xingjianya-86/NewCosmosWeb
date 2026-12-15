@@ -655,7 +655,6 @@ onMounted(() => {
     <NcPageHeader
       title="月度审核"
       description="按月核查资产状况与核对报告：任务名单、照片归档、报告保存与版本预览、批量上传与不予认定均已接入；报告打印待开放。"
-      kicker="家庭经济状况核对 · 月度审核"
     >
       <template #actions>
         <el-button :icon="Refresh" :loading="pageLoading" @click="loadAll">刷新</el-button>
@@ -1434,7 +1433,7 @@ onMounted(() => {
 .head-badge {
   margin-left: 4px;
   padding: 0 4px;
-  border: 1px solid rgba(171, 50, 39, 0.42);
+  border: 1px solid rgba(37, 99, 235, 0.42);
   border-radius: var(--nc-radius-xs);
   background-color: var(--nc-seal-wash);
   color: var(--nc-seal-dark);
@@ -1505,8 +1504,8 @@ onMounted(() => {
 }
 
 .upload-stat--danger {
-  border-left-color: var(--nc-seal);
-  background-color: var(--nc-seal-soft);
+  border-left-color: var(--nc-danger);
+  background-color: var(--nc-danger-soft);
 }
 
 .upload-label {
@@ -1516,7 +1515,7 @@ onMounted(() => {
 }
 
 .upload-stat--danger .upload-label {
-  color: var(--nc-seal-dark);
+  color: var(--nc-danger-dark);
 }
 
 .upload-value {

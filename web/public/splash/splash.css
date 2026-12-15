@@ -22,17 +22,17 @@
 
 #dsh-startup-root {
   /* —— 配色（浅色 / 参考片色板）—— */
-  --dsu-bg: #e5e3df;
-  --dsu-bg-2: #eceae6;
-  --dsu-ink: #0a0a0a;
-  --dsu-ink-soft: #3a3936;
-  --dsu-muted: #7a7873;
-  --dsu-hair: rgba(10, 10, 10, 0.16);
-  --dsu-hair-soft: rgba(10, 10, 10, 0.07);
-  --dsu-accent: #ff7500;
-  --dsu-glitch-a: #ff3b30;
-  --dsu-glitch-b: #2971b8;
-  --dsu-box-bg: #0a0a0a;
+  --dsu-bg: #f5f6f8;
+  --dsu-bg-2: #eef0f4;
+  --dsu-ink: #111827;
+  --dsu-ink-soft: #374151;
+  --dsu-muted: #6b7280;
+  --dsu-hair: rgba(17, 24, 39, 0.16);
+  --dsu-hair-soft: rgba(17, 24, 39, 0.07);
+  --dsu-accent: #2563eb;
+  --dsu-glitch-a: #dc2626;
+  --dsu-glitch-b: #3b82f6;
+  --dsu-box-bg: #111827;
   --dsu-box-ink: #ffffff;
   --dsu-sub-glow: 0 0 6px rgba(255, 255, 255, 0.9);
 

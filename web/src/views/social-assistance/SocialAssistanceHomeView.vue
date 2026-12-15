@@ -6,13 +6,16 @@ import {
   ArrowLeft,
   ArrowRight,
   Calendar,
+  Clock,
   DataBoard,
   DocumentAdd,
   Notebook,
+  Plus,
   Reading,
   Refresh,
   Search,
   Star,
+  SwitchButton,
   UserFilled,
   Connection,
 } from '@element-plus/icons-vue'
@@ -26,6 +29,7 @@ interface StatCapsule {
   label: string
   value: number | null
   tone: 'ink' | 'seal' | 'pine' | 'amber'
+  icon: Component
 }
 
 interface FeatureCard {
@@ -43,10 +47,10 @@ const loadError = ref('')
 let loadTicket = 0
 
 const stats = computed<StatCapsule[]>(() => [
-  { label: '在享保障对象（户）', value: summary.value?.activeCount ?? null, tone: 'ink' },
-  { label: '本月新增（户）', value: summary.value?.monthlyNewAdditions ?? null, tone: 'seal' },
-  { label: '本月退出（户）', value: summary.value?.monthlyExits ?? null, tone: 'pine' },
-  { label: '渐退期临期（户）', value: summary.value?.gracePeriodExpiring ?? null, tone: 'amber' },
+  { label: '在享保障对象（户）', value: summary.value?.activeCount ?? null, tone: 'seal', icon: UserFilled },
+  { label: '本月新增（户）', value: summary.value?.monthlyNewAdditions ?? null, tone: 'pine', icon: Plus },
+  { label: '本月退出（户）', value: summary.value?.monthlyExits ?? null, tone: 'amber', icon: SwitchButton },
+  { label: '渐退期临期（户）', value: summary.value?.gracePeriodExpiring ?? null, tone: 'amber', icon: Clock },
 ])
 
 /* 文案与旧版 Pages/SocialAssistance/SocialAssistanceHomePage.xaml 一致。 */
@@ -152,7 +156,6 @@ onMounted(() => {
     <NcPageHeader
       title="低收入人口救助帮扶"
       description="低收入人口认定审核确认 · 保障对象动态管理 · 临时救助"
-      kicker="救助业务"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="router.push('/')">返回工作台</el-button>
@@ -167,7 +170,7 @@ onMounted(() => {
         :label="item.label"
         :value="statText(item.value)"
         :tone="item.tone"
-        compact
+        :icon="item.icon"
       />
     </div>
 
@@ -183,7 +186,7 @@ onMounted(() => {
     </el-alert>
 
     <section class="feature-section" aria-label="业务办理">
-      <h2 class="section-title"><span class="seal-dash" aria-hidden="true" />业务办理</h2>
+      <h2 class="section-title">业务办理</h2>
 
       <div class="feature-grid">
         <article
@@ -224,7 +227,7 @@ onMounted(() => {
 .module-stats {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: 16px;
 }
 
 .load-error {
@@ -237,11 +240,11 @@ onMounted(() => {
   gap: 10px;
   margin: 4px 0 12px;
   color: var(--nc-ink);
-  font-family: var(--nc-font-serif);
-  font-size: 19px;
+  font-family: var(--nc-font-sans);
+  font-size: 18px;
   font-weight: 700;
   line-height: 1.4;
-  letter-spacing: 0.02em;
+  letter-spacing: 0;
 }
 
 .seal-dash {
@@ -259,14 +262,15 @@ onMounted(() => {
 
 .feature-card {
   display: flex;
-  flex-direction: column;
-  gap: 12px;
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
   min-width: 0;
   padding: 18px 20px;
   border: 1px solid var(--nc-line);
-  border-radius: 2px;
-  background-color: #f8f3e9;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  border-radius: var(--nc-radius-md);
+  background-color: var(--nc-paper-2);
+  box-shadow: var(--nc-shadow-xs);
   cursor: pointer;
   transition:
     border-color var(--nc-transition),
@@ -276,7 +280,7 @@ onMounted(() => {
 
 .feature-card:hover {
   border-color: var(--nc-line-strong);
-  box-shadow: 0 6px 16px rgba(23, 19, 16, 0.12);
+  box-shadow: var(--nc-shadow);
   transform: translateY(-1px);
 }
 
@@ -299,7 +303,7 @@ onMounted(() => {
   width: 42px;
   height: 42px;
   border-radius: 12px;
-  background-color: #ebf5ff;
+  background-color: var(--nc-seal-soft);
   color: var(--nc-seal);
 }
 
@@ -312,11 +316,11 @@ onMounted(() => {
 
 .feature-title {
   color: var(--nc-ink);
-  font-family: var(--nc-font-serif);
+  font-family: var(--nc-font-sans);
   font-size: 16px;
   font-weight: 700;
   line-height: 1.4;
-  letter-spacing: 0.02em;
+  letter-spacing: 0;
 }
 
 .feature-desc {
@@ -327,12 +331,14 @@ onMounted(() => {
 
 .feature-foot {
   display: flex;
+  flex: none;
   align-items: center;
-  justify-content: flex-end;
   gap: 5px;
+  margin-left: auto;
   color: var(--nc-seal);
   font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 @media (max-width: 1023px) {
@@ -359,7 +365,7 @@ onMounted(() => {
   }
 }
 
-@media (max-width: 420px) {
+@media (max-width: 340px) {
   .module-stats {
     grid-template-columns: 1fr;
   }

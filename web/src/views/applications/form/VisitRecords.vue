@@ -363,7 +363,7 @@ async function submitVisit(): Promise<void> {
   display: inline-flex;
   align-items: center;
   padding: 1px 8px;
-  border: 1px solid rgba(46, 71, 56, 0.32);
+  border: 1px solid rgba(16, 185, 129, 0.32);
   border-radius: var(--nc-radius-xs);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine-dark);

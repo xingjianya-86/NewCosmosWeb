@@ -1000,13 +1000,13 @@ onMounted(() => {
 }
 
 .status-chip.is-danger {
-  border-color: rgba(171, 50, 39, 0.28);
-  background-color: var(--nc-seal-soft);
-  color: var(--nc-seal-dark);
+  border-color: rgba(220, 38, 38, 0.28);
+  background-color: var(--nc-danger-soft);
+  color: var(--nc-danger-dark);
 }
 
 .status-chip.is-success {
-  border-color: rgba(46, 71, 56, 0.28);
+  border-color: rgba(16, 185, 129, 0.28);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine-dark);
 }

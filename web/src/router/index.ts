@@ -367,7 +367,10 @@ const router = createRouter({
         {
           path: 'photo-backfill',
           name: 'photo-backfill',
-          redirect: (to) => ({ path: '/archives/photos', query: to.query }),
+          redirect: (to) => ({
+            path: '/archives/photos',
+            query: { tab: 'backfill', ...to.query },
+          }),
         },
         {
           path: 'system/data-center',
@@ -577,6 +580,28 @@ router.beforeEach((to) => {
 
 router.afterEach((to) => {
   document.title = to.meta.title ? `${to.meta.title} · ${APP_NAME}` : APP_NAME
+})
+
+// 懒加载路由 chunk 失效（dev server 重启 / 发版后旧标签页）时自动刷新一次，
+// 避免 router.push 静默中断导致「点击菜单没反应」。
+const CHUNK_RELOAD_KEY = 'nc.web.chunkReloadAt'
+router.onError((error, to) => {
+  const message = String((error as Error)?.message ?? error ?? '')
+  const isChunkError =
+    /dynamically imported module|Importing a module script|Loading chunk|Failed to fetch/i.test(message)
+  if (isChunkError) {
+    try {
+      const last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) ?? '0')
+      if (!Number.isFinite(last) || Date.now() - last > 10_000) {
+        sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()))
+        window.location.assign(to?.fullPath ?? window.location.href)
+        return
+      }
+    } catch {
+      // 存储不可用时按普通错误处理
+    }
+  }
+  console.error('[router] 页面导航失败', error)
 })
 
 export default router

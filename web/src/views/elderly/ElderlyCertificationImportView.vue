@@ -347,7 +347,6 @@ onMounted(() => {
     <NcPageHeader
       title="年度认证批量导入"
       description="Excel 名单 + ZIP 凭证包两段式导入 · 先预览再应用，避免整批误写"
-      kicker="高龄津贴 · 年度认证"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="goBack">返回认证名单</el-button>
@@ -959,7 +958,7 @@ onMounted(() => {
 }
 
 .error-text {
-  color: var(--nc-seal);
+  color: var(--nc-danger);
   font-size: var(--nc-text-sm);
   overflow-wrap: anywhere;
 }

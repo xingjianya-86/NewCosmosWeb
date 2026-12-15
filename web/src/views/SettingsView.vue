@@ -98,7 +98,6 @@ onMounted(() => {
     <NcPageHeader
       title="系统设置"
       description="账号安全、会话策略、客户端下载与版本信息。"
-      kicker="系统 · 设置"
     >
       <template #actions>
         <el-button :icon="Refresh" @click="loadPolicy">刷新策略</el-button>

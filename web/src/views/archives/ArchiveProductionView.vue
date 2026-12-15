@@ -224,7 +224,6 @@ watch(
     <NcPageHeader
       title="档案制作中心"
       :description="subtitle"
-      kicker="救助档案管理 / 档案制作中心"
     >
       <template #actions>
         <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
@@ -604,7 +603,7 @@ watch(
 }
 
 .field-flag.is-auto {
-  border-color: rgba(46, 71, 56, 0.24);
+  border-color: rgba(16, 185, 129, 0.24);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine);
   font-weight: 600;

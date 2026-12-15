@@ -139,7 +139,7 @@ function close(): void {
 .result__badge {
   display: inline-flex;
   padding: 2px 9px;
-  border: 1px solid rgba(46, 71, 56, 0.35);
+  border: 1px solid rgba(16, 185, 129, 0.35);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine-dark);
   font-size: var(--nc-text-xs);
@@ -210,7 +210,7 @@ function close(): void {
 }
 
 .tag--seal {
-  border-color: rgba(171, 50, 39, 0.35);
+  border-color: rgba(37, 99, 235, 0.35);
   background-color: var(--nc-seal-soft);
   color: var(--nc-seal-dark);
 }

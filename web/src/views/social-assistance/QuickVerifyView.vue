@@ -532,7 +532,6 @@ onMounted(() => {
     <NcPageHeader
       title="快速核验 · 模拟测算"
       description="核算家庭收入并判断标准 · 按身份证核验系统内台账（全程只读，不写入任何数据）"
-      kicker="低收入人口救助帮扶 · 快速核验"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="router.push('/social-assistance')">返回工作台</el-button>

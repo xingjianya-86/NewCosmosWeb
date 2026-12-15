@@ -251,7 +251,6 @@ onMounted(() => {
     <NcPageHeader
       title="每月公示文档输出"
       description="公示人员以导入库为准（不参考当前库）"
-      kicker="救助档案 · 每月公示"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="router.push('/')">返回工作台</el-button>
@@ -840,8 +839,8 @@ onMounted(() => {
 }
 
 .job-status.is-failed {
-  background-color: var(--nc-seal-soft);
-  color: var(--nc-seal-dark);
+  background-color: var(--nc-danger-soft);
+  color: var(--nc-danger-dark);
 }
 
 .job-output-hint {

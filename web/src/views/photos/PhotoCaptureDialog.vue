@@ -1134,7 +1134,7 @@ onBeforeUnmount(() => {
 .ocr-card {
   margin-top: 12px;
   padding: 10px 12px;
-  border: 1px solid rgba(46, 71, 56, 0.28);
+  border: 1px solid rgba(16, 185, 129, 0.28);
   border-radius: var(--nc-radius-sm);
   background-color: var(--nc-pine-soft);
 }
@@ -1200,9 +1200,9 @@ onBeforeUnmount(() => {
 .ocr-error {
   margin-top: 10px;
   padding: 8px 10px;
-  border-left: 3px solid var(--nc-seal);
-  background-color: var(--nc-seal-soft);
-  color: var(--nc-seal-dark);
+  border-left: 3px solid var(--nc-danger);
+  background-color: var(--nc-danger-soft);
+  color: var(--nc-danger-dark);
   font-size: var(--nc-text-xs);
   line-height: 1.6;
 }

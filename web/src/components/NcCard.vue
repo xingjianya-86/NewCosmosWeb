@@ -41,7 +41,7 @@ withDefaults(
 .nc-card {
   min-width: 0;
   border: 1px solid var(--nc-line);
-  border-radius: var(--nc-radius-sm);
+  border-radius: var(--nc-radius-md);
   box-shadow: var(--nc-shadow-xs);
 }
 
@@ -96,20 +96,15 @@ withDefaults(
   display: flex;
   align-items: center;
   gap: 10px;
-  font-family: var(--nc-font-serif);
+  font-family: var(--nc-font-sans);
   font-size: var(--nc-text-lg);
   font-weight: 700;
-  letter-spacing: 0.03em;
+  letter-spacing: 0;
   color: var(--nc-ink);
 }
 
 .nc-card__title::before {
-  content: '';
-  flex: none;
-  width: 3px;
-  height: 15px;
-  border-radius: var(--nc-radius-xs);
-  background-color: var(--nc-seal);
+  content: none;
 }
 
 .nc-card__subtitle {

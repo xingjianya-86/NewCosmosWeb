@@ -714,7 +714,6 @@ watch(routeId, (value) => {
   <div class="nc-page near-relative-entry">
     <NcPageHeader
       :title="pageTitle"
-      kicker="Near-Relative Filing"
       description="输入身份证号自动带出档案信息；一名工作人员对应多名救助对象。"
     >
       <template #actions>

@@ -328,11 +328,15 @@ public static class ChangeManagementCommandService
                         ? addition.SupporterFamilySize.Value
                         : 1;
                     createRequest.IsSupportAbility = addition.IsSupportAbility ?? true;
-                    // 年费 = 月费 × 月数 × 申请表家庭人口（复用 ApplicationFormService 的
-                    // Core Supporter 联动公式，禁止另抄）；乘数取变更前家庭人口——接管收尾的
-                    // 整单表单保存（SaveSupportersAsync）会按最终家庭人口重算覆盖。
+                    // 年费 = 月费 × 月数 × 计赡养费人口（复用 ApplicationFormService 的
+                    // Core Supporter 联动公式，禁止另抄）；乘数优先取主表已核定的
+                    // alimony_family_size，为空回退变更前申请表家庭人口——接管收尾的
+                    // 整单表单保存（SaveSupportersAsync）会按最终计赡养费人口重算覆盖。
+                    var alimonyMultiplier = application.AlimonyFamilySize is > 0
+                        ? application.AlimonyFamilySize.Value
+                        : oldFamilySize;
                     createRequest.AnnualSupportFee = ApplicationFormService.CalculateAnnualSupportFee(
-                        monthlySupportFee, supportMonths, oldFamilySize);
+                        monthlySupportFee, supportMonths, alimonyMultiplier);
                 }
 
                 var addResult = await familyMembers.AddAsync(createRequest, ct);

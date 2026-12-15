@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using NewCosmos.Constants;
 using NewCosmos.Helpers;
 using NewCosmos.Models;
@@ -247,6 +248,7 @@ public sealed partial class ArchiveFieldBuilder
         var reviewEffective = new DateTime(tl.CycleEndDate.Year, tl.CycleEndDate.Month, 1).AddMonths(1).ToString("M月d日");
         var surveyDate = ResolveSurveyDate(tl, _cachedHouseholdSurvey?.SurveyDate, applicationDate);
         var hukouAddress = await ResolveHukouAddressAsync(app);
+        var hukouParts = await ResolveHukouRegionPartsAsync(app);
 
         _fieldData = new Dictionary<string, string>
         {
@@ -254,6 +256,7 @@ public sealed partial class ArchiveFieldBuilder
             [FieldKeys.APPLICANT_ID_CARD] = app.ApplicantIdCard,
             [FieldKeys.APPLICANT_ID_TYPE] = "居民身份证",
             [FieldKeys.FAMILY_ADDRESS] = fullAddress,
+            [FieldKeys.RESIDENCE_ADDRESS] = fullAddress,
             [FieldKeys.COMMUNITY] = app.Community ?? "",
             [FieldKeys.APPLICATION_REASON] = GetApplicationReasonDisplay(app.ApplicationReason),
             [FieldKeys.APPLICATION_DATE] = applicationDate.ToString("yyyy-MM-dd"),
@@ -285,6 +288,9 @@ public sealed partial class ArchiveFieldBuilder
             // 文书分类文字（目录{社会救助类型}/一事一议/渐退{享受类型}）一律用复核前旧分类
             [FieldKeys.CLASSIFICATION_RESULT] = ClassificationConstants.ConvertToFullName(_docClassification),
             [FieldKeys.HUKOU_ADDRESS] = hukouAddress,
+            [FieldKeys.HUKOU_DISTRICT] = hukouParts.District,
+            [FieldKeys.HUKOU_TOWN] = hukouParts.Town,
+            [FieldKeys.HUKOU_COMMUNITY] = hukouParts.Village,
             [FieldKeys.SURVEY_DATE] = surveyDate, // SURVEY_TIME 已于 2026-10-16 批3 并入本键（config 同批迁移，供给行随之删除）
             [FieldKeys.APPLICATION_REASON_DETAIL] = "-",  // 模板10其它困难原因：需求要求固定留空为"-"
             // 家庭总收入/人均收入：城乡口径（城市=月值=年÷12、农村=年值），见 FormatIncomeByHukou
@@ -1781,6 +1787,69 @@ if (membersResult.HasValue)
             return "";
         }
     }
+
+    /// <summary>
+    /// 户籍区域三段（县/镇/村）：公示“所在社区”、土地证明“所在区/镇/村”必须取户籍侧。
+    /// 优先用 Hukou*Id 经 IRegionService 取名；缺失时从 HukouAddress 文本兜底；绝不回退现住 Community。
+    /// 与桌面端 ArchiveProductionViewModel.ResolveHukouRegionPartsAsync 同口径（共享源唯一实现）。
+    /// </summary>
+    private async Task<(string District, string Town, string Village)> ResolveHukouRegionPartsAsync(
+        ApplicationEntity app)
+    {
+        var district = string.Empty;
+        var town = string.Empty;
+        var village = string.Empty;
+
+        try
+        {
+            var regionService = _serviceProvider.GetRequiredService<IRegionService>();
+
+            if (app.HukouCountyId is > 0)
+            {
+                var r = await regionService.GetCountyByIdAsync(app.HukouCountyId.Value);
+                if (r.HasValue) district = r.Value.CountyName;
+                else if (r.IsFailure) _logger.Warn($"户籍区域-县名查询失败（ApplicationId={app.Id}, CountyId={app.HukouCountyId}, {r.Message}）");
+            }
+            if (app.HukouTownId is > 0)
+            {
+                var r = await regionService.GetTownByIdAsync(app.HukouTownId.Value);
+                if (r.HasValue) town = r.Value.TownName;
+                else if (r.IsFailure) _logger.Warn($"户籍区域-镇名查询失败（ApplicationId={app.Id}, TownId={app.HukouTownId}, {r.Message}）");
+            }
+            if (app.HukouVillageId is > 0)
+            {
+                var r = await regionService.GetVillageByIdAsync(app.HukouVillageId.Value);
+                if (r.HasValue) village = r.Value.VillageName;
+                else if (r.IsFailure) _logger.Warn($"户籍区域-村名查询失败（ApplicationId={app.Id}, VillageId={app.HukouVillageId}, {r.Message}）");
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn($"户籍区域名解析异常（ApplicationId={app.Id}）: {ex.Message}");
+        }
+
+        // ID 缺失/查询失败时，用 HukouAddress 文本补齐缺的那一段；三段都拿不到才返回空。
+        var address = app.HukouAddress?.Trim() ?? string.Empty;
+        if (address.Length > 0)
+        {
+            if (string.IsNullOrWhiteSpace(district))
+                district = MatchOrEmpty(address, @"([\u4e00-\u9fa5]{2,10}(?:县|区|旗))");
+            if (string.IsNullOrWhiteSpace(town))
+                town = MatchOrEmpty(address, @"([\u4e00-\u9fa5]{2,10}(?:镇|乡|街道))");
+            if (string.IsNullOrWhiteSpace(village))
+                village = MatchOrEmpty(address,
+                    @"([\u4e00-\u9fa5]{2,15}(?:村民委员会|村委会|社区居委会|社区))");
+        }
+
+        return (district, town, village);
+    }
+
+    private static string MatchOrEmpty(string input, string pattern)
+    {
+        var match = Regex.Match(input, pattern);
+        return match.Success ? match.Groups[1].Value : string.Empty;
+    }
+
     private async Task<string> BuildReviewChangeDetailAsync(ApplicationEntity app, ReviewChangeRecord review, CancellationToken ct = default)
     {
         var reason = string.IsNullOrWhiteSpace(review.ChangeReason) ? "定期复核" : review.ChangeReason;

@@ -190,13 +190,9 @@ async function submit(): Promise<void> {
   overflow: hidden;
   padding: 64px clamp(36px, 5vw, 80px) 64px clamp(56px, 6vw, 96px);
   background:
-    repeating-linear-gradient(
-      0deg,
-      transparent 0 34px,
-      rgba(23, 19, 16, 0.045) 34px 35px
-    ),
+    radial-gradient(720px 420px at 12% 0%, rgba(37, 99, 235, 0.08), transparent 62%),
     var(--nc-paper-3);
-  border-right: 1px solid var(--nc-line-strong);
+  border-right: 1px solid var(--nc-line);
 }
 
 .login-hero::before {
@@ -206,7 +202,7 @@ async function submit(): Promise<void> {
   bottom: 0;
   left: clamp(30px, 3.6vw, 58px);
   width: 1px;
-  background-color: rgba(171, 50, 39, 0.25);
+  background-color: rgba(37, 99, 235, 0.22);
   pointer-events: none;
 }
 
@@ -229,7 +225,7 @@ async function submit(): Promise<void> {
   z-index: 1;
   max-width: 480px;
   padding-left: clamp(20px, 2vw, 30px);
-  border-left: 1px solid rgba(171, 50, 39, 0.32);
+  border-left: 1px solid rgba(37, 99, 235, 0.24);
 }
 
 .hero-kicker {
@@ -260,7 +256,7 @@ async function submit(): Promise<void> {
   font-size: clamp(34px, 3.4vw, 48px);
   font-weight: 700;
   line-height: 1.28;
-  letter-spacing: 0.07em;
+  letter-spacing: 0;
 }
 
 .hero-desc {
@@ -332,17 +328,16 @@ async function submit(): Promise<void> {
   height: 88px;
   padding: 6px;
   border: 2px solid var(--nc-seal);
-  border-radius: var(--nc-radius-sm);
-  box-shadow: inset 0 0 0 2px rgba(171, 50, 39, 0.12);
+  border-radius: var(--nc-radius-md);
+  box-shadow: inset 0 0 0 2px rgba(37, 99, 235, 0.12);
   color: var(--nc-seal);
-  font-family: var(--nc-font-serif);
+  font-family: var(--nc-font-sans);
   font-size: 19px;
   font-weight: 700;
   line-height: 1.15;
   letter-spacing: 0.16em;
   text-align: center;
-  opacity: 0.82;
-  transform: rotate(-5deg);
+  opacity: 0.8;
   pointer-events: none;
 }
 
@@ -365,8 +360,7 @@ async function submit(): Promise<void> {
   max-width: 388px;
   padding: 30px 30px 28px;
   border: 1px solid var(--nc-line);
-  border-top: 3px solid var(--nc-seal);
-  border-radius: var(--nc-radius-sm);
+  border-radius: var(--nc-radius-md);
   background-color: var(--nc-paper-2);
   box-shadow: var(--nc-shadow-sm);
 }
@@ -384,9 +378,9 @@ async function submit(): Promise<void> {
   margin-top: 6px;
   color: var(--nc-ink);
   font-family: var(--nc-font-serif);
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0;
 }
 
 .login-head p {
@@ -471,11 +465,7 @@ async function submit(): Promise<void> {
     min-height: 100vh;
     padding: 36px 18px calc(28px + env(safe-area-inset-bottom));
     background:
-      repeating-linear-gradient(
-        0deg,
-        transparent 0 34px,
-        rgba(23, 19, 16, 0.03) 34px 35px
-      ),
+      radial-gradient(520px 320px at 50% -10%, rgba(37, 99, 235, 0.08), transparent 62%),
       var(--nc-paper);
   }
 
@@ -496,10 +486,10 @@ async function submit(): Promise<void> {
     place-items: center;
     width: 42px;
     height: 42px;
-    border: 1px solid rgba(242, 236, 225, 0.34);
-    border-radius: var(--nc-radius-sm);
+    border: 0;
+    border-radius: var(--nc-radius-md);
     background-color: var(--nc-seal);
-    box-shadow: inset 0 0 0 2px rgba(23, 19, 16, 0.16);
+    box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.18);
     color: var(--nc-paper-2);
     font-family: var(--nc-font-serif);
     font-size: 20px;
@@ -514,9 +504,9 @@ async function submit(): Promise<void> {
 
   .mobile-brand strong {
     color: var(--nc-ink);
-    font-family: var(--nc-font-serif);
+    font-family: var(--nc-font-sans);
     font-size: 16px;
-    letter-spacing: 0.08em;
+    letter-spacing: 0;
   }
 
   .mobile-brand span:last-child {

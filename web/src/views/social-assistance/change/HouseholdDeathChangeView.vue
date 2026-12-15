@@ -246,7 +246,6 @@ onMounted(() => {
     <NcPageHeader
       title="户主死亡变更"
       description="登记死亡信息并选择新户主。多人口户停旧建新；单人户整户停止、不建立新档案。"
-      kicker="保障对象动态管理 · 户主死亡"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="goBack">返回列表</el-button>
@@ -508,7 +507,7 @@ onMounted(() => {
   place-items: center;
   width: 34px;
   height: 34px;
-  border: 1px solid rgba(46, 71, 56, 0.25);
+  border: 1px solid rgba(16, 185, 129, 0.25);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine-dark);
   font-family: var(--nc-font-serif);

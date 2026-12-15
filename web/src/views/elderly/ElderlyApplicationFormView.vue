@@ -929,7 +929,6 @@ onMounted(() => {
           ? '在档案表单中修改白名单字段；提交后生成待审批变更单，审批通过才写入申请档案'
           : '输入身份证自动评估享受类别与补发金额'
       "
-      :kicker="isInfoChange ? '高龄津贴 · 年度认证' : '普惠高龄 · 申请登记'"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="backToList">

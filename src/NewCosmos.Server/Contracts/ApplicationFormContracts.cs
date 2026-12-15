@@ -112,9 +112,10 @@ public sealed record ApplicationFormMemberDto(
 /// </para>
 /// <para>
 /// 口径：AnnualSupportFee 为只读派生值，服务端按
-/// <c>round(MonthlySupportFee × SupportMonths × FamilySize, 2)</c> 重算并忽略前端传值；
-/// FamilySize 是**申请表家庭人口**（含户主，年费乘数，只读展示），不是赡养人自家人口——
-/// 后者落在 nc_biz_family_members.family_size，经 SupporterFamilySize 读写。
+/// <c>round(MonthlySupportFee × SupportMonths × AlimonyFamilySize, 2)</c> 重算并忽略前端传值；
+/// AlimonyFamilySize 是**计赡养费人口**（独立于申请表家庭人口，可按依法应赡养人口人工核定，
+/// 为空回退申请表 family_size）；本 DTO 的 FamilySize 字段承载该乘数。
+/// 赡养人自家人口落在 nc_biz_family_members.family_size，经 SupporterFamilySize 读写，不参与计算。
 /// </para>
 /// <para>
 /// 2026-11 赡养卡全量字段：个人信息/地址/健康残疾/就业收入与共同生活成员同口径。
@@ -454,7 +455,9 @@ public sealed record ApplicationFormDto(
     // 数据补全模式（导入建档且 data_completed_at 为空）：分类与保障金是建档时从导入库带过来的
     // 历史在享值，**不因经济数据变动而重算**。前端据此禁用 Step5 分类认定
     //（服务端 ClassifyAsync 也会再拒一次，前端只是提示）。
-    bool CompletionRequired = false);
+    bool CompletionRequired = false,
+    // 计赡养费人口（赡养费乘数；独立于申请表 FamilySize，为空时后端回退申请表家庭人口）。
+    int? AlimonyFamilySize = null);
 
 /// <summary>
 /// 表单保存请求。与响应用同一结构；保存端读取 basic/members/supporters/economy/survey/
@@ -477,7 +480,9 @@ public sealed record ApplicationFormSaveRequest(
     ApplicationFormClassificationDto? Classification,
     ApplicationFormEconomicDetailsDto? EconomicDetails,
     List<Caregiver>? Caregivers,
-    string? ApplicationType = null);
+    string? ApplicationType = null,
+    // 计赡养费人口（赡养费乘数；null/0 = 未传，沿用已有值或回退申请表家庭人口）。
+    int? AlimonyFamilySize = null);
 
 /// <summary>新建/保存草稿返回。</summary>
 public sealed record ApplicationFormSaveResult(

@@ -2244,7 +2244,6 @@ onBeforeUnmount(() => {
     <NcPageHeader
       :title="isCreate ? '新建临时救助申请' : isView ? '查看临时救助申请' : '临时救助申请'"
       description="申请人来源仅限导入台账库与最低生活保障申请库"
-      kicker="低收入人口救助帮扶 · 临时救助"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="backToList">返回列表</el-button>
@@ -3658,7 +3657,7 @@ onBeforeUnmount(() => {
 
 .error-note {
   margin: 6px 0 0;
-  color: var(--nc-seal);
+  color: var(--nc-danger);
   font-size: var(--nc-text-xs);
 }
 
@@ -3758,7 +3757,7 @@ onBeforeUnmount(() => {
   gap: 12px;
   margin-top: 12px;
   padding: 10px 12px;
-  border: 1px solid rgba(46, 71, 56, 0.25);
+  border: 1px solid rgba(16, 185, 129, 0.25);
   border-radius: var(--nc-radius-sm);
   background: var(--nc-pine-soft);
   color: var(--nc-pine-dark);

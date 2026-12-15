@@ -228,7 +228,6 @@ onMounted(() => {
     <NcPageHeader
       title="中奖结果"
       description="我的购彩记录 · 命中、奖级与奖金明细"
-      kicker="彩票助手 · 中奖结果"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="router.push('/lottery')">返回彩票助手</el-button>
@@ -683,7 +682,7 @@ onMounted(() => {
 }
 
 .verification-card {
-  border-color: rgba(46, 71, 56, 0.32);
+  border-color: rgba(16, 185, 129, 0.32);
   background-color: #f4f8f4;
 }
 

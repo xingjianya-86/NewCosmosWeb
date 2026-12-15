@@ -44,7 +44,7 @@ public sealed class AssetCheckPrintDataService(IDatabaseService database)
                                WHERE i.category = 'IdTypes'
                                  AND i.item_key = v.applicant_id_type AND i.is_active LIMIT 1),
                               NULLIF(v.applicant_id_type, '')) AS id_type_display,
-                     v.is_head, v.head_id_card, v.family_address, v.community,
+                     v.is_head, v.head_id_card, v.family_address, v.residence_address, v.community,
                      v.application_reason,
                      COALESCE((SELECT i.item_value FROM nc_dict_items i
                                WHERE i.category = 'ApplicationReasons'
@@ -83,7 +83,7 @@ public sealed class AssetCheckPrintDataService(IDatabaseService database)
                                    WHERE i.category = 'IdTypes'
                                      AND i.item_key = v.applicant_id_type AND i.is_active LIMIT 1),
                                   NULLIF(v.applicant_id_type, '')) AS id_type_display,
-                         v.is_head, v.head_id_card, v.family_address, v.community,
+                         v.is_head, v.head_id_card, v.family_address, v.residence_address, v.community,
                          v.application_reason,
                          COALESCE((SELECT i.item_value FROM nc_dict_items i
                                    WHERE i.category = 'ApplicationReasons'
@@ -126,6 +126,9 @@ public sealed class AssetCheckPrintDataService(IDatabaseService database)
         Put(payload.Fields, FieldKeys.APPLICANT_ID_TYPE, head.IdTypeDisplay);
         Put(payload.Fields, FieldKeys.HEAD_ID_CARD, FirstNonEmpty(head.HeadIdCard, head.ApplicantIdCard));
         Put(payload.Fields, FieldKeys.FAMILY_ADDRESS, head.FamilyAddress);
+        // 授权承诺书 {居住地址}：取核对申请独立居住地址列（存量已回填=家庭住址），空时回退家庭住址。
+        Put(payload.Fields, FieldKeys.RESIDENCE_ADDRESS,
+            FirstNonEmpty(head.ResidenceAddress, head.FamilyAddress));
         Put(payload.Fields, FieldKeys.FAMILY_DETAIL_ADDRESS,
             ResolveDetailAddress(head.FamilyAddress, organization?.CountyName, organization?.TownName, region));
         Put(payload.Fields, FieldKeys.APPLICATION_REASON,
@@ -424,6 +427,7 @@ internal sealed class AssetCheckPrintRow
     public bool IsHead { get; set; }
     public string? HeadIdCard { get; set; }
     public string? FamilyAddress { get; set; }
+    public string? ResidenceAddress { get; set; }
     public string? Community { get; set; }
     public string? ApplicationReason { get; set; }
     public string? ApplicationReasonDisplay { get; set; }

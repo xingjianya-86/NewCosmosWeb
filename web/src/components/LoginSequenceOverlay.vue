@@ -237,7 +237,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   overflow: hidden;
   /* 与 login.html / 动画同一块暖白「技术档案」底板，首帧不闪白 */
-  background-color: #f2ece1;
+  background-color: #f5f6f8;
   background-image:
     linear-gradient(
       90deg,
@@ -255,7 +255,7 @@ onBeforeUnmount(() => {
       rgba(223, 213, 194, 0.26) 68%,
       rgba(223, 213, 194, 0) 68%
     ),
-    linear-gradient(135deg, #f2ece1 0%, #e9e1d1 100%);
+    linear-gradient(135deg, #f5f6f8 0%, #eef0f4 100%);
   background-size: cover;
   background-position: center;
 }
@@ -288,17 +288,17 @@ onBeforeUnmount(() => {
 }
 
 .nc-login-seq__mark {
-  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', serif;
+  font-family: 'Noto Sans SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   font-size: 15px;
   letter-spacing: 0.34em;
-  color: #6c5f52;
+  color: #4b5563;
 }
 
 .nc-login-seq__hint {
   font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
   font-size: 12px;
   letter-spacing: 0.28em;
-  color: rgba(108, 95, 82, 0.62);
+  color: rgba(75, 85, 99, 0.72);
   animation: nc-login-pulse 1.6s ease-in-out infinite;
 }
 

@@ -3,8 +3,11 @@ import type {
   PhotoBackfillPage,
   PhotoBackfillQuery,
   PhotoCategory,
+  PhotoCategoryCount,
   PhotoOcrResult,
+  PhotoOwner,
   PhotoPage,
+  PhotoPerson,
   PhotoPendingAssignInput,
   PhotoPendingAssignResult,
   PhotoPendingItem,
@@ -260,6 +263,70 @@ export async function listPersonPhotos(
   return unwrapItems(data)
     .map(normalizePhoto)
     .filter((item): item is PhotoRecord => item !== null)
+}
+
+function normalizePhotoOwner(value: unknown): PhotoOwner | null {
+  const raw = asRecord(value)
+  if (!raw) return null
+  const idCard = toText(raw.idCard ?? raw.id_card).trim()
+  return {
+    idCard,
+    personName: toText(raw.personName ?? raw.name).trim(),
+    businessTypes: splitBusinessTypes(
+      raw.businessTypes ?? raw.businessType ?? raw.domains ?? raw.domain,
+    ),
+    businessId: toNullableNumber(raw.businessId ?? raw.business_id ?? raw.applicationId),
+    photoCount: Math.max(0, toNumber(raw.photoCount ?? raw.photo_count)),
+    hasPhoto: toBooleanOrNull(raw.hasPhoto) ?? toNumber(raw.photoCount ?? raw.photo_count) > 0,
+  }
+}
+
+/** 按人查看完整信息：归属人 + 照片 + 类别计数 + 缺失类别。 */
+export async function getPhotoPerson(idCard: string, category?: string): Promise<PhotoPerson> {
+  const data = await apiHttp
+    .get<unknown>(`/photos/person/${encodeURIComponent(idCard.trim())}`, {
+      params: { category: category || undefined },
+    })
+    .then((response) => response.data)
+
+  const root = asRecord(data) ?? {}
+  const owner = normalizePhotoOwner(root.owner)
+  if (!owner) {
+    throw new Error('人员照片响应格式不正确')
+  }
+
+  const photos = unwrapItems(root.photos ?? root.items ?? data)
+    .map(normalizePhoto)
+    .filter((item): item is PhotoRecord => item !== null)
+
+  const counts: PhotoCategoryCount[] = unwrapItems(root.categoryCounts)
+    .map((value): PhotoCategoryCount | null => {
+      const raw = asRecord(value)
+      if (!raw) return null
+      const code = toText(raw.category ?? raw.code).trim()
+      if (!code) return null
+      return {
+        category: code,
+        categoryName: toText(raw.categoryName ?? raw.name ?? raw.label).trim(),
+        count: Math.max(0, toNumber(raw.count)),
+      }
+    })
+    .filter((item): item is PhotoCategoryCount => item !== null)
+
+  const missing: PhotoCategory[] = unwrapItems(root.missingCategories)
+    .map((value): PhotoCategory | null => {
+      const raw = asRecord(value)
+      if (!raw) return null
+      const code = toText(raw.code ?? raw.category).trim()
+      if (!code) return null
+      return {
+        code,
+        label: toText(raw.name ?? raw.label ?? raw.categoryName).trim() || code,
+      }
+    })
+    .filter((item): item is PhotoCategory => item !== null)
+
+  return { owner, photos, counts, missing }
 }
 
 /* ───────────────────────── 上传 / 内容 / 删除 ───────────────────────── */

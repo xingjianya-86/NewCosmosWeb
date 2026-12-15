@@ -54,29 +54,24 @@ withDefaults(
   display: flex;
   align-items: center;
   gap: 12px;
-  font-family: var(--nc-font-serif);
+  font-family: var(--nc-font-sans);
   font-size: var(--nc-text-2xl);
   font-weight: 700;
-  line-height: 1.35;
-  letter-spacing: 0.04em;
+  line-height: 1.3;
+  letter-spacing: 0;
   color: var(--nc-ink);
 }
 
 .nc-page-header__title::before {
-  content: '';
-  flex: none;
-  width: 3px;
-  height: 1.05em;
-  border-radius: var(--nc-radius-xs);
-  background-color: var(--nc-seal);
+  content: none;
 }
 
 .nc-page-header__desc {
-  margin-top: 7px;
+  margin-top: 6px;
   max-width: 760px;
   font-size: var(--nc-text-sm);
   line-height: 1.7;
-  color: var(--nc-muted-2);
+  color: var(--nc-text-muted);
 }
 
 .nc-page-header__actions {

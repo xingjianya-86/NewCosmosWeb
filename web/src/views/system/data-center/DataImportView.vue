@@ -280,7 +280,6 @@ onMounted(loadTypes)
     <NcPageHeader
       title="数据导入"
       description="上传 Excel 家庭/人员文件，自动匹配后预览并导入。支持模板下载与错误日志导出。"
-      kicker="数据中心 · 数据导入"
     >
       <template #actions>
         <el-button :icon="Refresh" :loading="typesLoading" @click="loadTypes">刷新类型</el-button>

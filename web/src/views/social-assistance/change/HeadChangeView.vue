@@ -129,7 +129,6 @@ onMounted(() => {
     <NcPageHeader
       title="户主变更"
       description="仅变更户主，其他信息不变。提交后由 Core 停旧建新，新档案继承成员、经济与分类数据。"
-      kicker="保障对象动态管理 · 户主变更"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="goBack">返回列表</el-button>
@@ -275,7 +274,7 @@ onMounted(() => {
   place-items: center;
   width: 48px;
   height: 48px;
-  border: 1px solid rgba(46, 71, 56, 0.25);
+  border: 1px solid rgba(16, 185, 129, 0.25);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine-dark);
   font-family: var(--nc-font-serif);
@@ -318,7 +317,7 @@ onMounted(() => {
 .chip {
   display: inline-flex;
   padding: 1px 8px;
-  border: 1px solid rgba(46, 71, 56, 0.3);
+  border: 1px solid rgba(16, 185, 129, 0.3);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine-dark);
   font-size: var(--nc-text-xs);
@@ -399,7 +398,7 @@ onMounted(() => {
   place-items: center;
   width: 34px;
   height: 34px;
-  border: 1px solid rgba(46, 71, 56, 0.25);
+  border: 1px solid rgba(16, 185, 129, 0.25);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine-dark);
   font-family: var(--nc-font-serif);

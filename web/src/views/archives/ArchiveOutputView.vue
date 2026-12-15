@@ -111,10 +111,6 @@ const returnPath = computed(() => {
 })
 
 const pageTitle = computed(() => (isTempRelief.value ? '临时救助档案输出' : '档案输出'))
-const pageKicker = computed(() =>
-  isTempRelief.value ? '社会救助 / 临时救助 / 档案输出' : '档案制作中心 / 档案输出',
-)
-
 /* ───────────────────────── 制作信息（副标题/分类回退） ───────── */
 
 const info = ref<ArchiveProductionInfo | null>(null)
@@ -846,7 +842,6 @@ onBeforeUnmount(() => {
     <NcPageHeader
       :title="pageTitle"
       :description="subtitle"
-      :kicker="pageKicker"
     >
       <template #actions>
         <el-button :icon="Refresh" :loading="templatesLoading" @click="refreshAll">刷新</el-button>

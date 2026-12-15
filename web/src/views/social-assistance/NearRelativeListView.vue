@@ -250,7 +250,6 @@ onMounted(() => {
   <div class="nc-page near-relative-page">
     <NcPageHeader
       title="近亲属备案"
-      kicker="Near-Relative Filing"
       description="工作人员近亲属享受社会救助的备案名册，防优亲厚友。"
     >
       <template #actions>
@@ -796,7 +795,7 @@ onMounted(() => {
 
 .archive-tag {
   padding: 1px 7px;
-  border: 1px solid rgba(46, 71, 56, 0.35);
+  border: 1px solid rgba(16, 185, 129, 0.35);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine-dark);
   font-family: var(--nc-font-mono);

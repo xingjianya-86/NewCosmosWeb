@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import type { Component } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowLeft, ArrowRight, Document, Refresh, Search, Tickets } from '@element-plus/icons-vue'
+import { ArrowLeft, ArrowRight, CircleCheck, DataLine, Document, Plus, Refresh, Search, Tickets, Upload } from '@element-plus/icons-vue'
 import { getAssetVerificationSummary } from '@/api/assetVerification'
 import { getErrorMessage } from '@/api/http'
 import type { AssetVerificationSummary } from '@/types/assetVerification'
@@ -13,6 +13,7 @@ interface StatCapsule {
   label: string
   value: number | null
   tone: 'ink' | 'seal' | 'pine' | 'amber'
+  icon: Component
 }
 
 interface FeatureCard {
@@ -30,10 +31,10 @@ const loadError = ref('')
 let loadTicket = 0
 
 const stats = computed<StatCapsule[]>(() => [
-  { label: '待上传（户）', value: summary.value?.pendingReportCount ?? null, tone: 'amber' },
-  { label: '本月已完成（户）', value: summary.value?.monthlyCompleted ?? null, tone: 'pine' },
-  { label: '本月新增（户）', value: summary.value?.monthlyNew ?? null, tone: 'seal' },
-  { label: '全年累计（户）', value: summary.value?.yearTotal ?? null, tone: 'ink' },
+  { label: '待上传（户）', value: summary.value?.pendingReportCount ?? null, tone: 'amber', icon: Upload },
+  { label: '本月已完成（户）', value: summary.value?.monthlyCompleted ?? null, tone: 'pine', icon: CircleCheck },
+  { label: '本月新增（户）', value: summary.value?.monthlyNew ?? null, tone: 'seal', icon: Plus },
+  { label: '全年累计（户）', value: summary.value?.yearTotal ?? null, tone: 'ink', icon: DataLine },
 ])
 
 /* 三张功能卡与旧版 Pages/AssetVerification/AssetVerificationHomePage.xaml 一致。 */
@@ -103,7 +104,6 @@ onMounted(() => {
     <NcPageHeader
       title="家庭经济状况核对"
       description="居民家庭经济状况核对 · 授权报告上传与月度审核"
-      kicker="救助业务 / 经济状况核对"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="router.push('/')">返回工作台</el-button>
@@ -118,7 +118,7 @@ onMounted(() => {
         :label="item.label"
         :value="statText(item.value)"
         :tone="item.tone"
-        compact
+        :icon="item.icon"
       />
     </div>
 
@@ -134,7 +134,7 @@ onMounted(() => {
     </el-alert>
 
     <section class="feature-section" aria-label="业务办理">
-      <h2 class="section-title"><span class="seal-dash" aria-hidden="true" />业务办理</h2>
+      <h2 class="section-title">业务办理</h2>
       <p class="section-note">
         快速核对申请、授权报告月度审核与按月统计报表统一在此办理。
       </p>
@@ -178,7 +178,7 @@ onMounted(() => {
 .module-stats {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: 16px;
 }
 
 .load-error {
@@ -191,11 +191,11 @@ onMounted(() => {
   gap: 10px;
   margin: 4px 0 6px;
   color: var(--nc-ink);
-  font-family: var(--nc-font-serif);
-  font-size: 19px;
+  font-family: var(--nc-font-sans);
+  font-size: 18px;
   font-weight: 700;
   line-height: 1.4;
-  letter-spacing: 0.02em;
+  letter-spacing: 0;
 }
 
 .seal-dash {
@@ -219,12 +219,13 @@ onMounted(() => {
 
 .feature-card {
   display: flex;
-  flex-direction: column;
-  gap: 12px;
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
   min-width: 0;
   padding: 18px 20px;
   border: 1px solid var(--nc-line);
-  border-radius: 2px;
+  border-radius: var(--nc-radius-md);
   background-color: var(--nc-paper-2);
   box-shadow: var(--nc-shadow-xs);
   cursor: pointer;
@@ -258,7 +259,7 @@ onMounted(() => {
   place-items: center;
   width: 42px;
   height: 42px;
-  border: 1px solid rgba(150, 104, 28, 0.24);
+  border-radius: 12px;
   background-color: var(--nc-amber-soft);
   color: var(--nc-amber-dark);
 }

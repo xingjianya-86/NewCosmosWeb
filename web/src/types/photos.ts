@@ -91,6 +91,30 @@ export interface PhotoPage {
   pageSize: number
 }
 
+/** 照片归属人（四业务域档案人员）。 */
+export interface PhotoOwner {
+  idCard: string
+  personName: string
+  businessTypes: string[]
+  businessId: number | null
+  photoCount: number
+  hasPhoto: boolean
+}
+
+export interface PhotoCategoryCount {
+  category: string
+  categoryName: string
+  count: number
+}
+
+/** GET /api/photos/person/{idCard}：归属人 + 照片 + 类别计数 + 缺失类别。 */
+export interface PhotoPerson {
+  owner: PhotoOwner
+  photos: PhotoRecord[]
+  counts: PhotoCategoryCount[]
+  missing: PhotoCategory[]
+}
+
 export interface PhotoUploadInput {
   file: File
   category: string

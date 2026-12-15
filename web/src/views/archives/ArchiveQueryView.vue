@@ -4,8 +4,10 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   ArrowLeft,
+  Calendar,
   Camera,
   Document,
+  FolderOpened,
   Printer,
   Refresh,
   Search,
@@ -708,7 +710,6 @@ onBeforeUnmount(stopPolling)
     <NcPageHeader
       title="救助档案管理"
       description="低收入人口历史档案检索查阅"
-      kicker="社会救助 · 档案查阅"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="goWorkbench">返回工作台</el-button>
@@ -722,15 +723,15 @@ onBeforeUnmount(stopPolling)
         <NcStat
           label="归档总数（件）"
           :value="totalArchivesText"
-          tone="ink"
-          compact
+          tone="seal"
+          :icon="FolderOpened"
           :hint="statsError ? '统计加载失败' : ''"
         />
         <NcStat
           label="当月归档（件）"
           :value="monthlyArchivesText"
-          tone="seal"
-          compact
+          tone="pine"
+          :icon="Calendar"
           :hint="statsError ? '统计加载失败' : ''"
         />
       </div>
@@ -1463,7 +1464,7 @@ onBeforeUnmount(stopPolling)
   max-width: 130px;
   padding: 2px 8px;
   overflow: hidden;
-  border: 1px solid rgba(171, 50, 39, 0.4);
+  border: 1px solid rgba(37, 99, 235, 0.4);
   border-radius: var(--nc-radius-xs);
   background-color: var(--nc-seal-wash);
   font-size: var(--nc-text-xs);

@@ -158,6 +158,13 @@ export function isIdCard(value: string | null | undefined): boolean {
   return /^\d{17}[\dXx]$/.test((value ?? '').trim())
 }
 
+/** 身份证脱敏显示：保留前 6 位与后 4 位。 */
+export function maskIdCard(value: string | null | undefined): string {
+  const text = (value ?? '').trim()
+  if (text.length < 10) return text || '—'
+  return `${text.slice(0, 6)}****${text.slice(-4)}`
+}
+
 export function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')

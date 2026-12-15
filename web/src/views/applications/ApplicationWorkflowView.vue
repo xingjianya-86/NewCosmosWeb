@@ -561,7 +561,6 @@ onMounted(() => {
     <NcPageHeader
       title="业务申请工作流"
       description="查看各阶段业务状态，办理与档案制作"
-      kicker="救助业务 / 业务申请"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="router.push('/social-assistance')">返回工作台</el-button>
@@ -824,7 +823,7 @@ onMounted(() => {
   min-width: 0;
   padding: 9px 12px;
   border: 1px solid var(--nc-line);
-  border-radius: 1px;
+  border-radius: var(--nc-radius-xs);
   background-color: var(--nc-paper-2);
   color: var(--nc-ink-2);
   font-size: var(--nc-text-sm);
@@ -889,8 +888,8 @@ onMounted(() => {
 .workflow-summary-error {
   padding: 8px 16px;
   border-bottom: 1px solid var(--nc-line);
-  background-color: var(--nc-seal-wash);
-  color: var(--nc-seal-dark);
+  background-color: var(--nc-danger-soft);
+  color: var(--nc-danger-dark);
   font-size: var(--nc-text-sm);
 }
 
@@ -989,7 +988,7 @@ onMounted(() => {
   padding: 13px 14px;
   border: 1px solid var(--nc-line);
   background-color: #fff;
-  box-shadow: 0 1px 4px rgba(23, 19, 16, 0.06);
+  box-shadow: 0 1px 4px rgba(17, 24, 39, 0.06);
 }
 
 .workflow-card.is-alt {
@@ -1037,19 +1036,19 @@ onMounted(() => {
 }
 
 .workflow-status.tone-warning {
-  border-color: rgba(150, 104, 28, 0.22);
+  border-color: rgba(245, 158, 11, 0.22);
   background-color: var(--nc-amber-soft);
   color: var(--nc-amber-dark);
 }
 
 .workflow-status.tone-danger {
-  border-color: rgba(171, 50, 39, 0.28);
-  background-color: var(--nc-seal-soft);
-  color: var(--nc-seal);
+  border-color: rgba(220, 38, 38, 0.28);
+  background-color: var(--nc-danger-soft);
+  color: var(--nc-danger-dark);
 }
 
 .workflow-status.tone-success {
-  border-color: rgba(46, 71, 56, 0.2);
+  border-color: rgba(16, 185, 129, 0.2);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine);
 }
@@ -1067,7 +1066,7 @@ onMounted(() => {
 }
 
 .workflow-chip--warn {
-  border-color: rgba(150, 104, 28, 0.24);
+  border-color: rgba(245, 158, 11, 0.24);
   background-color: var(--nc-amber-soft);
   color: var(--nc-amber-dark);
 }

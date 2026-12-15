@@ -185,13 +185,14 @@ async function handleSupporterDiseaseCodeChange(supporter: SupporterRow): Promis
 }
 
 /**
- * 申请表家庭人口（含户主，年赡养费乘数）：
- * 优先使用表单上已有的 familySize；否则按共同生活成员数计算，无户主行时 +1。
- * 后端 form.members 已排除赡养行，户主 + 共同生活成员都在其中。
+ * 计赡养费人口（年赡养费乘数，独立于申请表家庭人口）：
+ * 默认取后端返回的 alimonyFamilySize（为空回退申请表家庭人口），可按依法应赡养人口人工修改。
+ * 共同生活成员可能是赡养人无赡养义务的同辈亲属，因此成员增减不会自动改写本值。
+ * 旧响应缺字段时按共同生活成员数兜底（含户主）。
  */
-const householdFamilySize = computed(() => {
-  const declared = (props.form as ApplicationFormModel & { familySize?: number | null }).familySize
-  if (typeof declared === 'number' && Number.isFinite(declared) && declared > 0) {
+const alimonyFamilySizeValue = computed(() => {
+  const declared = Number(props.form.alimonyFamilySize)
+  if (Number.isFinite(declared) && declared > 0) {
     return Math.trunc(declared)
   }
 
@@ -201,17 +202,23 @@ const householdFamilySize = computed(() => {
   return hasHouseholdHead ? list.length : list.length + 1
 })
 
+/** 修改计赡养费人口：正整数，最小 1；清空/非法值回退 1。 */
+function handleAlimonyFamilySizeChange(value: number | null | undefined): void {
+  const next = Number(value)
+  props.form.alimonyFamilySize = Number.isFinite(next) && next > 0 ? Math.trunc(next) : 1
+}
+
 /** 月数缺省 12（旧版默认口径）。 */
 function supportMonthsOf(supporter: SupporterRow): number {
   const value = Number(supporter.supportMonths)
   return Number.isFinite(value) && value > 0 ? Math.trunc(value) : 12
 }
 
-/** 年赡养费只读派生：round(月费 × 月数 × 申请表家庭人口, 2)，与 legacy Supporter 同口径。 */
+/** 年赡养费只读派生：round(月费 × 月数 × 计赡养费人口, 2)，与 Core Supporter 同口径。 */
 function annualSupportFeeOf(supporter: SupporterRow): number {
   const monthly = Number(supporter.monthlySupportFee ?? 0)
   if (!Number.isFinite(monthly) || monthly <= 0) return 0
-  return Math.round(monthly * supportMonthsOf(supporter) * householdFamilySize.value * 100) / 100
+  return Math.round(monthly * supportMonthsOf(supporter) * alimonyFamilySizeValue.value * 100) / 100
 }
 
 /** 记录关闭赡养能力前的月费，重新打开时恢复（不覆盖用户重填值）。 */
@@ -680,9 +687,9 @@ async function removeSupporter(supporter: SupporterRow): Promise<void> {
   if (index >= 0) supporters.value.splice(index, 1)
 }
 
-/** 月费/月数/家庭人口任一变化都重算年费；外部换表单（加载/分类回填）也走同一入口。 */
+/** 月费/月数/计赡养费人口任一变化都重算年费；外部换表单（加载/分类回填）也走同一入口。 */
 watch(
-  [supporters, householdFamilySize],
+  [supporters, () => props.form.alimonyFamilySize],
   () => {
     for (const supporter of supporters.value) syncSupporterFees(supporter)
   },
@@ -1710,8 +1717,16 @@ onMounted(() => {
               </label>
 
               <label class="field">
-                <span class="field__label">家庭人口（申请表）</span>
-                <el-input :model-value="String(householdFamilySize)" readonly />
+                <span class="field__label">计赡养费人口</span>
+                <el-input-number
+                  :model-value="alimonyFamilySizeValue"
+                  :min="1"
+                  :precision="0"
+                  :controls="false"
+                  placeholder="1"
+                  :disabled="isReadonly"
+                  @update:model-value="handleAlimonyFamilySizeChange($event)"
+                />
               </label>
 
               <label class="field">
@@ -1731,6 +1746,9 @@ onMounted(() => {
                 />
               </label>
             </div>
+            <p class="field-note">
+              计赡养费人口默认取申请表家庭人口，可按依法应赡养人口修改；仅用于年赡养费计算（月赡养费 × 月数 × 本值），不改变申请表家庭人口与人均收入。
+            </p>
             <p v-if="!supporter.isSupportAbility" class="support-note">
               无赡养能力：月费已清零，不计入赡养收入；重新打开能力开关会恢复关闭前的月费。
             </p>
@@ -1820,13 +1838,13 @@ onMounted(() => {
 }
 
 .badge--head {
-  border-color: rgba(171, 50, 39, 0.32);
+  border-color: rgba(37, 99, 235, 0.32);
   background-color: var(--nc-seal-soft);
   color: var(--nc-seal-dark);
 }
 
 .badge--warn {
-  border-color: rgba(150, 104, 28, 0.3);
+  border-color: rgba(245, 158, 11, 0.3);
   background-color: var(--nc-amber-soft);
   color: var(--nc-amber-dark);
 }
@@ -1887,7 +1905,7 @@ onMounted(() => {
 }
 
 .field--error :deep(.el-input__wrapper) {
-  box-shadow: 0 0 0 1px var(--nc-seal) inset;
+  box-shadow: 0 0 0 1px var(--nc-danger) inset;
 }
 
 .field--switch {
@@ -1924,7 +1942,7 @@ onMounted(() => {
 
 .field-error {
   margin-top: 9px;
-  color: var(--nc-seal);
+  color: var(--nc-danger);
   font-size: var(--nc-text-xs);
   line-height: 1.5;
 }

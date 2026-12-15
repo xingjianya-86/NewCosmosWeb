@@ -359,7 +359,6 @@ onBeforeUnmount(() => {
     <NcPageHeader
       title="网络接入"
       description="ZeroTier 异地组网 · 私有化/公共服务器可选"
-      kicker="系统 · 网络"
     >
       <template #actions>
         <el-button

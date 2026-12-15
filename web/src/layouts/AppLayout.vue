@@ -211,7 +211,11 @@ function isActive(item: NavItem): boolean {
 
 function navigate(path: string): void {
   drawerVisible.value = false
-  if (route.path !== path) void router.push(path)
+  if (route.path === path) return
+  void router.push(path).catch((error: unknown) => {
+    console.error('[nav] 页面跳转失败', error)
+    ElMessage.error('页面加载失败，请刷新页面后重试')
+  })
 }
 
 function goSettings(): void {
@@ -282,9 +286,8 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="layout">
-    <!-- ── 顶部报头：朱砂竖条 + 宋体标题 + DM Mono kicker + 底部双线 ── -->
+    <!-- ── 顶部栏：白底 + 品牌 + 账号，底部发丝线 ── -->
     <header class="topbar">
-      <div class="topbar-seal" aria-hidden="true" />
       <div class="topbar-main">
         <div class="topbar-bar">
           <button
@@ -330,14 +333,12 @@ onBeforeUnmount(() => {
             </button>
           </div>
         </div>
-        <div class="topbar-ink" aria-hidden="true" />
-        <div class="topbar-gap" aria-hidden="true" />
         <div class="topbar-hairline" aria-hidden="true" />
       </div>
     </header>
 
     <div class="body">
-      <!-- ── 200px 墨黑侧栏 ── -->
+      <!-- ── 216px 白色侧栏 ── -->
       <aside class="sidebar" aria-label="主导航">
         <nav class="sidebar-inner">
           <template v-for="group in navGroups" :key="group.title">
@@ -513,8 +514,8 @@ onBeforeUnmount(() => {
 .topbar {
   display: grid;
   flex: none;
-  grid-template-columns: 6px minmax(0, 1fr);
-  height: 76px;
+  grid-template-columns: minmax(0, 1fr);
+  height: 64px;
 }
 
 .topbar-seal {
@@ -523,9 +524,9 @@ onBeforeUnmount(() => {
 
 .topbar-main {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) 3px 4px 1px;
+  grid-template-rows: minmax(0, 1fr) 1px;
   min-width: 0;
-  background-color: var(--nc-paper);
+  background-color: var(--nc-paper-2);
 }
 
 .topbar-bar {
@@ -534,8 +535,8 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 20px;
   min-width: 0;
-  padding: 12px 20px;
-  background-color: #f8f3e9;
+  padding: 10px 20px;
+  background-color: var(--nc-paper-2);
 }
 
 .brand {
@@ -548,8 +549,8 @@ onBeforeUnmount(() => {
 .brand-logo {
   display: block;
   flex: none;
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   object-fit: cover;
 }
 
@@ -563,16 +564,16 @@ onBeforeUnmount(() => {
 .brand-kicker {
   color: var(--nc-seal);
   font-family: var(--nc-font-mono);
-  font-size: 13px;
+  font-size: 10px;
   line-height: 1.2;
-  letter-spacing: 3.6px;
+  letter-spacing: 2.6px;
 }
 
 .brand-title {
   overflow: hidden;
   color: var(--nc-ink);
-  font-family: var(--nc-font-serif);
-  font-size: 21px;
+  font-family: var(--nc-font-sans);
+  font-size: 19px;
   font-weight: 700;
   line-height: 1.3;
   letter-spacing: 0.01em;
@@ -590,9 +591,9 @@ onBeforeUnmount(() => {
 .topbar-date {
   display: flex;
   align-items: center;
-  gap: 8px;
-  color: var(--nc-ink-2);
-  font-size: 18px;
+  gap: 6px;
+  color: var(--nc-muted);
+  font-size: 14px;
   white-space: nowrap;
 }
 
@@ -600,10 +601,11 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: 260px;
+  max-width: 240px;
   padding: 5px 10px;
-  border: 1px solid var(--nc-line-strong);
-  background-color: #f2ece1;
+  border: 0;
+  border-radius: var(--nc-radius-sm);
+  background-color: var(--nc-paper-3);
   color: var(--nc-ink);
 }
 
@@ -614,8 +616,8 @@ onBeforeUnmount(() => {
 
 .user-badge-name {
   overflow: hidden;
-  font-size: 18px;
-  font-weight: 700;
+  font-size: 15px;
+  font-weight: 600;
   line-height: 1.4;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -631,20 +633,17 @@ onBeforeUnmount(() => {
   border: 0;
   background: transparent;
   color: var(--nc-ink-2);
+  border-radius: var(--nc-radius-sm);
   cursor: pointer;
   transition: background-color var(--nc-transition);
 }
 
 .icon-button:hover {
-  background-color: #f2ece1;
-}
-
-.topbar-ink {
-  background-color: var(--nc-ink);
+  background-color: var(--nc-paper-3);
 }
 
 .topbar-hairline {
-  background-color: var(--nc-line-strong);
+  background-color: var(--nc-line);
 }
 
 .menu-toggle {
@@ -669,9 +668,10 @@ onBeforeUnmount(() => {
 
 .sidebar {
   flex: none;
-  width: 200px;
+  width: 216px;
   overflow-y: auto;
-  background-color: var(--nc-ink);
+  background-color: var(--nc-paper-2);
+  border-right: 1px solid var(--nc-line);
   scrollbar-width: thin;
 }
 
@@ -683,13 +683,13 @@ onBeforeUnmount(() => {
 }
 
 .nav-group-title {
-  margin: 14px 0 4px 16px;
-  color: #8b7f6c;
-  font-family: var(--nc-font-mono);
-  font-size: 13px;
-  font-weight: 700;
+  margin: 16px 0 4px 12px;
+  color: var(--nc-muted);
+  font-family: var(--nc-font-sans);
+  font-size: 12px;
+  font-weight: 600;
   line-height: 1.5;
-  letter-spacing: 2px;
+  letter-spacing: 0.06em;
 }
 
 .nav-item {
@@ -697,13 +697,15 @@ onBeforeUnmount(() => {
   flex: none;
   align-items: center;
   gap: 12px;
-  width: 100%;
-  height: 44px;
-  padding: 0 16px;
+  width: calc(100% - 8px);
+  height: 42px;
+  margin: 1px 4px;
+  padding: 0 12px;
   border: 0;
+  border-radius: var(--nc-radius-sm);
   background: transparent;
-  color: #a89a85;
-  font-size: 15px;
+  color: var(--nc-ink-2);
+  font-size: 14px;
   line-height: 1.4;
   text-align: left;
   cursor: pointer;
@@ -718,34 +720,34 @@ onBeforeUnmount(() => {
 }
 
 .nav-item:hover {
-  background-color: #2b241e;
-  color: var(--nc-paper-2);
+  background-color: var(--nc-paper-3);
+  color: var(--nc-ink);
 }
 
 .nav-item.is-active {
-  background-color: var(--nc-seal);
-  color: #ffffff;
+  background-color: var(--nc-seal-soft);
+  color: var(--nc-seal-dark);
+  font-weight: 600;
 }
 
 .nav-item--home {
-  color: #ffffff;
-  font-size: 16px;
+  font-size: 14px;
 }
 
 .nav-item--logout {
-  color: var(--nc-seal-dark);
+  color: var(--nc-danger);
 }
 
 .nav-item--logout:hover {
-  background-color: #2b241e;
-  color: var(--nc-seal-light);
+  background-color: var(--nc-danger-soft);
+  color: var(--nc-danger-dark);
 }
 
 .nav-divider {
   flex: none;
   height: 1px;
   margin: 12px 8px;
-  background-color: #2b241e;
+  background-color: var(--nc-line);
 }
 
 .workspace {
@@ -753,7 +755,7 @@ onBeforeUnmount(() => {
   flex: 1;
   flex-direction: column;
   min-width: 0;
-  background-color: #faf7f1;
+  background-color: var(--nc-paper);
 }
 
 .content {
@@ -768,12 +770,13 @@ onBeforeUnmount(() => {
   flex: none;
   align-items: center;
   gap: 20px;
-  height: 44px;
-  padding: 8px 20px;
+  height: 40px;
+  padding: 6px 20px;
   overflow: hidden;
-  background-color: #f2ece1;
+  border-top: 1px solid var(--nc-line);
+  background-color: var(--nc-paper-2);
   color: var(--nc-ink-2);
-  font-size: 15px;
+  font-size: 13px;
   white-space: nowrap;
 }
 
@@ -802,7 +805,7 @@ onBeforeUnmount(() => {
   flex: none;
   width: 1px;
   height: 12px;
-  background-color: var(--nc-paper-4);
+  background-color: var(--nc-line);
 }
 
 .statusbar-copy {
@@ -817,7 +820,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   padding: 0;
-  background-color: var(--nc-ink);
+  background-color: var(--nc-paper-2);
 }
 
 .drawer {
@@ -833,7 +836,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 12px;
   padding: 18px 16px 14px;
-  border-bottom: 1px solid #2b241e;
+  border-bottom: 1px solid var(--nc-line);
 }
 
 .drawer-logo {
@@ -853,14 +856,14 @@ onBeforeUnmount(() => {
 .drawer-kicker {
   color: var(--nc-seal-light);
   font-family: var(--nc-font-mono);
-  font-size: 11px;
-  letter-spacing: 3px;
+  font-size: 10px;
+  letter-spacing: 2.6px;
 }
 
 .drawer-brand strong {
   overflow: hidden;
-  color: #f8f3e9;
-  font-family: var(--nc-font-serif);
+  color: var(--nc-ink);
+  font-family: var(--nc-font-sans);
   font-size: 15px;
   font-weight: 700;
   text-overflow: ellipsis;
@@ -873,8 +876,8 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   padding: 12px 16px;
-  border-bottom: 1px solid #2b241e;
-  color: #f8f3e9;
+  border-bottom: 1px solid var(--nc-line);
+  color: var(--nc-ink);
   font-size: 14px;
 }
 
@@ -891,7 +894,7 @@ onBeforeUnmount(() => {
 
 .drawer-user small {
   margin-left: auto;
-  color: #8b7f6c;
+  color: var(--nc-muted);
   font-size: 11px;
   white-space: nowrap;
 }
@@ -976,7 +979,7 @@ onBeforeUnmount(() => {
     z-index: 30;
     display: flex;
     padding-bottom: env(safe-area-inset-bottom);
-    background-color: rgba(248, 243, 233, 0.97);
+    background-color: rgba(255, 255, 255, 0.97);
     border-top: 1px solid var(--nc-line);
     backdrop-filter: blur(6px);
   }
@@ -991,6 +994,7 @@ onBeforeUnmount(() => {
     min-height: 52px;
     padding: 8px 0 7px;
     border: none;
+    border-radius: 14px;
     background: none;
     color: var(--nc-muted);
     font-size: var(--nc-text-xs);
@@ -998,9 +1002,30 @@ onBeforeUnmount(() => {
   }
 
   .tab-item.is-active {
-    color: var(--nc-seal);
-    box-shadow: inset 0 2px 0 var(--nc-seal);
+    margin: 5px 4px;
+    background-color: var(--nc-seal-soft);
+    color: var(--nc-seal-dark);
     font-weight: 600;
+  }
+}
+
+@media (max-width: 480px) {
+  .brand-logo,
+  .brand-kicker {
+    display: none;
+  }
+
+  .brand-title {
+    font-size: 15px;
+  }
+
+  .topbar-actions {
+    gap: 4px;
+  }
+
+  /* 北斗入口在窄屏收进「更多」抽屉，顶栏只保留账号与设置 */
+  .topbar-actions .icon-button:first-of-type {
+    display: none;
   }
 }
 

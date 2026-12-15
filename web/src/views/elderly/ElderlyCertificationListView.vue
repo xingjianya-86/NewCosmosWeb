@@ -482,7 +482,6 @@ onBeforeUnmount(() => {
     <NcPageHeader
       title="年度身份认证"
       description="高龄津贴领取资格年度认证 · 生成应认证名单 · 导入核查结果 · 停发预览"
-      kicker="高龄津贴 · 年度认证"
     >
       <template #actions>
         <el-button :icon="Refresh" :loading="listLoading || statsLoading" @click="loadAll()">

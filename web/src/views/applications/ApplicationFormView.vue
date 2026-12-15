@@ -1670,10 +1670,10 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 18px 20px;
-  background-color: var(--nc-seal);
-  box-shadow: 0 4px 8px rgba(127, 35, 27, 0.3);
-  color: #fff;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--nc-line);
+  background-color: var(--nc-paper-2);
+  color: var(--nc-ink);
 }
 
 .form-hero__main {
@@ -1697,21 +1697,27 @@ onMounted(() => {
   width: 36px;
   height: 36px;
   margin: 0;
-  border-color: rgba(255, 255, 255, 0.5);
-  background-color: rgba(255, 255, 255, 0.1);
-  color: #fff;
+  border-color: var(--nc-line);
+  background-color: transparent;
+  color: var(--nc-ink-2);
 }
 
 .form-hero :deep(.hero-back.el-button:hover) {
-  border-color: #fff;
-  background-color: #fff;
+  border-color: var(--nc-line-strong);
+  background-color: var(--nc-paper-3);
   color: var(--nc-seal);
 }
 
 .hero-icon {
+  display: grid;
   flex: none;
-  color: #fff;
-}
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background-color: var(--nc-seal-soft);
+  color: var(--nc-seal);
+} 
 
 .hero-text {
   min-width: 0;
@@ -1719,26 +1725,25 @@ onMounted(() => {
 
 .hero-title {
   margin: 0;
-  color: #fff;
-  font-family: var(--nc-font-serif);
+  color: var(--nc-ink);
+  font-family: var(--nc-font-sans);
   font-size: 20px;
   font-weight: 700;
   line-height: 1.35;
-  letter-spacing: 0.04em;
+  letter-spacing: 0;
 }
 
 .hero-subtitle {
   margin: 2px 0 0;
-  color: var(--nc-seal-soft);
-  font-size: 14px;
+  color: var(--nc-muted);
+  font-size: 13px;
   line-height: 1.5;
-  opacity: 0.9;
 }
 
 .hero-no {
   padding-right: 8px;
-  border-right: 1px solid rgba(255, 255, 255, 0.35);
-  color: rgba(255, 255, 255, 0.78);
+  border-right: 1px solid var(--nc-line);
+  color: var(--nc-muted);
   font-family: var(--nc-font-mono);
   font-size: 12px;
   line-height: 1.5;
@@ -1748,10 +1753,10 @@ onMounted(() => {
 .hero-chip {
   flex: none;
   padding: 5px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  border-radius: 2px;
-  background-color: rgba(255, 255, 255, 0.12);
-  color: #fff;
+  border: 0;
+  border-radius: 999px;
+  background-color: var(--nc-paper-3);
+  color: var(--nc-ink-2);
   font-size: 12px;
   font-weight: 600;
   line-height: 1.5;
@@ -1759,17 +1764,15 @@ onMounted(() => {
 }
 
 .hero-chip--mode {
-  border-color: #fff;
-  background-color: #fff;
-  color: var(--nc-seal);
+  background-color: var(--nc-seal-soft);
+  color: var(--nc-seal-dark);
   font-weight: 700;
 }
 
 /* 异地协助标记（如「户籍迁出」）：与列表页 tone-amber 同色系 */
 .hero-chip--marker {
-  border-color: #f0d9a8;
-  background-color: #fdf3dd;
-  color: #8a5a00;
+  background-color: var(--nc-amber-soft);
+  color: var(--nc-amber-dark);
   font-weight: 700;
 }
 
@@ -1777,14 +1780,14 @@ onMounted(() => {
   width: 32px;
   height: 32px;
   margin: 0;
-  border-color: rgba(255, 255, 255, 0.35);
+  border-color: var(--nc-line);
   background-color: transparent;
-  color: #fff;
+  color: var(--nc-ink-2);
 }
 
 .form-hero :deep(.hero-action.el-button:hover) {
-  border-color: #fff;
-  background-color: #fff;
+  border-color: var(--nc-line-strong);
+  background-color: var(--nc-paper-3);
   color: var(--nc-seal);
 }
 
@@ -1808,7 +1811,7 @@ onMounted(() => {
   gap: 12px;
   margin-top: 10px;
   padding-top: 10px;
-  border-top: 1px dashed rgba(23, 19, 16, 0.16);
+  border-top: 1px dashed rgba(17, 24, 39, 0.16);
 }
 
 .review-actions :deep(.review-reason) {
@@ -1828,7 +1831,7 @@ onMounted(() => {
   padding: 12px 20px;
   border-bottom: 1px solid var(--nc-line-faint);
   background-color: #fff;
-  box-shadow: 0 1px 3px rgba(23, 19, 16, 0.03);
+  box-shadow: 0 1px 3px rgba(17, 24, 39, 0.03);
 }
 
 .step-scroll {
@@ -1854,7 +1857,7 @@ onMounted(() => {
   margin: 0;
   padding: 10px 16px;
   border: 1px solid var(--nc-line);
-  border-radius: 2px;
+  border-radius: var(--nc-radius-md);
   background-color: #fff;
   color: var(--nc-muted-2);
   font-family: inherit;
@@ -1878,9 +1881,9 @@ onMounted(() => {
 
 .step-card.is-active {
   border-color: var(--nc-seal);
-  background-color: var(--nc-seal);
-  color: #fff;
-  box-shadow: 0 2px 6px rgba(127, 35, 27, 0.25);
+  background-color: var(--nc-seal-soft);
+  color: var(--nc-seal-dark);
+  font-weight: 700;
 }
 
 .step-card.is-locked {
@@ -1965,7 +1968,7 @@ onMounted(() => {
   gap: 12px;
   padding: 12px 20px;
   background-color: #fff;
-  box-shadow: 0 -2px 4px rgba(23, 19, 16, 0.1);
+  box-shadow: 0 -2px 4px rgba(17, 24, 39, 0.1);
 }
 
 .form-actions__cell {
@@ -2001,7 +2004,7 @@ onMounted(() => {
 }
 
 .form-actions :deep(.action-abandon) {
-  border-color: rgba(127, 35, 27, 0.45);
+  border-color: rgba(220, 38, 38, 0.45);
   color: var(--nc-seal-dark);
 }
 

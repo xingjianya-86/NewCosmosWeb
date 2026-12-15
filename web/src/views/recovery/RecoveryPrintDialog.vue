@@ -471,7 +471,7 @@ function statusLabel(status: string): string {
 }
 
 .form-hint.is-error {
-  color: var(--nc-seal);
+  color: var(--nc-danger);
 }
 
 .print-options {
@@ -512,11 +512,11 @@ function statusLabel(status: string): string {
 }
 
 .print-result--error {
-  border-color: rgba(171, 50, 39, 0.35);
+  border-color: rgba(220, 38, 38, 0.35);
 }
 
 .print-result--success {
-  border-color: rgba(46, 71, 56, 0.3);
+  border-color: rgba(16, 185, 129, 0.3);
   background: var(--nc-pine-soft);
 }
 

@@ -450,7 +450,6 @@ onMounted(() => {
     <NcPageHeader
       :title="pageTitle"
       description="核对名册 · 数据导出"
-      kicker="救助业务 / 经济状况核对"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="router.push('/asset-verification')">

@@ -231,8 +231,8 @@ const moduleGroups: ModuleGroup[] = [
         subtitle: '认定审核确认 · 动态管理',
         description: '覆盖救助申请、保障对象动态管理、临时救助、月报表与渐退期管理',
         icon: Coin,
-        iconBg: '#EBF5FF',
-        iconColor: '#ab3227',
+        iconBg: '#EFF6FF',
+        iconColor: '#2563EB',
         buttonText: '进入模块',
         to: '/social-assistance',
       },
@@ -242,7 +242,7 @@ const moduleGroups: ModuleGroup[] = [
         description: '覆盖高龄津贴申请登记、停发办理、类别复核与月度报表',
         icon: UserFilled,
         iconBg: '#F5F3FF',
-        iconColor: '#5a4a72',
+        iconColor: '#7C3AED',
         buttonText: '进入模块',
         to: '/elderly',
       },
@@ -252,7 +252,7 @@ const moduleGroups: ModuleGroup[] = [
         description: '覆盖快速核对、报告上传月度审核与核对月报表',
         icon: Search,
         iconBg: '#FFFBEB',
-        iconColor: '#96681c',
+        iconColor: '#D97706',
         buttonText: '进入模块',
         to: '/asset-verification',
       },
@@ -262,7 +262,7 @@ const moduleGroups: ModuleGroup[] = [
         description: '现存低收入人口历史档案查询',
         icon: FolderOpened,
         iconBg: '#ECFDF5',
-        iconColor: '#2e4738',
+        iconColor: '#059669',
         buttonText: '进入模块',
         to: '/archives/query',
       },
@@ -271,7 +271,7 @@ const moduleGroups: ModuleGroup[] = [
         subtitle: '死亡申报 · 身份聚合 · 文书出具',
         description: '覆盖村内死亡申报、在库身份聚合、数据提醒与情况说明出具',
         icon: Warning,
-        iconBg: '#F1F0FB',
+        iconBg: '#F5F3FF',
         iconColor: '#6D28D9',
         buttonText: '进入模块',
         to: '/archives/death-statements',
@@ -281,8 +281,8 @@ const moduleGroups: ModuleGroup[] = [
         subtitle: '停止人员追缴 · 手工录入',
         description: '覆盖低保、刚性支出、临时救助与高龄停止人员的追缴办理与台账',
         icon: Money,
-        iconBg: '#FFF3E0',
-        iconColor: '#7a5315',
+        iconBg: '#FFF7ED',
+        iconColor: '#D97706',
         buttonText: '进入模块',
         to: '/recovery',
       },
@@ -293,7 +293,7 @@ const moduleGroups: ModuleGroup[] = [
           '跨低收入/高龄/临时救助检索人员已传照片数，勾选后连续采集证件照并可推送打印',
         icon: Camera,
         iconBg: '#ECFDF5',
-        iconColor: '#2e4738',
+        iconColor: '#059669',
         buttonText: '进入模块',
         to: '/photo-backfill',
       },
@@ -307,8 +307,8 @@ const moduleGroups: ModuleGroup[] = [
         subtitle: '备份恢复 · 数据导入导出',
         description: '数据库管理、数据字典、标准配置、数据导入与区域数据维护',
         icon: DataBoard,
-        iconBg: '#F8FAFC',
-        iconColor: '#6d6354',
+        iconBg: '#F0F9FF',
+        iconColor: '#0284C7',
         buttonText: '进入模块',
         to: '/system/data-center',
       },
@@ -318,7 +318,7 @@ const moduleGroups: ModuleGroup[] = [
         description: '系统用户、角色权限与账号状态维护',
         icon: User,
         iconBg: '#FDF2F8',
-        iconColor: '#7f231b',
+        iconColor: '#DB2777',
         buttonText: '进入模块',
         to: '/system/users',
       },
@@ -328,7 +328,7 @@ const moduleGroups: ModuleGroup[] = [
         description: '维护经办机构、上下级关系、机构类别/类型、所在地区与特困供养属性',
         icon: OfficeBuilding,
         iconBg: '#F0F9FF',
-        iconColor: '#6d6354',
+        iconColor: '#0284C7',
         buttonText: '进入模块',
         to: '/system/organizations',
       },
@@ -338,7 +338,7 @@ const moduleGroups: ModuleGroup[] = [
         description: '值班表轮转生成、请假/串班/代班调整、节假日维护与政务值班表导出',
         icon: Calendar,
         iconBg: '#ECFDF5',
-        iconColor: '#2e4738',
+        iconColor: '#059669',
         buttonText: '进入模块',
         to: '/duty',
       },
@@ -349,7 +349,7 @@ const moduleGroups: ModuleGroup[] = [
           '跨域按人检索低保/临时救助/普惠高龄/资产核查/动态管理档案，支持留痕原样补打与按月批量打印',
         icon: Printer,
         iconBg: '#F0F9FF',
-        iconColor: '#6d6354',
+        iconColor: '#0284C7',
         buttonText: '进入模块',
         to: '/reprint',
       },
@@ -378,8 +378,8 @@ const moduleGroups: ModuleGroup[] = [
         subtitle: '软件更新 · 通告',
         description: '用于软件更新以及通告',
         icon: Link,
-        iconBg: '#EBF5FF',
-        iconColor: '#ab3227',
+        iconBg: '#EFF6FF',
+        iconColor: '#2563EB',
         buttonText: '访问网站',
         href: 'https://sua17.cn',
       },
@@ -389,7 +389,7 @@ const moduleGroups: ModuleGroup[] = [
         description: '访问黑龙江省民政厅网上办事大厅',
         icon: Link,
         iconBg: '#ECFDF5',
-        iconColor: '#2e4738',
+        iconColor: '#059669',
         buttonText: '访问网站',
         href: 'https://zwfw.mzt.hlj.gov.cn/casserver/login',
       },
@@ -432,7 +432,7 @@ function openWarning(banner: WarningBanner): void {
         <!-- 数据概览 -->
         <section class="stats-section" aria-label="数据概览">
           <div class="section-heading">
-            <h2 class="section-title"><span class="seal-dash" aria-hidden="true" />数据概览</h2>
+            <h2 class="section-title">数据概览</h2>
             <el-button
               class="stats-refresh"
               size="small"
@@ -478,7 +478,7 @@ function openWarning(banner: WarningBanner): void {
             :aria-label="group.title"
           >
             <h2 class="section-title section-title--group">
-              <span class="seal-dash" aria-hidden="true" />{{ group.title }}
+              {{ group.title }}
             </h2>
             <div class="card-grid">
               <article v-for="card in group.cards" :key="card.title" class="module-card">
@@ -540,7 +540,7 @@ function openWarning(banner: WarningBanner): void {
   margin: 5px 10px;
   padding: 10px 16px;
   border: 0;
-  background-color: #f3e6cf;
+  background-color: var(--nc-amber-soft);
   color: #7a5315;
   font-size: 18px;
   line-height: 1.5;
@@ -580,11 +580,11 @@ function openWarning(banner: WarningBanner): void {
   gap: 10px;
   margin: 0 0 8px;
   color: var(--nc-ink);
-  font-family: var(--nc-font-serif);
-  font-size: 19px;
+  font-family: var(--nc-font-sans);
+  font-size: 18px;
   font-weight: 700;
   line-height: 1.4;
-  letter-spacing: 0.02em;
+  letter-spacing: 0;
 }
 
 .section-title--group {
@@ -633,10 +633,9 @@ function openWarning(banner: WarningBanner): void {
   gap: 10px;
   margin: -16px 0 12px;
   padding: 8px 12px;
-  border: 1px solid rgba(171, 50, 39, 0.35);
-  border-left: 3px solid var(--nc-seal);
-  background-color: var(--nc-seal-wash);
-  color: var(--nc-seal-dark);
+  border: 1px solid rgba(220, 38, 38, 0.24);
+  background-color: var(--nc-danger-soft);
+  color: var(--nc-danger-dark);
   font-size: 13px;
   line-height: 1.5;
 }
@@ -661,39 +660,61 @@ function openWarning(banner: WarningBanner): void {
 }
 
 .stat-card {
+  --stat-tone: var(--nc-seal);
+  --stat-soft: var(--nc-seal-soft);
+
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
-  padding: 20px;
-  border-radius: 2px;
-  color: #ffffff;
+  padding: 18px;
+  border: 1px solid var(--nc-line);
+  border-radius: var(--nc-radius-md);
+  background-color: var(--nc-paper-2);
+  color: var(--nc-ink);
+  box-shadow: var(--nc-shadow-xs);
 }
 
 .stat-card--blue {
-  background: linear-gradient(135deg, #ab3227 0%, #7f231b 100%);
+  --stat-tone: var(--nc-seal);
+  --stat-soft: var(--nc-seal-soft);
 }
 
 .stat-card--green {
-  background: linear-gradient(135deg, #2e4738 0%, #22352a 100%);
+  --stat-tone: var(--nc-pine-dark);
+  --stat-soft: var(--nc-pine-soft);
 }
 
 .stat-card--orange {
-  background: linear-gradient(135deg, #96681c 0%, #7a5315 100%);
+  --stat-tone: var(--nc-amber-dark);
+  --stat-soft: var(--nc-amber-soft);
 }
 
 .stat-card--purple {
-  background: linear-gradient(135deg, #4c4237 0%, #322b24 100%);
+  --stat-tone: var(--nc-violet);
+  --stat-soft: var(--nc-violet-soft);
 }
 
 .stat-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
-  font-size: 18px;
+  color: var(--nc-ink-2);
+  font-size: 15px;
   line-height: 1.4;
-  opacity: 0.9;
+}
+
+.stat-head .el-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background-color: var(--stat-soft);
+  color: var(--stat-tone);
+  font-size: 17px;
 }
 
 .stat-head span {
@@ -702,16 +723,17 @@ function openWarning(banner: WarningBanner): void {
 }
 
 .stat-value {
-  font-size: 38px;
+  font-size: 32px;
   font-weight: 700;
   line-height: 1.15;
-  letter-spacing: 0.01em;
+  letter-spacing: 0;
+  color: var(--nc-ink);
 }
 
 .stat-caption {
-  font-size: 16px;
+  font-size: 13px;
   line-height: 1.5;
-  opacity: 0.8;
+  color: var(--nc-muted);
 }
 
 /* ── 模块卡片 ─────────────────────────────────────────────────── */
@@ -733,9 +755,9 @@ function openWarning(banner: WarningBanner): void {
   min-width: 0;
   padding: 20px;
   border: 1px solid var(--nc-line);
-  border-radius: 2px;
-  background-color: #f8f3e9;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  border-radius: var(--nc-radius-md);
+  background-color: var(--nc-paper-2);
+  box-shadow: var(--nc-shadow-xs);
   transition:
     border-color var(--nc-transition),
     box-shadow var(--nc-transition),
@@ -744,7 +766,7 @@ function openWarning(banner: WarningBanner): void {
 
 .module-card:hover {
   border-color: var(--nc-line-strong);
-  box-shadow: 0 6px 16px rgba(23, 19, 16, 0.12);
+  box-shadow: var(--nc-shadow);
   transform: translateY(-1px);
 }
 
@@ -802,7 +824,7 @@ function openWarning(banner: WarningBanner): void {
   height: 44px;
   margin-top: auto;
   border: 0;
-  border-radius: 2px;
+  border-radius: var(--nc-radius-sm);
   background-color: var(--nc-seal);
   color: #ffffff;
   font-size: 14px;
@@ -877,20 +899,33 @@ function openWarning(banner: WarningBanner): void {
     grid-template-columns: 1fr;
   }
 
+  .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
   .stat-card {
-    padding: 16px;
+    gap: 6px;
+    padding: 12px 14px 13px;
   }
 
   .stat-head {
-    font-size: 16px;
+    gap: 8px;
+    font-size: 12px;
+  }
+
+  .stat-head .el-icon {
+    width: 30px;
+    height: 30px;
+    font-size: 15px;
   }
 
   .stat-value {
-    font-size: 32px;
+    font-size: 24px;
   }
 
   .stat-caption {
-    font-size: 14px;
+    font-size: 11px;
   }
 
   .module-card {
@@ -898,7 +933,7 @@ function openWarning(banner: WarningBanner): void {
   }
 }
 
-@media (max-width: 420px) {
+@media (max-width: 340px) {
   .stats-grid {
     grid-template-columns: 1fr;
   }

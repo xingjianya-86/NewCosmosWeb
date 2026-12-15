@@ -125,7 +125,6 @@ onMounted(() => {
     <NcPageHeader
       title="渐退确认"
       description="确认当前在效渐退期的月数与区间。分类与保障金由 Core 判定，本页不重算。"
-      kicker="保障对象动态管理 · 渐退期"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="goBack">返回列表</el-button>

@@ -180,7 +180,6 @@ onMounted(() => {
     <NcPageHeader
       title="快速经济核对"
       description="查看快速经济核对任务、报告状态与同批次家庭成员。"
-      kicker="家庭经济状况核对 · 快速核对任务"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="router.push('/asset-verification/new')">

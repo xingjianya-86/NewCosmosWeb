@@ -674,7 +674,6 @@ function handleRefresh(): void {
     <NcPageHeader
       title="保障对象动态管理"
       description="在享保障对象检索、家庭成员增减、户主变更、户主死亡、渐退确认与核验停止。所有写操作均由服务端 Core 判定并落库。"
-      kicker="低收入人口救助帮扶 · 动态管理"
     >
       <template #actions>
         <el-button :icon="Refresh" :loading="loading" @click="handleRefresh()">刷新</el-button>
@@ -1342,7 +1341,7 @@ function handleRefresh(): void {
 .status {
   display: inline-flex;
   padding: 1px 7px;
-  border: 1px solid rgba(46, 71, 56, 0.3);
+  border: 1px solid rgba(16, 185, 129, 0.3);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine-dark);
   font-size: var(--nc-text-xs);

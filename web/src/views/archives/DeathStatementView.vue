@@ -1369,7 +1369,6 @@ onBeforeUnmount(() => {
     <NcPageHeader
       title="死亡情况说明"
       description="死亡申报 · 身份聚合 · 文书出具"
-      kicker="档案管理 · 死亡申报"
     >
       <template #actions>
         <span class="scope-chip">{{ scopeLabel }}</span>
@@ -2598,7 +2597,7 @@ onBeforeUnmount(() => {
 }
 
 .count-chip--warning {
-  border-color: rgba(150, 104, 28, 0.28);
+  border-color: rgba(245, 158, 11, 0.28);
   background-color: var(--nc-amber-soft);
   color: var(--nc-amber-dark);
 }
@@ -2858,10 +2857,10 @@ onBeforeUnmount(() => {
 
 .job-error {
   padding: 10px 12px;
-  border-left: 3px solid var(--nc-seal);
+  border-left: 3px solid var(--nc-danger);
   border-radius: var(--nc-radius-sm);
-  background-color: var(--nc-seal-soft);
-  color: var(--nc-seal-dark);
+  background-color: var(--nc-danger-soft);
+  color: var(--nc-danger-dark);
   font-size: var(--nc-text-sm);
   line-height: 1.6;
   word-break: break-word;
@@ -2922,7 +2921,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--nc-line);
   border-radius: var(--nc-radius-sm);
   background-color: var(--nc-paper-2);
-  box-shadow: 0 -2px 10px rgba(23, 19, 16, 0.07);
+  box-shadow: 0 -2px 10px rgba(17, 24, 39, 0.07);
 }
 
 .bottom-hint {

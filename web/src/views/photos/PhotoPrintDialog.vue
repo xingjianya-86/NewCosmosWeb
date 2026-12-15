@@ -317,7 +317,7 @@ watch(
 }
 
 .form-hint.is-error {
-  color: var(--nc-seal);
+  color: var(--nc-danger);
 }
 
 .form-hint.is-warning {
@@ -327,7 +327,7 @@ watch(
 .print-result {
   margin-top: 8px;
   padding: 10px 12px;
-  border: 1px solid rgba(46, 71, 56, 0.3);
+  border: 1px solid rgba(16, 185, 129, 0.3);
   border-radius: var(--nc-radius-sm);
   background: var(--nc-pine-soft);
   font-size: var(--nc-text-xs);
@@ -335,7 +335,7 @@ watch(
 }
 
 .print-result--error {
-  border-color: rgba(171, 50, 39, 0.35);
+  border-color: rgba(220, 38, 38, 0.35);
   background: var(--nc-paper-3);
 }
 

@@ -146,7 +146,6 @@ onMounted(() => {
     <NcPageHeader
       title="认证报告单"
       description="每人一份 PDF（含手持身份证照片）· 支持单人下载/预览与全量打包"
-      kicker="高龄津贴 · 年度认证"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="goBack">返回认证名单</el-button>

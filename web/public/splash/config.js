@@ -22,7 +22,7 @@ window.__DSH_STARTUP__ = {
   brand3b: 'δ-me13',
   orgZh: '民政社会救助',
   orgEn: 'NEWCOSMOS',
-  accent: '#ab3227',
-  glitchA: '#ff3b30',
-  glitchB: '#7f231b'
+  accent: '#2563EB',
+  glitchA: '#DC2626',
+  glitchB: '#3B82F6'
 }

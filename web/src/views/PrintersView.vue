@@ -717,7 +717,7 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   gap: 9px;
   padding: 11px 14px;
-  border: 1px solid rgba(150, 104, 28, 0.28);
+  border: 1px solid rgba(245, 158, 11, 0.28);
   border-left: 3px solid var(--nc-amber);
   border-radius: var(--nc-radius-sm);
   background-color: var(--nc-amber-soft);

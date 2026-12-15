@@ -24,6 +24,8 @@ export function cloneForm(form: ApplicationFormModel): ApplicationFormModel {
     annualSupportFee: supporter.annualSupportFee ?? 0,
     monthlySupportFee: supporter.monthlySupportFee ?? 0,
   }))
+  // 计赡养费人口：0 = 未单独核定（服务端回退申请表家庭人口）；人工核定值为正整数。
+  copy.alimonyFamilySize = Math.max(0, Math.trunc(Number(copy.alimonyFamilySize) || 0))
   for (const key of Object.keys(copy.economy) as (keyof typeof copy.economy)[]) {
     copy.economy[key] = (copy.economy[key] ?? 0) as never
   }
@@ -71,6 +73,16 @@ export function normalizeForm(
   }
   normalizeIncomeDetailKeys(economicDetails)
 
+  const normalizedMembers = Array.isArray(input.members)
+    ? input.members.map((item) => normalizeHealthFields(createMember(item)))
+    : []
+  // 计赡养费人口：后端返回的人工核定值（>0）优先；0/缺失 = 未单独核定，
+  // 展示与计算按共同生活成员数兜底（Step2Members.alimonyFamilySizeValue）。
+  const declaredAlimonyFamilySize = Number(input.alimonyFamilySize)
+  const alimonyFamilySize = Number.isFinite(declaredAlimonyFamilySize) && declaredAlimonyFamilySize > 0
+    ? Math.trunc(declaredAlimonyFamilySize)
+    : 0
+
   return {
     ...empty,
     ...input,
@@ -79,12 +91,11 @@ export function normalizeForm(
     status: input.status || empty.status,
     statusText: input.statusText || empty.statusText,
     currentStep: Number(input.currentStep ?? empty.currentStep) || 1,
+    alimonyFamilySize,
     // 身体状况统一归一化为中文档位（英文 Core key / 旧显示值在加载时即纠正），
     // 保证第 1 步/第 2 步显示与联动守卫拿到的都是表单值。
     basic: normalizeHealthFields({ ...empty.basic, ...(input.basic ?? {}) }),
-    members: Array.isArray(input.members)
-      ? input.members.map((item) => normalizeHealthFields(createMember(item)))
-      : [],
+    members: normalizedMembers,
     supporters: Array.isArray(input.supporters)
       ? input.supporters.map((item) => normalizeHealthFields(createSupporter(item)))
       : [],

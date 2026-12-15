@@ -2165,7 +2165,7 @@ onBeforeUnmount(() => {
 }
 
 .list-row.is-selected {
-  border-color: rgba(171, 50, 39, 0.42);
+  border-color: rgba(37, 99, 235, 0.42);
   background-color: var(--nc-seal-wash);
 }
 
@@ -2251,7 +2251,7 @@ onBeforeUnmount(() => {
 }
 
 .record-chip--status {
-  border-color: rgba(46, 71, 56, 0.24);
+  border-color: rgba(16, 185, 129, 0.24);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine-dark);
 }
@@ -2288,7 +2288,7 @@ onBeforeUnmount(() => {
   place-items: center;
   width: 38px;
   height: 38px;
-  border: 1px solid rgba(171, 50, 39, 0.3);
+  border: 1px solid rgba(37, 99, 235, 0.3);
   background-color: var(--nc-seal-wash);
   color: var(--nc-seal);
 }
@@ -2532,7 +2532,7 @@ onBeforeUnmount(() => {
 
 .mode-badge {
   padding: 2px 8px;
-  border: 1px solid rgba(171, 50, 39, 0.32);
+  border: 1px solid rgba(37, 99, 235, 0.32);
   background-color: var(--nc-seal-wash);
   color: var(--nc-seal-dark);
   font-size: var(--nc-text-xs);
@@ -2764,7 +2764,7 @@ onBeforeUnmount(() => {
 }
 
 .batch-error {
-  color: var(--nc-seal-dark);
+  color: var(--nc-danger-dark);
   font-size: var(--nc-text-xs);
   line-height: 1.5;
   word-break: break-word;

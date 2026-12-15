@@ -271,7 +271,6 @@ onMounted(() => {
     <NcPageHeader
       title="年度认证报表"
       description="按认证批次导出 Excel/PDF 花名册、汇总表与未认证名单；数据范围由服务端按当前用户权限过滤。"
-      kicker="高龄津贴 · 年度认证"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="router.push('/elderly/certifications')">

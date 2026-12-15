@@ -812,7 +812,7 @@ onMounted(async () => {
 
 <template>
   <div class="nc-page org-page">
-    <NcPageHeader title="经办机构管理" description="管理组织架构与机构树" kicker="系统 · 用户管理">
+    <NcPageHeader title="经办机构管理" description="管理组织架构与机构树">
       <template #actions>
         <el-button :icon="ArrowLeft" @click="goBack">返回工作台</el-button>
         <el-button :icon="Refresh" :loading="treeLoading" @click="loadTree()">刷新</el-button>
@@ -1443,7 +1443,7 @@ onMounted(async () => {
 }
 
 .org-row.is-selected {
-  border-color: rgba(171, 50, 39, 0.3);
+  border-color: rgba(37, 99, 235, 0.3);
   border-left-color: var(--nc-seal);
   background-color: var(--nc-seal-wash);
   color: var(--nc-ink);

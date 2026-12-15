@@ -131,8 +131,10 @@ public sealed class ApplicationFormService(
         var allMembers = membersResult.Value ?? [];
         var members = allMembers.Where(m => !IsSupportMember(m)).ToList();
         var memberById = allMembers.ToDictionary(m => m.Id);
-        // 年赡养费乘数 = 申请表家庭人口；主表 family_size 尚未回填时按成员行现算。
+        // 申请表家庭人口：主表 family_size 优先，尚未回填时按成员行现算。
         var familySize = ResolveApplicationFamilySize(app.FamilySize, members);
+        // 计赡养费人口：独立乘数，已存值优先，为空回退申请表家庭人口。
+        var alimonyFamilySize = ResolveAlimonyFamilySize(app.AlimonyFamilySize, familySize);
 
         // 地址分级列（户籍/现住）在主表只有 ID 或合并文本；先统一反解，成员回填可复用。
         var basicDto = await ToBasicDtoAsync(app, ct);
@@ -150,8 +152,8 @@ public sealed class ApplicationFormService(
             members.Select(m => ToMemberDto(m, basicDto)).ToList(),
             (supportersResult.Value ?? [])
                 .Select(supporter => memberById.TryGetValue(supporter.Id, out var supportMember)
-                    ? ToSupporterDto(supportMember, familySize)
-                    : ToSupporterFallbackDto(supporter, familySize))
+                    ? ToSupporterDto(supportMember, alimonyFamilySize)
+                    : ToSupporterFallbackDto(supporter, alimonyFamilySize))
                 .ToList(),
             ToEconomyDto(app),
             ToSurveyDto(app, surveyResult.Value),
@@ -162,7 +164,8 @@ public sealed class ApplicationFormService(
             app.ApplicationType,
             app.RemoteMarker,
             RemoteAssistanceConstants.MarkerDisplay(app.RemoteMarker),
-            IsCompletionMode(app));
+            IsCompletionMode(app),
+            alimonyFamilySize);
 
         // 补全模式：入户调查日期锁定为纳入时间（建档 created_at 当日），加载即覆写返回值——
         // 与桌面 ApplicationFormViewModel.Initialization 的 IsSurveyDateLocked 同语义，
@@ -295,8 +298,9 @@ public sealed class ApplicationFormService(
     {
         var members = request.Members ?? [];
         var familySize = ResolveFamilySize(members);
+        var alimonyFamilySize = ResolveAlimonyFamilySize(request.AlimonyFamilySize, familySize);
         var alimonyAnnual = request.Supporters is { } createSupporters
-            ? ResolveAlimonyAnnual(createSupporters, familySize)
+            ? ResolveAlimonyAnnual(createSupporters, alimonyFamilySize)
             : 0m;
         var totals = CalculateIncome(request.Economy, familySize, alimonyAnnual);
 
@@ -311,6 +315,7 @@ public sealed class ApplicationFormService(
         ApplySurveyReasonToApplication(application, request.Survey);
         ApplyHeadMemberToApplication(application, members);
         ApplyEconomy(application, request.Economy, familySize, alimonyAnnual, totals);
+        application.AlimonyFamilySize = alimonyFamilySize;
         var landTotalsResult = await ApplyEconomicDetailsTotalsAsync(
             application, request.EconomicDetails, familySize, request.Members, null, ct);
         if (landTotalsResult.IsFailure)
@@ -369,7 +374,8 @@ public sealed class ApplicationFormService(
                 return ToFailure(touchResult);
             }
 
-            var related = await SaveRelatedAsync(createdId, request, familySize, operatorName, token);
+            var related = await SaveRelatedAsync(
+                createdId, request, familySize, alimonyFamilySize, operatorName, token);
             if (related.IsFailure)
             {
                 return related;
@@ -539,9 +545,13 @@ public sealed class ApplicationFormService(
             var shared = (storedMembers.Value ?? []).Where(m => !IsSupportMember(m)).ToList();
             familySize = ResolveApplicationFamilySize(0, shared);
         }
+        // 计赡养费人口：请求显式值优先；未传时沿用已存值，再回退申请表家庭人口。
+        var alimonyFamilySize = ResolveAlimonyFamilySize(
+            request.AlimonyFamilySize ?? application.AlimonyFamilySize, familySize);
+        application.AlimonyFamilySize = alimonyFamilySize;
         // 赡养收入只由 supporters 块派生；未传 supporters 时沿用主表现值。
         var alimonyAnnual = request.Supporters is { } updateSupporters
-            ? ResolveAlimonyAnnual(updateSupporters, familySize)
+            ? ResolveAlimonyAnnual(updateSupporters, alimonyFamilySize)
             : application.AlimonyIncome;
         var totals = request.Economy is { } economy
             ? CalculateIncome(economy, familySize, alimonyAnnual)
@@ -587,7 +597,7 @@ public sealed class ApplicationFormService(
             }
 
             var related = await SaveRelatedAsync(
-                applicationId, request, familySize, operatorName, token,
+                applicationId, request, familySize, alimonyFamilySize, operatorName, token,
                 lockedSurveyDate: lockedDate);
             if (related.IsFailure)
             {
@@ -792,8 +802,12 @@ public sealed class ApplicationFormService(
         // 原因说明里“家庭共 N 人”必须与收入汇总同一人数口径。
         application.FamilySize = familySize;
 
+        // 计赡养费人口：请求显式值优先；未传时沿用已存值，再回退申请表家庭人口。
+        var alimonyFamilySize = ResolveAlimonyFamilySize(
+            request.AlimonyFamilySize ?? application.AlimonyFamilySize, familySize);
+        application.AlimonyFamilySize = alimonyFamilySize;
         var alimonyAnnual = request.Supporters is { } supporters
-            ? ResolveAlimonyAnnual(supporters, familySize)
+            ? ResolveAlimonyAnnual(supporters, alimonyFamilySize)
             : application.AlimonyIncome;
         var totals = request.Economy is { } economy
             ? CalculateIncome(economy, familySize, alimonyAnnual)
@@ -1827,6 +1841,7 @@ public sealed class ApplicationFormService(
         long applicationId,
         ApplicationFormSaveRequest request,
         int familySize,
+        int alimonyFamilySize,
         string operatorName,
         CancellationToken ct,
         DateTime? lockedSurveyDate = null)
@@ -1853,7 +1868,7 @@ public sealed class ApplicationFormService(
         if (request.Supporters is { } supporterDtos)
         {
             var saveSupporters = await SaveSupportersAsync(
-                applicationId, supporterDtos, familySize, ct);
+                applicationId, supporterDtos, alimonyFamilySize, ct);
             if (saveSupporters.IsFailure)
             {
                 return saveSupporters;
@@ -2189,16 +2204,17 @@ public sealed class ApplicationFormService(
 
     /// <summary>
     /// 保存赡养/抚养/扶养义务人。年赡养费是只读派生值：
-    /// <c>round(月费 × 月数 × 申请表家庭人口, 2)</c>，前端传来的 annualSupportFee 一律忽略；
+    /// <c>round(月费 × 月数 × 计赡养费人口, 2)</c>，前端传来的 annualSupportFee 一律忽略；
     /// 月数落在 nc_biz_family_members.support_months（supporter 行，member_category='Support'），
-    /// 家庭人口乘数取申请表 family_size（由成员行解析），赡养人自家人口落 family_size 列。
+    /// 乘数取申请表 alimony_family_size（独立于申请表家庭人口，已由调用方解析），
+    /// 赡养人自家人口落 family_size 列、不参与计算。
     /// 基础列与地址由 SupporterService 写入；疾病/残疾列不在 Supporter 实体中，
     /// 保存后按行 ID 用一次批量 UPDATE 补齐（同事务，失败整体回滚）。
     /// </summary>
     private async Task<Result> SaveSupportersAsync(
         long applicationId,
         List<ApplicationFormSupporterDto> supporterDtos,
-        int familySize,
+        int alimonyFamilySize,
         CancellationToken ct)
     {
         var existingResult = await supporters.GetByApplicationIdAsync(applicationId, ct);
@@ -2238,20 +2254,7 @@ public sealed class ApplicationFormService(
             healthById[row.Id] = row;
         }
 
-        // 部分保存（只传 supporters、不带 members）时 familySize 可能为 0：从已落库成员行补算。
-        if (familySize <= 0)
-        {
-            var membersResult = await familyMembers.GetByApplicationIdAsync(applicationId, ct);
-            if (membersResult.IsFailure)
-            {
-                return Result.Failure(membersResult.ErrorCode!, membersResult.Message!);
-            }
-
-            var shared = (membersResult.Value ?? []).Where(m => !IsSupportMember(m)).ToList();
-            familySize = ResolveApplicationFamilySize(0, shared);
-        }
-
-        var multiplier = familySize > 0 ? familySize : 1;
+        var multiplier = alimonyFamilySize > 0 ? alimonyFamilySize : 1;
         var list = new List<Supporter>(supporterDtos.Count);
         var healthUpdates = new List<SupporterHealthUpdate>(supporterDtos.Count);
 
@@ -3220,7 +3223,7 @@ public sealed class ApplicationFormService(
     }
 
     /// <summary>
-    /// 赡养人回填。年费 = 月费 × 月数 × 申请表家庭人口（familySize 参数）；
+    /// 赡养人回填。年费 = 月费 × 月数 × 计赡养费人口（familySize 参数，独立于申请表家庭人口）；
     /// 旧数据年费 &gt; 0、月费 = 0（且仍有赡养能力）时按旧版回退月费 = 年费 / 12、月数 = 12，
     /// 避免打开卡片就显示 0 导致保存后赡养收入被清零。
     /// 字段来源是 nc_biz_family_members 的 Support 行（FamilyMember 读取含疾病/残疾全列）。
@@ -4069,7 +4072,7 @@ public sealed class ApplicationFormService(
 
     /// <summary>
     /// 年赡养费口径复用 Core <see cref="Supporter"/> 的联动公式：
-    /// 月费 × 月数 × 申请表家庭人口（CalcFamilySize），结果舍入到分。
+    /// 月费 × 月数 × 计赡养费人口（CalcFamilySize），结果舍入到分。
     /// internal：成员变更端点（ChangeManagementCommandService）新增赡养行时复用同一实现，
     /// 禁止在 Server 第二处重抄公式。
     /// </summary>
@@ -4111,14 +4114,14 @@ public sealed class ApplicationFormService(
     /// </summary>
     private static decimal ResolveAlimonyAnnual(
         IEnumerable<ApplicationFormSupporterDto>? supporterDtos,
-        int familySize)
+        int alimonyFamilySize)
     {
         if (supporterDtos is null)
         {
             return 0m;
         }
 
-        var multiplier = familySize > 0 ? familySize : 1;
+        var multiplier = alimonyFamilySize > 0 ? alimonyFamilySize : 1;
         decimal total = 0m;
         foreach (var dto in supporterDtos)
         {
@@ -4132,6 +4135,20 @@ public sealed class ApplicationFormService(
         }
 
         return total;
+    }
+
+    /// <summary>
+    /// 计赡养费人口：配置/请求值（&gt;0）优先，否则回退申请表家庭人口（最低 1）。
+    /// 独立于申请表 family_size：共同生活成员可能是赡养人无赡养义务的同辈亲属，不能直接按成员数相乘。
+    /// </summary>
+    private static int ResolveAlimonyFamilySize(int? configured, int applicationFamilySize)
+    {
+        if (configured is > 0)
+        {
+            return configured.Value;
+        }
+
+        return applicationFamilySize > 0 ? applicationFamilySize : 1;
     }
 
     /// <summary>

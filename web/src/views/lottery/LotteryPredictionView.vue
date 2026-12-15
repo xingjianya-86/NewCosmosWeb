@@ -331,7 +331,6 @@ onBeforeUnmount(() => {
     <NcPageHeader
       title="智能预测"
       description="机器学习（LSTM） · 基于历史开奖序列的双色球 / 大乐透号码预测"
-      kicker="彩票助手 · 智能预测"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="router.push('/lottery')">返回彩票助手</el-button>
@@ -548,13 +547,13 @@ onBeforeUnmount(() => {
 }
 
 .model-state.is-ready {
-  border-color: rgba(46, 71, 56, 0.35);
+  border-color: rgba(16, 185, 129, 0.35);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine);
 }
 
 .model-state.is-pending {
-  border-color: rgba(150, 104, 28, 0.35);
+  border-color: rgba(245, 158, 11, 0.35);
   background-color: var(--nc-amber-soft);
   color: var(--nc-amber-dark);
 }
@@ -595,7 +594,7 @@ onBeforeUnmount(() => {
 }
 
 .job-card {
-  border-color: rgba(171, 50, 39, 0.34);
+  border-color: rgba(37, 99, 235, 0.34);
 }
 
 .job-status {
@@ -620,27 +619,27 @@ onBeforeUnmount(() => {
 }
 
 .status-badge.is-running {
-  border-color: rgba(171, 50, 39, 0.4);
+  border-color: rgba(37, 99, 235, 0.4);
   background-color: var(--nc-seal-soft);
   color: var(--nc-seal-dark);
 }
 
 .status-badge.is-queued {
-  border-color: rgba(150, 104, 28, 0.35);
+  border-color: rgba(245, 158, 11, 0.35);
   background-color: var(--nc-amber-soft);
   color: var(--nc-amber-dark);
 }
 
 .status-badge.is-succeeded {
-  border-color: rgba(46, 71, 56, 0.35);
+  border-color: rgba(16, 185, 129, 0.35);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine);
 }
 
 .status-badge.is-failed {
-  border-color: rgba(171, 50, 39, 0.4);
-  background-color: #fbe9e7;
-  color: var(--nc-seal-dark);
+  border-color: rgba(220, 38, 38, 0.4);
+  background-color: var(--nc-danger-soft);
+  color: var(--nc-danger-dark);
 }
 
 .job-progress-text,
@@ -666,7 +665,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--nc-line-faint);
   border-radius: var(--nc-radius-sm);
   background-color: #211c17;
-  color: #e9e1d1;
+  color: var(--nc-paper-4);
   font-family: var(--nc-font-mono);
   font-size: var(--nc-text-sm);
   line-height: 1.7;

@@ -1530,7 +1530,7 @@ onMounted(() => {
   border: 1px solid var(--nc-line-faint);
   border-radius: var(--nc-radius-sm);
   background-color: var(--nc-paper-soft);
-  color: var(--nc-seal-dark);
+  color: var(--nc-danger-dark);
   font-size: var(--nc-text-xs);
   line-height: 1.7;
 }

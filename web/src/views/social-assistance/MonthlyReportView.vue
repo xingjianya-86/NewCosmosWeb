@@ -1336,7 +1336,6 @@ onMounted(async () => {
     <NcPageHeader
       title="救助月报表"
       description="按月汇总社会救助业务数据，生成救助月报与各类报表表单，导出汇总，并维护会议记录。"
-      kicker="低收入人口救助帮扶 · 救助月报表"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="router.push('/social-assistance')">
@@ -2119,7 +2118,7 @@ onMounted(async () => {
 
 .stat-tile.tone-pine {
   background-color: var(--nc-pine-soft);
-  border-color: rgba(46, 71, 56, 0.2);
+  border-color: rgba(16, 185, 129, 0.2);
 }
 
 .stat-tile.tone-pine strong {
@@ -2128,7 +2127,7 @@ onMounted(async () => {
 
 .stat-tile.tone-seal {
   background-color: var(--nc-seal-soft);
-  border-color: rgba(171, 50, 39, 0.22);
+  border-color: rgba(37, 99, 235, 0.22);
 }
 
 .stat-tile.tone-seal strong {

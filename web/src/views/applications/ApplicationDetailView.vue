@@ -108,7 +108,6 @@ onMounted(() => {
     <NcPageHeader
       :title="pageTitle"
       :description="pageDescription"
-      kicker="社会救助 · 申请档案"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="backToList">返回列表</el-button>

@@ -1197,7 +1197,7 @@ onMounted(() => {
   top: 3px;
   right: 3px;
   padding: 0 4px;
-  border-radius: 2px;
+  border-radius: var(--nc-radius-md);
   background-color: #fef3c7;
   color: #b45309;
   font-size: 10px;
@@ -1390,7 +1390,7 @@ onMounted(() => {
 
 .range-error {
   margin-top: 8px;
-  color: var(--nc-seal);
+  color: var(--nc-danger);
   font-size: var(--nc-text-sm);
 }
 
