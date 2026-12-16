@@ -253,6 +253,19 @@
 
 ### 修复
 
+- **启动动画/序列登录缺少「星尘闭眼」视频过场（Web 端未同步桌面端 12-15 改动）**：`web/public/splash` 此前仍是
+  11-24 旧副本，五步核验后直接进终幕，线上 `/splash/media/stardust.mp4` 404。现同步桌面端
+  `media/stardust.mp4`、`scenes/scene-stardust.js`、`core/anim-dom.js`（视频浮层 + 欢迎语）、
+  `splash.js`/`login.js` 的 `stardust.play` 调用、`splash.html`/`login.html` 脚本引入、`splash.css` 浮层样式与
+  `.dsu-dots`/logo 高度、`core/anim-config.js` 的 `video: true`；同批同步 `audio/line-6.mp3`
+  （自生成「Welcome to New Cosmos.」）与 `core/anim-audio-assets.js`、`THIRD-PARTY-NOTICES.md` 许可说明；
+  保留 Web 的 `bridge.js`/`config.js`/`login.css`/冷色主题变量。`scene-stardust.js` 增加浏览器兜底：
+  带声 `play()` 被自动播放策略拒绝时改静音重试一次（画面照播），仍失败才直接进终幕。
+  `.2` nginx 配置增 `location = /splash/media/stardust.mp4`（`default_type video/mp4`），避免 `nosniff` 下缺 MIME 拒播。
+- **已登录访问 Web 端不播启动动画**：`App.vue` 启动闸门改为已登录进入应用前也播 `splash.html` 完整动画（含视频），
+  同一浏览器会话（标签页）只播一次（`sessionStorage` 的 `nc.splash.seen`），播完才挂载 `RouterView`；
+  `?splash=1` 仍强制重播，`?nosplash=1` 跳过。
+
 - **Step4「申请理由」不会自动生成「原因详情」**：`Step4Survey.vue` 此前只做了 v-model 绑定，
   切换申请理由后详情恒为空。现新增只读接口 `POST /api/applications/reason-preview`，
   复用 Core `FamilySituationTextBuilder` 按保存链路同一口径生成「家庭情况说明」

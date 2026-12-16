@@ -12,12 +12,21 @@ export function isSplashForced(): boolean {
   return new URLSearchParams(window.location.search).get('splash') === '1'
 }
 
-/** 保留给后续“每会话只播一次”策略；当前未登录每次启动都播。 */
+/** 标记本浏览器会话（标签页）已经播过启动动画。 */
 export function markSplashSeen(): void {
   try {
     window.sessionStorage.setItem(SPLASH_SEEN_KEY, '1')
   } catch {
     // 隐私模式 / 存储不可用：不阻断启动
+  }
+}
+
+/** 本浏览器会话（标签页）是否已经播过启动动画；存储不可用时按未播处理。 */
+export function hasSplashSeen(): boolean {
+  try {
+    return window.sessionStorage.getItem(SPLASH_SEEN_KEY) === '1'
+  } catch {
+    return false
   }
 }
 

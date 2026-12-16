@@ -19,4 +19,9 @@
     <ProjectReference Include="..\NewCosmos.Core\NewCosmos.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- 纯逻辑（如活动打印机切换规划）单测放在 Agent.Tests（net10.0-windows） -->
+    <InternalsVisibleTo Include="NewCosmos.Agent.Tests" />
+  </ItemGroup>
+
 </Project>

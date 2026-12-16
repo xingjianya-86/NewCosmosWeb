@@ -29,6 +29,7 @@
     speed: 1,
     requireInteraction: false,  // 默认自动连播；true = 第 1、2 步等待用户确认
     allowSkip: true,
+    video: true,                // 终幕前奏「星尘闭眼」视频（对应桌面端 app.ini SplashVideo，默认开）
     sound: true,                // 界面音效
     soundVolume: 0.5,
     voice: true,                // 女声播报

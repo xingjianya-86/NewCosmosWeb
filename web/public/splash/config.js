@@ -13,6 +13,7 @@ window.__DSH_STARTUP__ = {
   theme: 'light',
   speed: 1,
   allowSkip: true,
+  video: true,
   sound: true,
   voice: true,
   identity: '操作员',

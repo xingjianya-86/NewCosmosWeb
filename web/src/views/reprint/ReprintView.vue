@@ -59,6 +59,7 @@ interface SubmissionJob {
   jobNo: string
   status: string
   templateName: string
+  errorMessage: string
 }
 
 interface Submission {
@@ -583,16 +584,42 @@ const submissionStatus = computed(() => {
   return 'Pending'
 })
 
+const submissionProgress = computed(() => {
+  const jobs = submission.value?.jobs ?? []
+  return {
+    total: jobs.length,
+    completed: jobs.filter((job) => isCompletedStatus(job.status)).length,
+    failed: jobs.filter((job) => isFailedStatus(job.status)).length,
+  }
+})
+
 const submissionStatusLabel = computed(() => {
   const status = submissionStatus.value
-  if (status === 'PartialFailed') return '部分失败'
+  if (status === 'PartialFailed') {
+    const { total, completed, failed } = submissionProgress.value
+    // 只有一个任务且失败时就是「失败」，不是「部分失败」。
+    if (completed === 0) return total <= 1 ? '失败' : `失败（${failed}/${total} 项未成功）`
+    return `部分失败（成功 ${completed} / 失败 ${failed}）`
+  }
   return jobStatusLabel(status)
 })
 
 const submissionStatusTone = computed<'online' | 'offline' | 'idle' | 'default'>(() => {
   const status = submissionStatus.value
-  if (status === 'PartialFailed') return 'idle'
+  if (status === 'PartialFailed') {
+    // 全部任务都失败按失败（红色）展示；有成功项才是部分失败（黄色）。
+    return submissionProgress.value.completed > 0 ? 'idle' : 'offline'
+  }
   return jobStatusTone(status)
+})
+
+/** 失败任务的真实原因（服务端 ErrorMessage，去重后逐条展示）；Agent 在线与否不能从失败状态推断。 */
+const submissionErrorMessages = computed(() => {
+  const jobs = submission.value?.jobs ?? []
+  const messages = jobs
+    .filter((job) => isFailedStatus(job.status) && (job.errorMessage ?? '').trim())
+    .map((job) => (job.errorMessage ?? '').trim())
+  return [...new Set(messages)]
 })
 
 let jobPollTimer: number | undefined
@@ -612,10 +639,15 @@ async function refreshSubmission(): Promise<void> {
   try {
     const page = await listPrintJobs({ pageIndex: 1, pageSize: 50 })
     if (submission.value !== current) return
-    const statusMap = new Map(page.items.map((item) => [item.jobNo, item.status]))
+    const jobMap = new Map(
+      page.items.map((item) => [item.jobNo, { status: item.status, errorMessage: item.errorMessage }]),
+    )
     const allTerminal = current.jobs.every((job) => {
-      const status = statusMap.get(job.jobNo)
-      if (status) job.status = status
+      const found = jobMap.get(job.jobNo)
+      if (found) {
+        job.status = found.status || job.status
+        job.errorMessage = found.errorMessage || job.errorMessage
+      }
       return isTerminalStatus(job.status)
     })
     if (allTerminal) {
@@ -676,8 +708,9 @@ async function submitJob(mode: ReprintJobMode): Promise<void> {
             jobNo: job.jobNo,
             status: job.status || created.status,
             templateName: job.templateName,
+            errorMessage: job.errorMessage || '',
           }))
-        : [{ jobNo: created.jobNo, status: created.status, templateName: '' }]
+        : [{ jobNo: created.jobNo, status: created.status, templateName: '', errorMessage: '' }]
 
     submission.value = {
       mode,
@@ -1678,6 +1711,17 @@ onBeforeUnmount(() => {
                 </div>
               </div>
 
+              <div v-if="submissionErrorMessages.length" class="status-errors">
+                <el-alert
+                  v-for="(message, index) in submissionErrorMessages"
+                  :key="index"
+                  type="error"
+                  :closable="false"
+                  show-icon
+                  :title="message"
+                />
+              </div>
+
               <el-alert
                 v-if="submission.note"
                 type="success"
@@ -2611,6 +2655,27 @@ onBeforeUnmount(() => {
 .status-job strong {
   font-family: var(--nc-font-mono);
   font-size: var(--nc-text-xs);
+}
+
+.status-errors {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.status-errors :deep(.el-alert) {
+  align-items: flex-start;
+  padding: 8px 10px;
+}
+
+.status-errors :deep(.el-alert__content) {
+  min-width: 0;
+}
+
+.status-errors :deep(.el-alert__title) {
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.55;
 }
 
 .agent-note {

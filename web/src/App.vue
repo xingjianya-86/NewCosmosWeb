@@ -17,23 +17,25 @@ import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import LoginSequenceOverlay from '@/components/LoginSequenceOverlay.vue'
 import SplashOverlay from '@/components/SplashOverlay.vue'
 import { useAuthStore } from '@/stores/auth'
-import { isSplashForced, isSplashSuppressed } from '@/utils/splash'
+import { hasSplashSeen, isSplashForced, isSplashSuppressed } from '@/utils/splash'
 
 const auth = useAuthStore()
 const router = useRouter()
 
 /* 启动闸门：
    - 未登录（且未 ?nosplash=1）：先播序列登录 login.html，第 2 步输入账号密码，
-     认证成功继续 3–5 步/终幕，然后进首页；失败/回落才显示经典 Vue 登录页。
-   - 已登录：不播动画直接进首页；?splash=1 强制重播 splash.html 完整动画。
+     认证成功继续 3–5 步（含星尘闭眼视频）/终幕，然后进首页；失败/回落才显示经典 Vue 登录页。
+   - 已登录：进入应用前同样播 splash.html 完整动画（含星尘闭眼视频）；同一浏览器会话
+     （标签页）只播一次，播完才挂载 RouterView；?splash=1 强制重播，?nosplash=1 跳过。
    - ?nosplash=1：什么都不播，直接挂载 RouterView（未登录即经典登录页）。 */
 const suppressed = isSplashSuppressed()
 const forced = isSplashForced()
 const authenticated = auth.isSessionValid()
+const seen = hasSplashSeen()
 
 const showLoginSequence = ref(!suppressed && !authenticated)
-const showSplash = ref(!suppressed && authenticated && forced)
-const ready = ref(suppressed || (authenticated && !forced))
+const showSplash = ref(!suppressed && authenticated && (forced || !seen))
+const ready = ref(suppressed || (authenticated && !forced && seen))
 
 async function onSequenceDone(): Promise<void> {
   showLoginSequence.value = false

@@ -195,3 +195,15 @@
 - 档案制作：新增推送 PC Agent 的预览/打印页；Server 下发模板字节与字段，Agent 本地渲染 PDF 并预览/打印。
 - 提交：Step5 提交改为保存后进入档案制作；档案制作页提供完成归档。
 - 字典：关系/就业/健康/婚姻/学历/政治面貌/民族 key 与中文双向对齐。
+## Web 启动动画同步「星尘闭眼」视频 + 已登录也播（2026-12-16）
+
+- 根因：web/public/splash 是 2026-11-24 从桌面端复制的副本，未同步桌面端 2026-12-15 的终幕前奏视频；线上 /splash/media/stardust.mp4 404、splash.js 无 stardust，序列登录第 5 步后直接进终幕。发布脚本只发布 web/dist，不会从桌面端仓库同步素材。
+- 同步（保留 Web 定制：ridge.js 的 postMessage 版、config.js、login.css 圆角主题、splash.css 冷色主题变量）：
+  media/stardust.mp4、scenes/scene-stardust.js、core/anim-dom.js、splash.js、login.js、splash.css（.dsu-stardust*、.dsu-dots 欢迎语、logo 高度 132px）、
+  splash.html/login.html 引入 scene-stardust.js、core/anim-config.js 与 config.js 的 ideo: true、udio/line-6.mp3 与 core/anim-audio-assets.js、THIRD-PARTY-NOTICES.md。
+- Web 差异：scene-stardust.js 在带声 play() 被浏览器自动播放策略拒绝时改静音重试一次（画面照播），静音仍失败才结束本段进终幕。
+- 已登录也播：App.vue 改为 uthenticated && (forced || !hasSplashSeen()) 时展示 SplashOverlay，播完（done/error/60s 兜底）才挂载 RouterView；同一标签页会话只播一次（sessionStorage nc.splash.seen，hasSplashSeen 新增于 utils/splash.ts），?splash=1 强制重播、?nosplash=1 跳过。未登录仍走 login.html 序列登录。
+- .2 nginx：deploy/app-2/nginx-cosmos-static.sua17.cn.conf 新增 location = /splash/media/stardust.mp4 { default_type video/mp4; ... }（精确匹配优先于 ^~ /splash/，不改整段 	ypes），需安装到 .2 并 
+ginx -t && systemctl reload nginx 后生效。
+- 验证（无头 Chrome + 本地 dist）：全片路径 14.0s 淡入视频、时长 8.064s、22.2s 播完、23.0s WELCOME；严格自动播放策略下静音重试后照常播完；login.html 走「授权 → 账号表单 → auth-result ok → 3~5 步 → 视频 → 终幕」完整通过；
+  已登录首次进入播完整动画（视频 16.0s–25.0s，29.8s 结束挂载应用）、同会话刷新不重播、?splash=1 再次重播。

@@ -114,6 +114,8 @@ export interface ReprintJobItem {
   name: string
   status: string
   templateName: string
+  /** 失败原因（仅失败任务有值；创建响应通常为空，轮询列表接口返回）。 */
+  errorMessage?: string
 }
 
 export interface ReprintJobCreated {

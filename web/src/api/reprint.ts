@@ -211,6 +211,7 @@ function normalizeJobItem(value: unknown, index = 0): ReprintJobItem {
     name: toText(raw.name),
     status: toText(raw.status ?? raw.statusName) || 'Pending',
     templateName: toText(raw.templateName ?? raw.name),
+    errorMessage: toText(raw.errorMessage ?? raw.error),
   }
 }
 
@@ -222,7 +223,16 @@ function normalizeJobCreated(data: unknown): ReprintJobCreated {
     jobs.length > 0
       ? jobs
       : jobNo
-        ? [{ jobNo, businessId: '', name: '', status: toText(raw.status) || 'Pending', templateName: '' }]
+        ? [
+            {
+              jobNo,
+              businessId: '',
+              name: '',
+              status: toText(raw.status) || 'Pending',
+              templateName: '',
+              errorMessage: toText(raw.errorMessage ?? raw.error),
+            },
+          ]
         : []
   return {
     jobNo,
