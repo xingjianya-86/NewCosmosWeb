@@ -236,7 +236,8 @@ public abstract class ReprintProviderBase(
     /// 这里不再二次判断分类/事实，避免两端口径漂移。
     /// </summary>
     protected Result<List<ReprintTemplateOption>> ToApplicableTemplateOptions(
-        IEnumerable<NewCosmos.Server.Services.PrintTemplateMetaRow> rows)
+        IEnumerable<NewCosmos.Server.Services.PrintTemplateMetaRow> rows,
+        string? classification)
     {
         var options = rows
             .Select(row => new ReprintTemplateOption(
@@ -245,7 +246,7 @@ public abstract class ReprintProviderBase(
                 row.DocType ?? string.Empty,
                 NormalizeFileType(row.FileType),
                 row.Categories ?? [],
-                ResolveConfiguredCopies(row.ConfigJson, null),
+                ResolveConfiguredCopies(row.ConfigJson, classification),
                 IsApplicable: true,
                 IsDefaultSelected: true))
             .ToList();
@@ -257,40 +258,9 @@ public abstract class ReprintProviderBase(
     protected static string? ToLikePattern(string? keyword)
         => string.IsNullOrWhiteSpace(keyword) ? null : $"%{keyword.Trim()}%";
 
-    /// <summary>模板默认份数（config_json 的 copiesByClassification → copies → 1）。</summary>
+    /// <summary>模板默认份数（config_json 的 copiesByClassification → copies → 1），口径统一在 TemplateConfigProbe。</summary>
     private static int ResolveConfiguredCopies(string? configJson, string? classification)
-    {
-        if (string.IsNullOrWhiteSpace(configJson)) return 1;
-
-        try
-        {
-            using var document = JsonDocument.Parse(configJson);
-            var root = document.RootElement;
-
-            if (!string.IsNullOrWhiteSpace(classification)
-                && root.TryGetProperty("copiesByClassification", out var byClassification)
-                && byClassification.ValueKind == JsonValueKind.Object
-                && byClassification.TryGetProperty(classification, out var exact)
-                && exact.TryGetInt32(out var exactCopies)
-                && exactCopies > 0)
-            {
-                return exactCopies;
-            }
-
-            if (root.TryGetProperty("copies", out var copies)
-                && copies.TryGetInt32(out var configuredCopies)
-                && configuredCopies > 0)
-            {
-                return configuredCopies;
-            }
-        }
-        catch (JsonException)
-        {
-            // 配置损坏按 1 份降级，不阻断模板清单。
-        }
-
-        return 1;
-    }
+        => NewCosmos.Helpers.TemplateConfigProbe.ResolveCopies(configJson, classification);
 
     protected static string NormalizeFileType(string? fileType)
     {

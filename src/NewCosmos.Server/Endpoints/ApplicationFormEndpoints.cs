@@ -29,6 +29,10 @@ public static class ApplicationFormEndpoints
         app.MapPost("/api/applications/form", CreateAsync);
         app.MapPut("/api/applications/{id}/form", UpdateAsync);
         app.MapPost("/api/applications/{id}/classify", ClassifyAsync);
+        // 家庭成员变更模式 Step5 分类判定试算（只算不落库，对齐桌面内存判定；提交时才正式落库）
+        app.MapPost("/api/applications/{id}/member-change-classify-preview", PreviewMemberChangeClassificationAsync);
+        // 复核模式 Step5 分类判定试算（事务内试算后回滚，不修改旧档）
+        app.MapPost("/api/applications/{id}/review-classify-preview", PreviewReviewClassificationAsync);
         app.MapPost("/api/applications/{id}/support-mode", UpdateSupportModeAsync);
         app.MapGet("/api/applications/support-institutions", GetSupportInstitutionsAsync);
         app.MapPost("/api/applications/{id}/application-date", ChangeApplicationDateAsync);
@@ -71,7 +75,12 @@ public static class ApplicationFormEndpoints
             return modeError;
         }
 
-        var result = await forms.GetFormAsync(applicationId, userId, ct, mode);
+        if (await RequireChangeManageForModeAsync(context, permissions, mode, ct) is { } changeDenied)
+        {
+            return changeDenied;
+        }
+
+        var result = await forms.GetFormAsync(applicationId, userId, ct, mode, OperatorName(context.GetCurrentUser()!));
         return result.IsFailure
             ? MapResult(context, result)
             : Results.Json(result.Value);
@@ -246,6 +255,11 @@ public static class ApplicationFormEndpoints
             return modeError;
         }
 
+        if (await RequireChangeManageForModeAsync(context, permissions, mode, ct) is { } changeDenied)
+        {
+            return changeDenied;
+        }
+
         var result = await forms.UpdateAsync(applicationId, request, user.Id, OperatorName(user), ct, mode);
         return result.IsFailure
             ? MapResult(context, result)
@@ -281,7 +295,114 @@ public static class ApplicationFormEndpoints
             return modeError;
         }
 
+        if (await RequireChangeManageForModeAsync(context, permissions, mode, ct) is { } changeDenied)
+        {
+            return changeDenied;
+        }
+
         var result = await forms.ClassifyAsync(applicationId, user.Id, OperatorName(user), ct, mode);
+        return result.IsFailure
+            ? MapResult(context, result)
+            : Results.Json(result.Value);
+    }
+
+    private static async Task<IResult> PreviewMemberChangeClassificationAsync(
+        string id,
+        ApplicationFormSaveRequest? request,
+        HttpContext context,
+        ApplicationFormService forms,
+        INewPermissionService permissions,
+        CancellationToken ct)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.INCOME_EDIT, ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        var changeDenied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.CHANGE_MANAGE, ct);
+        if (changeDenied is not null)
+        {
+            return changeDenied;
+        }
+
+        if (context.GetCurrentUser() is not { } user)
+        {
+            return Unauthorized(context);
+        }
+
+        if (ParseId(id) is not { } applicationId)
+        {
+            return InvalidId(context);
+        }
+
+        if (request is null)
+        {
+            return InvalidRequest(context, "请求体不能为空");
+        }
+
+        var result = await forms.PreviewMemberChangeClassificationAsync(
+            applicationId, request, user.Id, OperatorName(user), ct);
+        return result.IsFailure
+            ? MapResult(context, result)
+            : Results.Json(result.Value);
+    }
+
+    private static Task<IResult> PreviewReviewClassificationAsync(
+        string id,
+        ApplicationFormSaveRequest? request,
+        HttpContext context,
+        ApplicationFormService forms,
+        INewPermissionService permissions,
+        CancellationToken ct)
+        => PreviewClassificationCoreAsync(
+            id, request, context, forms, permissions,
+            (applicationId, body, userId, operatorName, token) =>
+                forms.PreviewReviewClassificationAsync(applicationId, body, userId, operatorName, token),
+            ct);
+
+    private static async Task<IResult> PreviewClassificationCoreAsync(
+        string id,
+        ApplicationFormSaveRequest? request,
+        HttpContext context,
+        ApplicationFormService forms,
+        INewPermissionService permissions,
+        Func<long, ApplicationFormSaveRequest, int, string, CancellationToken, Task<Result<ApplicationFormDto>>> handler,
+        CancellationToken ct)
+    {
+        _ = forms;
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.INCOME_EDIT, ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        var changeDenied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.CHANGE_MANAGE, ct);
+        if (changeDenied is not null)
+        {
+            return changeDenied;
+        }
+
+        if (context.GetCurrentUser() is not { } user)
+        {
+            return Unauthorized(context);
+        }
+
+        if (ParseId(id) is not { } applicationId)
+        {
+            return InvalidId(context);
+        }
+
+        if (request is null)
+        {
+            return InvalidRequest(context, "请求体不能为空");
+        }
+
+        var result = await handler(applicationId, request, user.Id, OperatorName(user), ct);
         return result.IsFailure
             ? MapResult(context, result)
             : Results.Json(result.Value);
@@ -324,6 +445,11 @@ public static class ApplicationFormEndpoints
         if (ReadMode(context, out var mode) is { } modeError)
         {
             return modeError;
+        }
+
+        if (await RequireChangeManageForModeAsync(context, permissions, mode, ct) is { } changeDenied)
+        {
+            return changeDenied;
         }
 
         var result = await forms.UpdateSupportModeAsync(
@@ -694,6 +820,26 @@ public static class ApplicationFormEndpoints
         }
 
         return InvalidRequest(context, $"未知的表单模式：{mode}");
+    }
+
+    /// <summary>
+    /// 变更流程模式（经济复核 / 家庭信息修正 / 编辑家庭信息 / 家庭成员变更）的入口权限：
+    /// 对齐桌面 <c>ChangeViewModel.EnsureChangeManagePermissionAsync</c>，直接输入 URL 也要求
+    /// CHANGE_MANAGE。普通编辑/草稿模式不额外拦截（维持原 INCOME_VIEW/INCOME_EDIT 口径）。
+    /// </summary>
+    private static async Task<IResult?> RequireChangeManageForModeAsync(
+        HttpContext context,
+        INewPermissionService permissions,
+        string? mode,
+        CancellationToken ct)
+    {
+        if (!ApplicationFormModes.IsChangeFlowMode(mode))
+        {
+            return null;
+        }
+
+        return await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.CHANGE_MANAGE, ct);
     }
 
     /// <summary>

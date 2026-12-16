@@ -1105,7 +1105,7 @@ public sealed class ArchivePrintQueueService(IDatabaseService database, ILoggerS
         CancellationToken ct = default)
     {
         var result = await database.QuerySingleAsync<PrintTemplateMetaRow?>(
-            @"SELECT id, name, doc_type, file_type, sort_order
+            @"SELECT id, name, doc_type, file_type, sort_order, config_json
               FROM nc_biz_templates
               WHERE id = $1",
             ct, templateId);

@@ -184,6 +184,24 @@ async function submit(): Promise<void> {
 }
 
 function handleResultDone(): void {
+  // 单人户整户停止（只停不建新档）：对齐桌面 HouseholdDeathChangeViewModel 成功后进入档案制作中心
+  // 输出停保卷宗（封面/目录/变更告知书），不再回到列表让用户自己找档案。
+  if (isSinglePersonHousehold.value && detail.value && result.value) {
+    // 单人户整户停止：对齐桌面 HouseholdDeathChangeViewModel 的文书输出上下文——
+    // 仅出停保卷宗（封面/目录/变更告知书），白名单剔除入户调查表；特困追加取消备案表。
+    const docTypes = ['封面', '目录', '变更告知书']
+    if ((detail.value.classification || '').includes('Destitute')) {
+      docTypes.push('特困取消备案表')
+    }
+    void router.push({
+      path: '/archives/production',
+      query: {
+        applicationId: String(detail.value.applicationId),
+        docTypes: docTypes.join(','),
+      },
+    })
+    return
+  }
   void router.push(LIST_PATH)
 }
 

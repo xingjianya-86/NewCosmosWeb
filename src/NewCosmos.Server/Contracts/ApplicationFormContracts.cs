@@ -457,7 +457,9 @@ public sealed record ApplicationFormDto(
     //（服务端 ClassifyAsync 也会再拒一次，前端只是提示）。
     bool CompletionRequired = false,
     // 计赡养费人口（赡养费乘数；独立于申请表 FamilySize，为空时后端回退申请表家庭人口）。
-    int? AlimonyFamilySize = null);
+    int? AlimonyFamilySize = null,
+    // 入口版本（旧档 updated_at）：成员变更提交时回传做乐观并发校验，对齐桌面 _loadedUpdatedAt。
+    DateTime? UpdatedAt = null);
 
 /// <summary>
 /// 表单保存请求。与响应用同一结构；保存端读取 basic/members/supporters/economy/survey/
@@ -482,7 +484,10 @@ public sealed record ApplicationFormSaveRequest(
     List<Caregiver>? Caregivers,
     string? ApplicationType = null,
     // 计赡养费人口（赡养费乘数；null/0 = 未传，沿用已有值或回退申请表家庭人口）。
-    int? AlimonyFamilySize = null);
+    int? AlimonyFamilySize = null,
+    // 入口版本（进入页面时 GET /form 返回的 updated_at 原值）：提交时与当前 updated_at 比对，
+    // 不一致拒绝，防止家庭信息修正/编辑家庭信息等原地保存入口覆盖他人并发修改。
+    DateTime? UpdatedAt = null);
 
 /// <summary>新建/保存草稿返回。</summary>
 public sealed record ApplicationFormSaveResult(
@@ -495,7 +500,9 @@ public sealed record ApplicationFormSaveResult(
     /// （删导入库源行，从源头杜绝重复建档）。前端据此提示并返回动态管理页——
     /// 补全是「把历史在享档案补进当前库」，不是新办业务，不进档案制作。
     /// </summary>
-    bool CompletionCompleted = false);
+    bool CompletionCompleted = false,
+    // 保存后的 updated_at：前端据此刷新入口版本，保证连续保存不会误报并发冲突。
+    DateTime? UpdatedAt = null);
 
 /// <summary>
 /// 收入核算实时预览（只读、不落库）。保存链路同一 Core 口径，供 Step3 编辑时防抖刷新。
@@ -536,15 +543,31 @@ public static class ApplicationFormModes
     /// </summary>
     public const string EditFamilyInfo = "edit-family-info";
 
-    /// <summary>是否为两个变更入口模式（区别于普通编辑与经济复核）。</summary>
+    /// <summary>
+    /// 家庭成员变更（桌面 <c>FormOperationMode.MemberChange</c>）：锁 Step1 户主，Step2 增删成员、
+    /// Step3 经济可调，保存走 member-change 单事务链路（重算收入 → 重新认定 → 停旧建新）。
+    /// </summary>
+    public const string MemberChange = "member-change";
+
+    /// <summary>是否为变更入口模式（区别于普通编辑与经济复核）。</summary>
     public static bool IsChangeEntry(string? mode)
         => string.Equals(mode, FamilyCorrection, StringComparison.Ordinal)
-           || string.Equals(mode, EditFamilyInfo, StringComparison.Ordinal);
+           || string.Equals(mode, EditFamilyInfo, StringComparison.Ordinal)
+           || string.Equals(mode, MemberChange, StringComparison.Ordinal);
+
+    /// <summary>
+    /// 是否属于「动态管理变更流程模式」：经济复核 + 三个变更入口。
+    /// 这些模式的表单读写都要求办理信息变更权限（CHANGE_MANAGE），对齐桌面
+    /// <c>ChangeViewModel.EnsureChangeManagePermissionAsync</c>（各入口最前统一拦截）。
+    /// </summary>
+    public static bool IsChangeFlowMode(string? mode)
+        => AllowsNonEditable(mode);
 
     /// <summary>
     /// 是否放行「非草稿档案」的写回（Core <c>UpdateAsync</c> 的 <c>allowNonEditable</c> 参数）。
-    /// <para>三个模式都需要：经济复核要在 <c>Approved</c> 档案上写回 Step3 经济与 Step5 判定；
-    /// 两个变更入口要写回全表单。</para>
+    /// <para>四个模式都需要：经济复核要在 <c>Approved</c> 档案上写回 Step3 经济与 Step5 判定；
+    /// 三个变更入口要写回全表单。家庭成员变更模式另有专用 member-change 端点，
+    /// PUT/classify 直调会被服务层拒绝，避免把结构变化写进在保档案。</para>
     /// <para><b>必须与 <see cref="IsChangeEntry"/> 分开</b>——准入校验只对两个变更入口做
     ///（经济复核保持零准入现状），而写回放行三者都要。混用会让 <c>mode=review</c> 保存时
     /// 落到「仅草稿状态的申请可以保存」分支，已审批档案的经济数据存不进去，
@@ -555,7 +578,7 @@ public static class ApplicationFormModes
 
     /// <summary>是否为白名单内的已知模式（null = 未指定，按普通编辑处理）。</summary>
     public static bool IsKnown(string? mode)
-        => mode is null or Review or FamilyCorrection or EditFamilyInfo;
+        => mode is null or Review or FamilyCorrection or EditFamilyInfo or MemberChange;
 }
 
 #endregion

@@ -214,6 +214,8 @@ function memberMeta(member: ChangeMember): string {
           type="primary"
           plain
           v-if="!detail.isStopped"
+          :disabled="!detail.canManage || Boolean(busy)"
+          :loading="Boolean(busy)"
           @click="emit('economic-review')"
         >
           经济状况复核

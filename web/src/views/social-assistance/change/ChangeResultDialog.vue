@@ -9,6 +9,10 @@ const props = defineProps<{
   result: ChangeOperationResult | null
   /** 单人户整户停止等场景的标题覆盖。 */
   title?: string
+  /** 新档案去向：edit=去完善新档案（默认）；archive=停旧建新后直接进档案制作（户主变更同桌面）。 */
+  newApplicationTarget?: 'edit' | 'archive'
+  /** archive 去向时档案制作页的展示标题（经济复核 / 成员变更 / 户主变更）。 */
+  newApplicationTitle?: string
 }>()
 
 const emit = defineEmits<{
@@ -38,6 +42,17 @@ function goNewApplication(): void {
   const newId = props.result.newApplicationId
   navigatingAway.value = true
   visible.value = false
+  if (props.newApplicationTarget === 'archive') {
+    void router.push({
+      path: '/archives/production',
+      query: {
+        businessType: 'EconomicReview',
+        businessId: String(newId),
+        ...(props.newApplicationTitle ? { title: props.newApplicationTitle } : {}),
+      },
+    })
+    return
+  }
   void router.push(`/applications/${newId}/edit`)
 }
 
@@ -116,7 +131,7 @@ function close(): void {
     <template #footer>
       <el-button @click="close">关闭</el-button>
       <el-button v-if="hasNewApplication" type="primary" @click="goNewApplication">
-        去完善新档案
+        {{ newApplicationTarget === 'archive' ? '进入档案制作' : '去完善新档案' }}
       </el-button>
     </template>
   </el-dialog>

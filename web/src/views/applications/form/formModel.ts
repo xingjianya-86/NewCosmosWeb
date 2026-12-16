@@ -107,6 +107,7 @@ export function normalizeForm(
     survey: { ...empty.survey, ...(input.survey ?? {}) },
     visitRecords: Array.isArray(input.visitRecords) ? input.visitRecords : [],
     classification: { ...empty.classification, ...(input.classification ?? {}) },
+    updatedAt: input.updatedAt ?? null,
   }
 }
 

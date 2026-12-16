@@ -52,6 +52,12 @@ public class EconomicReviewContext
     /// </summary>
     public bool IsFamilyCorrection { get; set; }
 
+    /// <summary>复核工作档模式：旧档未改动，只要草稿与旧档存在数据差异就必须生成新档并停旧档。</summary>
+    public bool ForceRebuild { get; set; }
+
+    /// <summary>复核工作新档 ID（&gt;0 时最终提交原地定稿该草稿并停旧档，不再新建第二份档案）。</summary>
+    public long WorkingDraftId { get; set; }
+
     // ── 覆写前捕获的变更前旧值 ──
     // 经济复核入口（表单 ExecuteReviewSaveAsync）优先传向导入口（LoadApplicationAsync）固化的快照
     //（_entryApplicationSnapshot）：步骤保存/Step5 判定落库已把新经济数据写回本档，
@@ -230,6 +236,12 @@ public class MemberChangeContext
     public decimal NewRigidExpenditure { get; set; }
     public int NewFamilySize { get; set; }
     public string OperatorName { get; set; } = string.Empty;
+
+    /// <summary>入口版本（旧档加载时 updated_at）：提交时作乐观并发校验，null 不校验。</summary>
+    public DateTime? ExpectedUpdatedAt { get; set; }
+
+    /// <summary>成员变更工作草稿 ID（&gt;0 时原地定稿该草稿并停旧档，旧档关联数据全程不改）。</summary>
+    public long WorkingDraftId { get; set; }
 }
 
 /// <summary>
@@ -502,6 +514,10 @@ public interface IChangeService
     /// 执行经济复核
     /// </summary>
     Task<Result<ChangeResult>> ExecuteEconomicReviewAsync(EconomicReviewContext context, CancellationToken ct = default);
+
+    /// <summary>创建工作副本（独立 Draft 新档，不停止旧档、不改旧档数据）。</summary>
+    Task<Result<long>> CreateWorkingDraftAsync(
+        long sourceApplicationId, string chainType, string operatorName, CancellationToken ct = default);
 
     /// <summary>
     /// 执行家庭成员变更（增员/减员后重新认定，停旧建新）

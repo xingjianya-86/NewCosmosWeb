@@ -9,6 +9,8 @@ import {
   deleteApplication,
   getApplicationForm,
   isFullApplicationForm,
+  previewMemberChangeClassification,
+  previewReviewClassification,
   updateApplicationForm,
   type ApplicationFormMode,
 } from '@/api/applicationForm'
@@ -16,11 +18,13 @@ import { getErrorMessage } from '@/api/http'
 import { completeRemoteAssistance } from '@/api/remoteAssistance'
 import { useAuthStore } from '@/stores/auth'
 import {
+  getChangeManagementFilters,
   getEconomicReviewSnapshot,
   submitEconomicReview as submitEconomicReviewApi,
   submitMemberChange,
 } from '@/api/changeManagement'
 import type {
+  ChangeManagementFilters,
   EconomicReviewSnapshot,
   MemberAddRequest,
   MemberChangeRequest,
@@ -84,6 +88,46 @@ const rosterSnapshot = ref<RosterSnapshot>({
   support: new Map(),
   hasBaseline: false,
 })
+
+/** 家庭成员变更模式：逐人增/减员原因登记（桌面 _addedMemberReasons / _removedMemberEntries）。 */
+interface MemberChangeReasonDraft {
+  reasonCode: string
+  reasonName: string
+  eventDate: string
+  eventTime?: string | null
+  remark?: string | null
+}
+let addedMemberReasons = new WeakMap<object, MemberChangeReasonDraft>()
+const removedMemberReasons = new Map<number, MemberChangeReasonDraft>()
+const memberChangeFilters = ref<ChangeManagementFilters | null>(null)
+
+function resetMemberChangeReasons(): void {
+  addedMemberReasons = new WeakMap<object, MemberChangeReasonDraft>()
+  removedMemberReasons.clear()
+}
+
+function handleMemberAddedWithReason(payload: {
+  member: object
+  reason: MemberChangeReasonDraft
+}): void {
+  addedMemberReasons.set(payload.member, payload.reason)
+}
+
+function handleMemberRemovedWithReason(payload: {
+  memberId: number
+  reason: MemberChangeReasonDraft
+}): void {
+  removedMemberReasons.set(payload.memberId, payload.reason)
+}
+
+async function loadMemberChangeFilters(): Promise<void> {
+  if (!isMemberChangeRequest.value) return
+  try {
+    memberChangeFilters.value = await getChangeManagementFilters()
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '成员变更原因选项加载失败'))
+  }
+}
 
 let loadTicket = 0
 /** 新建保存后跳编辑地址时，跳过路由监听触发的一次重新加载，避免覆盖后续分类结果。 */
@@ -149,6 +193,13 @@ const isEditFamilyInfoRequest = computed(() => {
   return text === 'edit-family-info'
 })
 
+/** 动态管理「家庭成员变更」入口（桌面 `FormOperationMode.MemberChange`）。 */
+const isMemberChangeRequest = computed(() => {
+  const value = route.query.mode
+  const text = Array.isArray(value) ? (value[0] ?? '') : (value ?? '')
+  return text === 'member-change'
+})
+
 /**
  * 随请求带给服务端的入口模式（GET / 保存 / 分类判定共用；普通编辑为 undefined）。
  * 服务端按白名单校验，并据此放行「已审批档案直接保存 / 判定」与家庭信息修正的周期准入。
@@ -157,6 +208,7 @@ const requestMode = computed<ApplicationFormMode | undefined>(() => {
   if (isReviewRequest.value) return 'review'
   if (isFamilyCorrectionRequest.value) return 'family-correction'
   if (isEditFamilyInfoRequest.value) return 'edit-family-info'
+  if (isMemberChangeRequest.value) return 'member-change'
   return undefined
 })
 
@@ -193,7 +245,9 @@ const completionRequired = computed(() => Boolean(form.value.completionRequired)
 const isChangeEntryRequest = computed(
   () =>
     !isNew.value &&
-    (isFamilyCorrectionRequest.value || isEditFamilyInfoRequest.value) &&
+    (isFamilyCorrectionRequest.value ||
+      isEditFamilyInfoRequest.value ||
+      isMemberChangeRequest.value) &&
     !completionRequired.value,
 )
 
@@ -237,6 +291,9 @@ const saveButtonTitle = computed(() => {
   if (isReviewRequest.value) return '保存经济数据（提交复核前必须保存）'
   if (completionRequired.value) return '保存补全进度'
   if (isChangeEntryRequest.value) {
+    if (isMemberChangeRequest.value) {
+      return '提交家庭成员变更：先在第 2 步增删成员、第 3 步调整经济，由服务端重算收入并重新认定'
+    }
     return isFamilyCorrectionRequest.value
       ? '保存家庭信息修正进度（状态保持已审批，不降级为草稿）'
       : '保存编辑进度（状态保持已审批，不降级为草稿）'
@@ -259,20 +316,25 @@ const saveButtonTitle = computed(() => {
  */
 function isStepReadonly(step: number): boolean {
   if (isReviewRequest.value) return step <= 2
+  if (isMemberChangeRequest.value && !completionRequired.value) return step === 1
   if (isChangeEntryRequest.value) return false
   return isViewMode.value
 }
 
-/** 变更入口横幅文案：逐字对齐桌面 `ModeBannerText`。 */
-const changeEntryNoticeTitle = computed(() =>
-  isFamilyCorrectionRequest.value ? '家庭信息修正模式' : '编辑家庭信息模式',
-)
+/** 变更入口横幅文案：家庭成员变更逐字对齐桌面 ModeBannerText，其余两个同前。 */
+const changeEntryNoticeTitle = computed(() => {
+  if (isMemberChangeRequest.value) return '家庭成员变更模式'
+  return isFamilyCorrectionRequest.value ? '家庭信息修正模式' : '编辑家庭信息模式'
+})
 
-const changeEntryNoticeText = computed(() =>
-  isFamilyCorrectionRequest.value
+const changeEntryNoticeText = computed(() => {
+  if (isMemberChangeRequest.value) {
+    return '可增减家庭成员并调整经济，重新认定后旧档案停用、生成新档案'
+  }
+  return isFamilyCorrectionRequest.value
     ? '可修正家庭信息并重新认定（户主姓名/身份证锁定）'
-    : '可编辑家庭信息（户主姓名/身份证锁定）',
-)
+    : '可编辑家庭信息（户主姓名/身份证锁定）'
+})
 
 /** 复核横幅状态（el-alert 的 description 会被 #default 覆盖，故统一走 computed）。 */
 const reviewNoticeType = computed<'warning' | 'error'>(() =>
@@ -304,6 +366,7 @@ const modeLabel = computed(() => {
   if (isRemoteAssistance.value) return isReadonly.value ? '已办结' : '办理中'
   if (isReviewRequest.value) return '经济复核'
   if (isChangeEntryRequest.value) {
+    if (isMemberChangeRequest.value) return '家庭成员变更'
     return isFamilyCorrectionRequest.value ? '家庭信息修正' : '编辑家庭信息'
   }
   return isReadonly.value ? '查看' : '编辑'
@@ -354,6 +417,7 @@ function applyForm(data: ApplicationFormModel): void {
   form.value = normalized
   // 加载/分类回填即刷新名册快照：接管链的增减检测必须以最新库内状态为基准。
   refreshRosterSnapshot()
+  resetMemberChangeReasons()
 }
 
 async function loadForm(): Promise<void> {
@@ -398,9 +462,12 @@ async function loadForm(): Promise<void> {
     if (form.value.completionRequired && !isReviewRequest.value) {
       form.value.currentStep = 5
     }
-    // 变更入口模式（家庭信息修正 / 编辑家庭信息）：桌面 Initialization 把 UI 归位到第 1 步
-    // （从户主信息开始）；数据库 current_step 保持原值，由 persist() 写回时省略该列。
-    if (isChangeEntryRequest.value) {
+    // 家庭成员变更模式：桌面 Initialization 把 UI 归位到第 2 步（从家庭成员开始）。
+    if (isMemberChangeRequest.value && !completionRequired.value) {
+      form.value.currentStep = 2
+    } else if (isChangeEntryRequest.value) {
+      // 变更入口模式（家庭信息修正 / 编辑家庭信息）：桌面 Initialization 把 UI 归位到第 1 步
+      // （从户主信息开始）；数据库 current_step 保持原值，由 persist() 写回时省略该列。
       form.value.currentStep = 1
     }
     // 复核模式：表单加载成功即固化旧值快照（必须早于任何分类判定/经济覆写）
@@ -503,10 +570,15 @@ async function persist(options: { updateRoute?: boolean } = {}): Promise<Persist
   // 及桌面 MemberChangeTakeoverPolicy 三侧同口径。
   const inForceStatus = form.value.status === 'Approved' || form.value.status === 'Completed'
   if (isChangeEntryRequest.value && !creating && inForceStatus) {
-    const structural = detectRosterStructuralChange(payload)
+    // 用未克隆的响应式表单做检测：新增成员的逐人原因挂在原始行对象上（WeakMap）。
+    const structural = detectRosterStructuralChange(form.value)
     if (structural) {
-      await executeMemberChangeTakeover(structural)
+      await executeMemberChangeTakeover(structural, payload)
       return { id: form.value.id, memberChangeTakeover: true }
+    }
+    if (isMemberChangeRequest.value) {
+      // 桌面 ExecuteMemberChangeSaveAsync 首道校验：成员变更模式必须检出结构变化。
+      throw new Error('未检测到家庭成员变化（增员、减员或身份类型变更），无需执行成员变更')
     }
   }
 
@@ -518,6 +590,7 @@ async function persist(options: { updateRoute?: boolean } = {}): Promise<Persist
   if (result.applicationNo) form.value.applicationNo = result.applicationNo
   if (result.status) form.value.status = result.status
   if (result.statusText) form.value.statusText = result.statusText
+  if (result.updatedAt) form.value.updatedAt = result.updatedAt
   completionCompleted.value = Boolean(result.completionCompleted)
   if (creating && !result.status) {
     form.value.status = isRemoteAssistance.value ? 'RemoteAssistanceDraft' : 'Draft'
@@ -598,6 +671,33 @@ async function handleClassify(): Promise<void> {
   classifying.value = true
   actionError.value = ''
   try {
+    if (isMemberChangeRequest.value && !completionRequired.value) {
+      // 成员变更模式（桌面 DetermineClassificationAsync 内存判定同语义）：
+      // 只按表单当前成员/赡养人/经济试算并回填界面，不落库、不写旧档。
+      if (form.value.id <= 0) throw new Error('表单尚未加载完成，无法分类判定')
+      const payload = cloneForm(form.value)
+      Reflect.deleteProperty(payload, 'currentStep')
+      const preview = await previewMemberChangeClassification(form.value.id, payload)
+      form.value.classification = preview.classification
+      if (preview.economy) form.value.economy = preview.economy
+      form.value.currentStep = 5
+      ElMessage.success('分类判定试算完成（未落库，提交家庭成员变更时统一生效）')
+      return
+    }
+
+    if (isReviewRequest.value) {
+      // 复核模式 Step5 分类判定：事务内试算后回滚，不修改旧档（最终提交复核时才生成新档并停旧档）
+      if (form.value.id <= 0) throw new Error('表单尚未加载完成，无法分类判定')
+      const payload = cloneForm(form.value)
+      Reflect.deleteProperty(payload, 'currentStep')
+      const preview = await previewReviewClassification(form.value.id, payload)
+      form.value.classification = preview.classification
+      if (preview.economy) form.value.economy = preview.economy
+      form.value.currentStep = 5
+      ElMessage.success('分类判定试算完成（未落库，提交经济复核时统一生效）')
+      return
+    }
+
     const saved = await persist()
     if (saved.memberChangeTakeover) return
     if (form.value.id <= 0) throw new Error('保存后未取得申请编号，无法分类认定')
@@ -626,8 +726,19 @@ async function handleClassify(): Promise<void> {
 async function handleGoArchive(): Promise<void> {
   if (isReadonly.value || submitting.value || classifying.value) return
 
-  if (!hasClassification.value) {
+  // 家庭成员变更模式由成员变更链路统一重新认定，不要求先做 Step5 分类判定（桌面同款跳过 ValidateStep5）。
+  if (!hasClassification.value && !isMemberChangeRequest.value) {
     ElMessage.warning('请先完成分类判定')
+    return
+  }
+
+  // 成员变更模式（桌面 ExecuteMemberChangeSaveAsync 首道校验）：变更原因必填（独立字段）。
+  if (
+    isMemberChangeRequest.value &&
+    !completionRequired.value &&
+    !memberChangeReason.value.trim()
+  ) {
+    ElMessage.warning('请填写本次变更原因')
     return
   }
 
@@ -808,8 +919,8 @@ const reviewSnapshot = ref<EconomicReviewSnapshot | null>(null)
 const reviewLoading = ref(false)
 /** 复核事由（写入 change_records.change_reason）。 */
 const reviewReason = ref('')
-/** 家庭信息修正模式：Core 会额外校验档案属于当前经济复核周期。 */
-const isFamilyCorrection = ref(false)
+/** 家庭成员变更模式独立「本次变更原因」（不再复用 Step4 原因详情，避免覆盖/污染调查表）。 */
+const memberChangeReason = ref('')
 
 async function loadReviewSnapshot(): Promise<void> {
   if (!applicationId.value || !isReviewRequest.value) return
@@ -848,7 +959,6 @@ async function submitEconomicReview(): Promise<void> {
 
     const result = await submitEconomicReviewApi(form.value.id, {
       reviewReason: reviewReason.value.trim() || null,
-      isFamilyCorrection: isFamilyCorrection.value,
       old: reviewSnapshot.value,
     })
 
@@ -856,13 +966,26 @@ async function submitEconomicReview(): Promise<void> {
       ElMessage.success(
         `经济复核完成：${result.oldClassificationName} → ${result.newClassificationName}，已停旧建新生成新档案`,
       )
-      // 路由参数变化会触发 loadForm，自动载入新档案
-      await router.replace(`/applications/${result.newApplicationId}/edit`)
+      // 对齐桌面 ExecuteReviewSaveAsync:1023-1029：重建后直接进档案制作（标题「经济复核」）
+      await router.push({
+        path: '/archives/production',
+        query: {
+          businessType: 'EconomicReview',
+          businessId: String(result.newApplicationId),
+          title: '经济复核',
+          ...(returnTo.value ? { returnTo: returnTo.value } : {}),
+        },
+      })
       return
     }
 
-    ElMessage.success('经济复核完成：分类与保障金无变化，结果留在原档')
-    await loadForm()
+    // 对齐桌面 L989-993：未生成新档案 → 提示后返回动态管理变更页
+    ElMessage.success('经济复核完成：分类与保障金无变化，未生成新档案')
+    if (returnTo.value) {
+      await router.push(returnTo.value)
+    } else {
+      await loadForm()
+    }
   } catch (error) {
     actionError.value = getErrorMessage(error, '经济复核失败')
     ElMessage.error(actionError.value)
@@ -917,11 +1040,11 @@ interface RosterStructuralChange {
   removed: RosterRowRef[]
   /** 身份类型变更：共同生活→赡养（接管时按减员登记，弹窗按桌面文案单列一类）。 */
   categoryOut: RosterRowRef[]
-  /** 赡养→共同生活跨块移动：单次保存无法完成（库内赡养行未删，增员校验判重），须两步办理。 */
-  crossIn: RosterRowRef[]
+  /** 身份类型变更：赡养抚养扶养→共同生活（同为身份变更，单事务可办理）。 */
+  categoryIn: RosterRowRef[]
   /** 新增赡养人（身份证不在加载快照两条名册内；含未填身份证的新行——交必填校验拦截）。 */
   addedSupport: SupporterAddRow[]
-  /** 纯减员赡养人（不含"赡养→共同生活"跨块移动，那类进 crossIn）。 */
+  /** 纯减员赡养人（不含“赡养→共同生活”身份变更，那类进 categoryIn）。 */
   removedSupport: RosterRowRef[]
 }
 
@@ -1031,31 +1154,31 @@ function detectRosterStructuralChange(payload: ApplicationFormModel): RosterStru
   }
 
   // 赡养减员：加载快照赡养名册里、本次两条名册都没有的身份证；
-  // 去了共同生活名册的属跨块移动 → 进 crossIn（两步办理），不在此计。
+  // 去了共同生活名册的属身份类型变更（赡养→共同生活）→ 进 categoryIn，不在此计。
   const removedSupport: RosterRowRef[] = []
   for (const [key, ref] of loaded.support) {
     if (currentSupport.has(key) || currentShared.has(key)) continue
     removedSupport.push(ref)
   }
 
-  const crossIn: RosterRowRef[] = []
-  for (const [key, member] of currentShared) {
-    if (!loaded.shared.has(key) && loaded.support.has(key)) {
-      crossIn.push({ id: member.id, name: member.name })
-    }
+  const categoryIn: RosterRowRef[] = []
+  for (const [key, ref] of loaded.support) {
+    if (currentSupport.has(key)) continue
+    const moved = currentShared.get(key)
+    if (moved) categoryIn.push({ id: ref.id, name: moved.name })
   }
 
   if (
     added.length === 0 &&
     removed.length === 0 &&
     categoryOut.length === 0 &&
-    crossIn.length === 0 &&
+    categoryIn.length === 0 &&
     addedSupport.length === 0 &&
     removedSupport.length === 0
   ) {
     return null
   }
-  return { added, removed, categoryOut, crossIn, addedSupport, removedSupport }
+  return { added, removed, categoryOut, categoryIn, addedSupport, removedSupport }
 }
 
 /**
@@ -1074,6 +1197,12 @@ function buildMemberChangeConfirmText(change: RosterStructuralChange): string {
       (item) => `${item.name || '未命名'}（共同生活成员→赡养抚养扶养）`,
     )
     parts.push(`身份类型变更 ${change.categoryOut.length} 人：${transitions.join('、')}`)
+  }
+  if (change.categoryIn.length > 0) {
+    const transitions = change.categoryIn.map(
+      (item) => `${item.name || '未命名'}（赡养抚养扶养→共同生活成员）`,
+    )
+    parts.push(`身份类型变更 ${change.categoryIn.length} 人：${transitions.join('、')}`)
   }
   return (
     `检测到家庭成员变化（${parts.join('、')}）。` +
@@ -1102,22 +1231,16 @@ function todayString(): string {
 
 /**
  * 成员增减接管执行（桌面 ExecuteMemberChangeSaveAsync 的 Web 对应）：
- * 二次确认 → 调既有成员变更端点（CHANGE_MANAGE 权限/数据范围/事务/停旧建新+变更记录都在那条链上；
- * 赡养行的增/减经元素 memberCategory 显式声明，端点按其落 member_category 并与库内比对）
- * → 整单表单落进新档案（桌面同事务落成员+经济+调查；赡养行由新档的 supporters 块整体 upsert）
- * → 按新经济刷新分类 → 进入档案制作（桌面 ValidationAndSubmit.cs:1421-1431 的去向，照做）。
- * 取消确认抛 MemberChangeCancelledError 中止保存；失败文案都指明可重试路径。
+ * 二次确认 → 调成员变更端点（CHANGE_MANAGE 权限/数据范围/单事务全在服务端）：
+ * 服务端同一事务内落整单表单（成员/赡养人/经济明细，按表单现值重算收入）→ Core 以重算后的
+ * New* 重新认定分类并停旧建新 + 写逐人变更明细 → 直接进入档案制作（桌面 L1421-1431 的去向）。
+ * 逐人增/减员原因：家庭成员变更模式取表单弹窗登记值，其余入口沿用桌面自动接管合成 AUTO。
+ * 取消确认抛 MemberChangeCancelledError 中止保存；任何一步失败都整体回滚，不留半成品。
  */
-async function executeMemberChangeTakeover(change: RosterStructuralChange): Promise<void> {
-  // 赡养→共同生活跨块移动：库内赡养行未删除前，增员校验判重，单次保存无法完成——先引导两步办理，
-  // 否则接管已提交（旧档已停）而新档落单失败，会留下半成品状态。
-  if (change.crossIn.length > 0) {
-    const names = change.crossIn.map((item) => item.name || '未命名').join('、')
-    throw new Error(
-      `「${names}」当前登记为赡养抚养扶养人：请先在赡养抚养扶养区块删除该成员并保存，再新增为共同生活成员。`,
-    )
-  }
-
+async function executeMemberChangeTakeover(
+  change: RosterStructuralChange,
+  payload: ApplicationFormModel,
+): Promise<void> {
   // 新增行必须填全姓名/身份证号：否则服务端会静默跳过，增员登记与人数都会丢（桌面同款兜底）。
   const blankAdded = change.added.filter(
     (member) => !member.name.trim() || !normalizeIdCard(member.idCard),
@@ -1134,51 +1257,66 @@ async function executeMemberChangeTakeover(change: RosterStructuralChange): Prom
     )
   }
 
-  // 二次确认：文案逐字对齐桌面 L1125-1127；取消 → 中止本次保存（不写任何数据）。
-  try {
-    await ElMessageBox.confirm(
-      escapeHtml(buildMemberChangeConfirmText(change)).replace(/\n/g, '<br/>'),
-      '家庭成员变更',
-      {
-        type: 'warning',
-        dangerouslyUseHTMLString: true,
-        confirmButtonText: '继续',
-        cancelButtonText: '取消',
-      },
-    )
-  } catch {
-    throw new MemberChangeCancelledError()
+  // 二次确认仅用于「家庭信息修正 / 编辑家庭信息」的自动接管（桌面 TryTakeOverMemberChangeAsync）；
+  // 家庭成员变更模式已在增删成员时逐人登记原因，提交时直接执行不再全局确认（桌面同款）。
+  if (!isMemberChangeRequest.value) {
+    try {
+      await ElMessageBox.confirm(
+        escapeHtml(buildMemberChangeConfirmText(change)).replace(/\n/g, '<br/>'),
+        '家庭成员变更',
+        {
+          type: 'warning',
+          dangerouslyUseHTMLString: true,
+          confirmButtonText: '继续',
+          cancelButtonText: '取消',
+        },
+      )
+    } catch {
+      throw new MemberChangeCancelledError()
+    }
   }
 
-  // 减员：共同生活行（含身份类型变更的旧身份行）声明 SharedLiving；赡养行声明 Support——
-  // 服务端以库内实际类别为准并与该声明比对，不符即拒（防批量减员误删赡养行）。
+  const autoReason = (): MemberChangeReasonDraft => ({
+    reasonCode: AUTO_REASON_CODE,
+    reasonName: AUTO_REASON_NAME,
+    eventDate: todayString(),
+    eventTime: null,
+    remark: AUTO_REASON_REMARK,
+  })
+  const reasonForRemoved = (memberId: number): MemberChangeReasonDraft =>
+    removedMemberReasons.get(memberId) ?? autoReason()
+  const removalRequest = (
+    item: RosterRowRef,
+    memberCategory: string,
+  ): MemberRemoveRequest => {
+    const reason = reasonForRemoved(item.id)
+    return {
+      memberId: item.id,
+      memberCategory,
+      reasonCode: reason.reasonCode,
+      reasonName: reason.reasonName,
+      eventDate: reason.eventDate || todayString(),
+      eventTime: reason.eventTime ?? null,
+      remark: reason.remark ?? null,
+    }
+  }
+
+  // 减员：共同生活行（含共同生活→赡养身份变更的旧身份行）声明 SharedLiving；
+  // 赡养行（含赡养→共同生活身份变更的旧身份行）声明 Support——
+  // 服务端以库内实际类别为准并与该声明比对，不符即拒。原因列表仅用于提供逐人原因，
+  // 实际增/减/身份变更由服务端按名册权威推导。
   const removals: MemberRemoveRequest[] = [
-    ...[...change.removed, ...change.categoryOut].map(
-      (item): MemberRemoveRequest => ({
-        memberId: item.id,
-        memberCategory: 'SharedLiving',
-        reasonCode: AUTO_REASON_CODE,
-        reasonName: AUTO_REASON_NAME,
-        eventDate: todayString(),
-        eventTime: null,
-        remark: AUTO_REASON_REMARK,
-      }),
+    ...[...change.removed, ...change.categoryOut].map((item) =>
+      removalRequest(item, 'SharedLiving'),
     ),
-    ...change.removedSupport.map(
-      (item): MemberRemoveRequest => ({
-        memberId: item.id,
-        memberCategory: 'Support',
-        reasonCode: AUTO_REASON_CODE,
-        reasonName: AUTO_REASON_NAME,
-        eventDate: todayString(),
-        eventTime: null,
-        remark: AUTO_REASON_REMARK,
-      }),
+    ...[...change.removedSupport, ...change.categoryIn].map((item) =>
+      removalRequest(item, 'Support'),
     ),
   ]
   const additions: MemberAddRequest[] = [
-    ...change.added.map(
-      (member): MemberAddRequest => ({
+    ...change.added.map((member): MemberAddRequest => {
+      const reason = addedMemberReasons.get(member) ?? autoReason()
+      return {
         name: member.name.trim(),
         idCard: normalizeIdCard(member.idCard),
         relationshipToHead: member.relation,
@@ -1188,12 +1326,12 @@ async function executeMemberChangeTakeover(change: RosterStructuralChange): Prom
         healthStatus: member.healthStatus || null,
         phone: member.phone || null,
         memberCategory: 'SharedLiving',
-        reasonCode: AUTO_REASON_CODE,
-        reasonName: AUTO_REASON_NAME,
-        eventDate: todayString(),
-        remark: AUTO_REASON_REMARK,
-      }),
-    ),
+        reasonCode: reason.reasonCode,
+        reasonName: reason.reasonName,
+        eventDate: reason.eventDate || todayString(),
+        remark: reason.remark ?? null,
+      }
+    }),
     // 赡养增员：类别显式声明 Support（服务端据此落 member_category='Support' 并写赡养列）。
     // 赡养卡无出生日期字段 → birthDate 传空，服务端按身份证回推；
     // 理由照发 AUTO（桌面自动接管同样给赡养增员合成理由，服务端 SUPPORT 侧只是豁免必填）。
@@ -1223,48 +1361,34 @@ async function executeMemberChangeTakeover(change: RosterStructuralChange): Prom
 
   // 变更原因：复用表单「原因详情」（桌面 ApplicationReasonDetail = Step4 入户调查），
   // 为空时给桌面同款默认值。
-  const changeReason =
-    form.value.survey.applicationReasonDetail.trim() ||
-    form.value.basic.applicationReasonDetail.trim() ||
-    '家庭成员变更'
+  const changeReason = isMemberChangeRequest.value
+    ? memberChangeReason.value.trim()
+    : (form.value.survey.applicationReasonDetail.trim() ||
+       form.value.basic.applicationReasonDetail.trim() ||
+       '家庭成员变更')
 
-  const request: MemberChangeRequest = { changeReason, additions, removals, modifications: [] }
+  const request: MemberChangeRequest = {
+    changeReason,
+    additions,
+    removals,
+    modifications: [],
+    entryVersion: form.value.updatedAt ?? null,
+    // 整单表单块随成员变更同事务落库并重算收入（桌面 ExecuteMemberChangeSaveAsync 同顺序）。
+    // 不携带 survey：桌面成员变更事务不落入户调查表（原因本身已随 changeReason 写入变更记录）。
+    form: {
+      members: payload.members,
+      supporters: payload.supporters,
+      economy: payload.economy,
+      economicDetails: payload.economicDetails,
+      alimonyFamilySize: payload.alimonyFamilySize ?? null,
+    },
+  }
   const oldId = form.value.id
   const result = await submitMemberChange(oldId, request)
   if (!result.rebuilt || !(result.newApplicationId > 0)) {
     throw new Error('家庭成员变更未生成新档案，请稍后重试，或到动态管理的「家庭成员变更」办理')
   }
   const newId = result.newApplicationId
-
-  // 新档承载整单表单：先把本地表单切到新档，再以普通保存写入
-  //（不带 mode——新档是草稿，change-entry 准入只放行在保档案；current_step 由停旧建新置 5，不覆盖）。
-  form.value.id = newId
-  form.value.status = 'Draft'
-  form.value.statusText = '草稿'
-  refreshRosterSnapshot()
-  const followPayload = cloneForm(form.value)
-  Reflect.deleteProperty(followPayload, 'currentStep')
-  try {
-    await updateApplicationForm(newId, followPayload)
-  } catch (error) {
-    // 接管已提交（旧档已停、新档已建）：路由切到新档并跳过重新加载，保留本地录入供重试。
-    skipNextRouteLoad = true
-    void router.replace(`/applications/${newId}/edit`)
-    throw new Error(
-      `家庭成员变更已完成（旧档案已停止，新档案 #${newId}），但表单其余数据保存失败：` +
-        `${getErrorMessage(error, '保存失败')}。请再次点击保存重试。`,
-    )
-  }
-
-  // 按新经济刷新分类：服务端接管时按旧档经济判定，桌面则在接管事务内以表单现值重新判定。
-  try {
-    const classified = await classifyApplication(newId, followPayload)
-    if (isFullApplicationForm(classified)) applyForm(classified)
-  } catch (error) {
-    ElMessage.warning(
-      `分类认定刷新失败：${getErrorMessage(error, '判定失败')}，新档案沿用成员变更时的判定结果，请核对后再归档`,
-    )
-  }
 
   ElMessage.success(`家庭成员变更已完成：旧档案已停止，新档案 #${newId} 已建立，正在进入档案制作`)
   await router.push({
@@ -1297,6 +1421,7 @@ watch(
 
 onMounted(() => {
   void loadForm()
+  void loadMemberChangeFilters()
 })
 </script>
 
@@ -1376,9 +1501,6 @@ onMounted(() => {
             placeholder="复核事由（可空，默认：经济复核）"
             clearable
           />
-          <el-checkbox v-model="isFamilyCorrection">
-            家庭信息修正模式（须在当前复核周期内）
-          </el-checkbox>
         </div>
       </template>
     </el-alert>
@@ -1394,7 +1516,7 @@ onMounted(() => {
       description="本档案由导入库建档，分类与保障金为建档时的历史在享值，不因经济数据变动而重算；第 5 步分类认定与一事一议已锁定。完成数据补全后方可重新认定。"
     />
 
-    <!-- 变更入口模式横幅（家庭信息修正 / 编辑家庭信息）：文案逐字对齐桌面 ModeBannerText -->
+    <!-- 变更入口模式横幅（家庭成员变更 / 家庭信息修正 / 编辑家庭信息）：文案对齐桌面 ModeBannerText -->
     <el-alert
       v-if="isChangeEntryRequest"
       class="review-notice"
@@ -1404,10 +1526,22 @@ onMounted(() => {
       :title="changeEntryNoticeTitle"
     >
       <template #default>
-        <p class="review-desc">
+        <div v-if="isMemberChangeRequest" class="review-desc">
+          {{ changeEntryNoticeText }}
+          <el-input
+            v-model="memberChangeReason"
+            maxlength="500"
+            show-word-limit
+            type="textarea"
+            :rows="2"
+            placeholder="本次变更原因（必填，写入变更记录；不改动原调查表内容）"
+            style="margin-top: 8px"
+          />
+        </div>
+        <p v-else class="review-desc">
           {{ changeEntryNoticeText }}。五步全部可编辑，第 5 步可重新认定；保存不会把档案降级为草稿，
-          也不会新建档案（直接更新原档）。检测到共同生活成员增减（含身份类型变更）时，保存会弹出
-          「家庭成员变更」确认：继续即停止旧档案并建立新档案（与桌面同款接管）；赡养人增减按普通保存直接更新原档。
+          也不会新建档案（直接更新原档）。检测到家庭成员增减（含共同生活成员与赡养抚养扶养人、身份类型变更）时，
+          保存会弹出「家庭成员变更」确认：继续即停止旧档案并建立新档案（与桌面同款接管，收入按表单现值重算后重新认定）。
         </p>
       </template>
     </el-alert>
@@ -1502,6 +1636,10 @@ onMounted(() => {
             :form="form"
             :readonly="isStepReadonly(2)"
             :non-draft-editable="isChangeEntryRequest"
+            :member-change-mode="isMemberChangeRequest && !completionRequired"
+            :change-filters="memberChangeFilters"
+            @member-added-with-reason="handleMemberAddedWithReason"
+            @member-removed-with-reason="handleMemberRemovedWithReason"
           />
           <Step3Economy
             v-else-if="currentStep === 3"
@@ -1511,7 +1649,13 @@ onMounted(() => {
           <Step4Survey
             v-else-if="currentStep === 4"
             :form="form"
-            :busy="saving || classifying || submitting || isPlainReadonly"
+            :busy="
+              saving ||
+              classifying ||
+              submitting ||
+              isPlainReadonly ||
+              (isMemberChangeRequest && !completionRequired)
+            "
             :date-locked="completionRequired"
           />
           <!-- 异地协助：不走分类认定，隐藏判定入口，出口是底部「办结」（与桌面 Step5 提示同口径） -->
@@ -1559,7 +1703,7 @@ onMounted(() => {
       <div class="form-actions__cell">
         <!-- 复核模式必须能保存：提交复核前要把 Step3 经济写回档案（服务端 New* 读档案现值） -->
         <el-button
-          v-if="!isReadonly || isReviewRequest"
+          v-if="(!isReadonly || isReviewRequest) && !isMemberChangeRequest"
           :loading="saving"
           :disabled="classifying || submitting || completing || !formReady"
           :title="saveButtonTitle"
@@ -1630,7 +1774,7 @@ onMounted(() => {
         </template>
         <template v-else>
           <span
-            v-if="currentStep >= 5 && !isReadonly && !hasClassification"
+            v-if="currentStep >= 5 && !isReadonly && !hasClassification && !isMemberChangeRequest"
             class="submit-hint"
           >
             请先完成分类判定
@@ -1639,11 +1783,19 @@ onMounted(() => {
             v-if="currentStep >= 5 && !isReadonly"
             class="action-submit"
             :loading="submitting"
-            :disabled="saving || classifying || !formReady || !hasClassification"
-            :title="hasClassification ? '保存并进入档案制作' : '请先完成分类判定'"
+            :disabled="
+              saving || classifying || !formReady || (!hasClassification && !isMemberChangeRequest)
+            "
+            :title="
+              isMemberChangeRequest
+                ? '提交家庭成员变更：同一事务重算收入、重新认定并停旧建新'
+                : hasClassification
+                  ? '保存并进入档案制作'
+                  : '请先完成分类判定'
+            "
             @click="handleGoArchive"
           >
-            提交
+            {{ isMemberChangeRequest ? '提交家庭成员变更' : '提交' }}
           </el-button>
         </template>
       </div>

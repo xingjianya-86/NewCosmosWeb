@@ -60,6 +60,7 @@ public sealed class ApplicationFormService(
     // 不接这两个，导入建档档案会永远停在 Draft、data_completed_at 永远空 →
     // IsCompletionMode 恒真 → 分类判定被永久锁死，且导入库行不删导致反复可建档（重复建档）。
     IImportedArchiveService importedArchives,
+    ChangeEntrySessionStore changeEntrySessions,
     ILoggerService logger)
 {
     private static readonly CultureInfo DateCulture = CultureInfo.InvariantCulture;
@@ -70,7 +71,8 @@ public sealed class ApplicationFormService(
         long applicationId,
         int userId,
         CancellationToken ct = default,
-        string? mode = null)
+        string? mode = null,
+        string? operatorName = null)
     {
         var appResult = await LoadInScopeAsync(applicationId, userId, ct);
         if (appResult.IsFailure)
@@ -80,12 +82,50 @@ public sealed class ApplicationFormService(
 
         var app = appResult.Value;
 
+        // 复核模式：所有读写都落到独立工作新档（首次进入创建，后续复用），旧档保持只读不变。
+        if (string.Equals(mode, ApplicationFormModes.Review, StringComparison.Ordinal)
+            && !IsCompletionMode(app)
+            && IsApprovedOrCompleted((app.Status ?? string.Empty).Trim()))
+        {
+            var draftResult = await ResolveReviewDraftIdAsync(app, operatorName ?? "System", ct);
+            if (draftResult.IsFailure)
+            {
+                return Result.Failure<ApplicationFormDto>(
+                    draftResult.ErrorCode!, draftResult.Message!);
+            }
+
+            var draftForm = await GetFormAsync(
+                draftResult.Value, userId, ct, mode: null, operatorName: operatorName);
+            if (draftForm.IsFailure)
+            {
+                return draftForm;
+            }
+
+            // 前端表单 ID 保持旧档 ID（路由/提交复核仍针对旧档），内容来自工作新档。
+            return Result.Success(draftForm.Value with { Id = applicationId, UpdatedAt = app.UpdatedAt });
+        }
+
         // 变更入口准入（复刻桌面 ChangeViewModel 的入口前置）：不满足时明确失败，
         // 不允许「打开后才发现不能改」——前端会把这条 message 原样显示在表单加载错误位。
         var entryCheck = await ValidateChangeEntryAsync(app, mode, checkPeriod: true, ct);
         if (entryCheck is not null)
         {
             return Result.Failure<ApplicationFormDto>(entryCheck.ErrorCode!, entryCheck.Message!);
+        }
+
+        // 家庭信息修正/编辑家庭信息：进入入口固化（或复用/刷新）变更会话快照落库。
+        if (!IsCompletionMode(app)
+            && (string.Equals(mode, ApplicationFormModes.FamilyCorrection, StringComparison.Ordinal)
+                || string.Equals(mode, ApplicationFormModes.EditFamilyInfo, StringComparison.Ordinal)))
+        {
+            var sessionResult = await changeEntrySessions.EnsureOpenAsync(
+                app, mode!, operatorName ?? "System", ct);
+            if (sessionResult.IsFailure)
+            {
+                return Result.Failure<ApplicationFormDto>(
+                    sessionResult.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
+                    sessionResult.Message ?? "创建变更会话失败");
+            }
         }
 
         var membersResult = await familyMembers.GetByApplicationIdAsync(applicationId, ct);
@@ -165,7 +205,8 @@ public sealed class ApplicationFormService(
             app.RemoteMarker,
             RemoteAssistanceConstants.MarkerDisplay(app.RemoteMarker),
             IsCompletionMode(app),
-            alimonyFamilySize);
+            alimonyFamilySize,
+            app.UpdatedAt);
 
         // 补全模式：入户调查日期锁定为纳入时间（建档 created_at 当日），加载即覆写返回值——
         // 与桌面 ApplicationFormViewModel.Initialization 的 IsSurveyDateLocked 同语义，
@@ -242,6 +283,15 @@ public sealed class ApplicationFormService(
         if (!checkPeriod
             || !string.Equals(mode, ApplicationFormModes.FamilyCorrection, StringComparison.Ordinal))
         {
+            // 家庭成员变更入口（桌面 CanChangeMember = 在保 && FamilySize > 1）：
+            // 单人户唯一成员即户主，无可变更的共同生活成员。
+            if (string.Equals(mode, ApplicationFormModes.MemberChange, StringComparison.Ordinal)
+                && app.FamilySize <= 1)
+            {
+                return Result.Failure(
+                    ErrorCodes.VALIDATION_FAILED,
+                    "单人户唯一成员即户主：家庭成员变更不可用，请按户主变更/户主死亡办理");
+            }
             return null;
         }
 
@@ -430,6 +480,39 @@ public sealed class ApplicationFormService(
 
         var application = appResult.Value;
 
+        // 复核模式：保存重定向到独立工作新档，旧档保持只读（桌面加载时快照/原档不改）。
+        if (string.Equals(mode, ApplicationFormModes.Review, StringComparison.Ordinal)
+            && !IsCompletionMode(application))
+        {
+            var draftResult = await ResolveReviewDraftIdAsync(application, operatorName, ct);
+            if (draftResult.IsFailure)
+            {
+                return Result.Failure<ApplicationFormSaveResult>(
+                    draftResult.ErrorCode!, draftResult.Message!);
+            }
+
+            var draftSave = await UpdateAsync(
+                draftResult.Value, request, userId, operatorName, ct, mode: null);
+            if (draftSave.IsFailure)
+            {
+                return draftSave;
+            }
+
+            return Result.Success(draftSave.Value with { Id = applicationId });
+        }
+
+        // 家庭成员变更模式：结构性变更只能走 member-change 专用端点（单事务重算经济 → 重新认定 →
+        // 停旧建新）。这里拒绝普通 PUT，避免把成员增减/经济改动直接写进在保旧档案。
+        // 例外：导入建档未补全档案（桌面 ResolveChangeEntryModeAsync 会先转 Completion 补全模式），
+        // 补全保存仍按普通保存链路放行。
+        if (string.Equals(mode, ApplicationFormModes.MemberChange, StringComparison.Ordinal)
+            && !IsCompletionMode(application))
+        {
+            return Result.Failure<ApplicationFormSaveResult>(
+                ErrorCodes.VALIDATION_FAILED,
+                "家庭成员变更请在表单完成编辑后点击「提交」，由成员变更流程统一办理");
+        }
+
         // 变更入口模式（家庭信息修正/编辑家庭信息）：按桌面放行已建档档案直接更新原档
         // （桌面 SaveApplicationCoreAsync 传 allowNonEditable=IsChangeMode），状态保持原值不降级；
         // 其余模式维持原闸「仅草稿可保存」不动。
@@ -442,6 +525,18 @@ public sealed class ApplicationFormService(
             {
                 return Result.Failure<ApplicationFormSaveResult>(
                     entryCheck.ErrorCode!, entryCheck.Message!);
+            }
+
+            // 原地保存类入口（家庭信息修正/编辑家庭信息）入口版本乐观并发校验：
+            // 防止页面打开后被其他终端/复核修改，提交时用旧数据覆盖新状态。
+            if (request.UpdatedAt is { } expectedUpdatedAt
+                && application.UpdatedAt is { } actualUpdatedAt
+                && actualUpdatedAt != default
+                && expectedUpdatedAt != actualUpdatedAt)
+            {
+                return Result.Failure<ApplicationFormSaveResult>(
+                    ErrorCodes.VALIDATION_FAILED,
+                    "档案已被其他人修改，请刷新页面后重新办理");
             }
         }
         else if (allowNonEditable)
@@ -632,8 +727,276 @@ public sealed class ApplicationFormService(
             changeEntry ? "低收入表单保存（变更入口模式）" : "低收入表单保存草稿",
             ("ApplicationId", applicationId), ("Operator", operatorName), ("Mode", mode ?? string.Empty));
 
+        var latestUpdated = await database.QuerySingleAsync<DateTime?>(
+            "SELECT updated_at FROM nc_biz_applications WHERE id = $1",
+            CancellationToken.None,
+            applicationId);
+
+        // 家庭信息修正/编辑家庭信息：普通保存成功后刷新入口会话快照并递增版本号（落库审计留痕）。
+        if (changeEntry && !completionMode
+            && (string.Equals(mode, ApplicationFormModes.FamilyCorrection, StringComparison.Ordinal)
+                || string.Equals(mode, ApplicationFormModes.EditFamilyInfo, StringComparison.Ordinal)))
+        {
+            var latestAppResult = await database.QuerySingleAsync<Application>(
+                $"SELECT {ApplicationColumns.Full} FROM nc_biz_applications WHERE id = $1 AND deleted_at IS NULL",
+                CancellationToken.None,
+                applicationId);
+            if (latestAppResult.IsFailure || latestAppResult.Value is null)
+            {
+                logger.Warn($"变更会话刷新读取档案失败: ApplicationId={applicationId}, {latestAppResult.Message}");
+            }
+            else
+            {
+                var refreshResult = await changeEntrySessions.RefreshAfterSaveAsync(
+                    latestAppResult.Value, mode!, operatorName, CancellationToken.None);
+                if (refreshResult.IsFailure)
+                {
+                    logger.Warn($"变更会话快照刷新失败: ApplicationId={applicationId}, {refreshResult.Message}");
+                }
+            }
+        }
+
         return Result.Success(new ApplicationFormSaveResult(
-            applicationId, application.ApplicationNo ?? string.Empty, completionMode));
+            applicationId, application.ApplicationNo ?? string.Empty, completionMode,
+            latestUpdated.IsSuccess ? latestUpdated.Value : null));
+    }
+
+    /// <summary>
+    /// 家庭成员变更专用（桌面 ExecuteMemberChangeSaveAsync 同款顺序）：在调用方已开启的环境中
+    /// 把表单的成员/赡养人/经济明细/调查按普通表单链路落库并重算收入，随后由
+    /// ChangeManagementCommandService 调 Core ExecuteMemberChangeAsync 重新认定 + 停旧建新。
+    /// <para>
+    /// 只做表单块的持久化与收入重算，不做准入/权限/成员变更记录（由外层负责）；
+    /// 所有事务参与者共用外层事务，任一失败整体回滚。
+    /// </para>
+    /// </summary>
+    internal async Task<Result> ApplyMemberChangeFormAsync(
+        ApplicationEntity application,
+        ApplicationFormSaveRequest request,
+        string operatorName,
+        CancellationToken ct)
+    {
+        if (request.Members is not { } memberList)
+        {
+            return Result.Failure(ErrorCodes.VALIDATION_FAILED, "家庭成员变更缺少成员名册数据");
+        }
+
+        if (request.Economy is not { } economy)
+        {
+            return Result.Failure(ErrorCodes.VALIDATION_FAILED, "家庭成员变更缺少经济数据");
+        }
+
+        var familySize = ResolveFamilySize(memberList);
+        var alimonyFamilySize = ResolveAlimonyFamilySize(
+            request.AlimonyFamilySize ?? application.AlimonyFamilySize, familySize);
+        application.AlimonyFamilySize = alimonyFamilySize;
+        var alimonyAnnual = request.Supporters is { } supportersList
+            ? ResolveAlimonyAnnual(supportersList, alimonyFamilySize)
+            : application.AlimonyIncome;
+        var totals = CalculateIncome(economy, familySize, alimonyAnnual);
+
+        ApplyEconomy(application, economy, familySize, alimonyAnnual, totals);
+        // 对齐桌面 ExecuteMemberChangeSaveAsync：不落 Step1 Basic、不落 Step2 户主卡、
+        // 不落 Step4 调查表（这些字段在成员变更模式不属于本次落库范围，避免静默改写历史数据）。
+
+        var detailsResult = await ApplyEconomicDetailsTotalsAsync(
+            application, request.EconomicDetails, familySize, memberList, application.Id, ct);
+        if (detailsResult.IsFailure)
+        {
+            return detailsResult;
+        }
+
+        // 桌面顺序：先存家庭成员/赡养人/经济明细，再同步主表收入汇总（UpdateEconomicInfoAsync）。
+        var saveRequest = request with
+        {
+            Basic = null,
+            Classification = null,
+            Caregivers = null,
+            Survey = null,
+        };
+        var related = await SaveRelatedAsync(
+            application.Id, saveRequest, familySize, alimonyFamilySize, operatorName, ct);
+        if (related.IsFailure)
+        {
+            return related;
+        }
+
+        var infoUpdate = await applications.UpdateEconomicInfoAsync(new EconomicInfoUpdateRequest
+        {
+            ApplicationId = application.Id,
+            WageIncome = application.WorkIncomeTotal,
+            BusinessIncome = application.BusinessIncomeTotal,
+            PropertyIncome = application.PropertyIncomeTotal,
+            TransferIncome = application.TransferIncomeTotal,
+            OtherIncome = application.OtherIncomeTotal,
+            SupportIncome = application.AlimonyIncome,
+            RigidExpenditure = application.RigidExpenditure,
+            LandIncome = application.LandIncomeTotal,
+            SubsidyIncome = application.SubsidyTotal,
+            TotalAnnualIncome = application.TotalAnnualIncome,
+            PerCapitaAnnualIncome = application.PerCapitaAnnualIncome,
+            FamilySize = familySize,
+            UpdatedBy = operatorName,
+        }, ct);
+        if (infoUpdate.IsFailure)
+        {
+            return infoUpdate;
+        }
+
+        logger.LogBusiness(
+            "家庭成员变更表单落库",
+            ("ApplicationId", application.Id),
+            ("FamilySize", familySize),
+            ("TotalAnnualIncome", application.TotalAnnualIncome),
+            ("Operator", operatorName));
+        return Result.Success();
+    }
+
+    /// <summary>解析/创建工作新档：同一旧档只保留一个复核工作草稿（复用已有，不重复建）。</summary>
+    internal async Task<Result<long>> ResolveReviewDraftIdAsync(
+        ApplicationEntity source, string operatorName, CancellationToken ct)
+    {
+        var existing = await database.QuerySingleAsync<long?>(
+            @"SELECT id FROM nc_biz_applications
+              WHERE original_application_id = $1
+                AND chain_type = $2
+                AND status = 'Draft'
+                AND deleted_at IS NULL
+              ORDER BY id DESC LIMIT 1",
+            ct,
+            source.Id,
+            ChainTypeConstants.CATEGORY_REBUILD);
+        if (existing.IsFailure)
+        {
+            return Result.Failure<long>(
+                existing.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
+                existing.Message ?? "查询复核工作新档失败");
+        }
+
+        if (existing.Value is > 0)
+        {
+            return Result.Success(existing.Value.Value);
+        }
+
+        return await changes.CreateWorkingDraftAsync(
+            source.Id, ChainTypeConstants.CATEGORY_REBUILD, operatorName, ct);
+    }
+
+    /// <summary>
+    /// 家庭成员变更模式的 Step5「分类判定」试算（对齐桌面 DetermineClassificationAsync：
+    /// 用表单当前成员/赡养人/经济在内存判定，只回填界面，**不落库**）。
+    /// <para>
+    /// 实现：临时事务内按成员变更表单落库 → 走既有分类判定链路 → 整体回滚；
+    /// 旧档分类/经济/成员/渐退均不会被改写，真正落库只在最终提交成员变更时一次完成。
+    /// </para>
+    /// </summary>
+    public async Task<Result<ApplicationFormDto>> PreviewMemberChangeClassificationAsync(
+        long applicationId,
+        ApplicationFormSaveRequest request,
+        int userId,
+        string operatorName,
+        CancellationToken ct = default)
+    {
+        var appResult = await LoadInScopeAsync(applicationId, userId, ct);
+        if (appResult.IsFailure)
+        {
+            return Result.Failure<ApplicationFormDto>(appResult.ErrorCode, appResult.Message);
+        }
+
+        var application = appResult.Value;
+        var entryCheck = await ValidateChangeEntryAsync(
+            application, ApplicationFormModes.MemberChange, checkPeriod: false, ct);
+        if (entryCheck is not null)
+        {
+            return Result.Failure<ApplicationFormDto>(
+                entryCheck.ErrorCode!, entryCheck.Message!);
+        }
+
+        if (IsCompletionMode(application))
+        {
+            return Result.Failure<ApplicationFormDto>(
+                ErrorCodes.VALIDATION_FAILED,
+                "数据补全模式下禁止修改分类认定结果，请完成数据补全后再认定");
+        }
+
+        await using var tx = await database.BeginTransactionScopeAsync(ct);
+        var applied = await ApplyMemberChangeFormAsync(application, request, operatorName, ct);
+        if (applied.IsFailure)
+        {
+            await tx.RollbackAsync(ct);
+            return Result.Failure<ApplicationFormDto>(
+                applied.ErrorCode!, applied.Message!);
+        }
+
+        // 复用正式分类判定的全套逻辑（含渐退判定），随后整体回滚——只取界面展示结果。
+        var classified = await ClassifyAsync(
+            applicationId, userId, operatorName, ct, ApplicationFormModes.Review);
+        await tx.RollbackAsync(ct);
+        return classified;
+    }
+
+    /// <summary>
+    /// 复核模式 Step5「分类判定」试算：不修改旧档，事务内按表单试算后整体回滚。
+    /// 最终提交复核时再由 Core 统一生成新档并停旧档。
+    /// </summary>
+    public async Task<Result<ApplicationFormDto>> PreviewReviewClassificationAsync(
+        long applicationId,
+        ApplicationFormSaveRequest request,
+        int userId,
+        string operatorName,
+        CancellationToken ct = default)
+    {
+        var appResult = await LoadInScopeAsync(applicationId, userId, ct);
+        if (appResult.IsFailure)
+        {
+            return Result.Failure<ApplicationFormDto>(appResult.ErrorCode, appResult.Message);
+        }
+
+        var application = appResult.Value;
+        var status = (application.Status ?? string.Empty).Trim();
+        if (!IsApprovedOrCompleted(status))
+        {
+            return Result.Failure<ApplicationFormDto>(
+                ErrorCodes.INVALID_TRANSITION,
+                $"档案当前状态为{ApplicationQueryService.ToStatusText(status)}，仅已审批/已完成档案可办理经济状况复核");
+        }
+
+        // 预览用工作新档（GET 进入复核时已创建；没有则临时创建并在回滚时撤销）
+        await using var tx = await database.BeginTransactionScopeAsync(ct);
+        var draftResult = await ResolveReviewDraftIdAsync(application, operatorName, ct);
+        if (draftResult.IsFailure)
+        {
+            await tx.RollbackAsync(ct);
+            return Result.Failure<ApplicationFormDto>(
+                draftResult.ErrorCode!, draftResult.Message!);
+        }
+
+        var draftId = draftResult.Value;
+        var draftAppResult = await database.QuerySingleAsync<ApplicationEntity>(
+            $"SELECT {ApplicationColumns.Full} FROM nc_biz_applications WHERE id = $1 AND deleted_at IS NULL",
+            ct, draftId);
+        if (draftAppResult.IsFailure || draftAppResult.Value is null)
+        {
+            await tx.RollbackAsync(ct);
+            return Result.Failure<ApplicationFormDto>(
+                ErrorCodes.APPLICATION_NOT_FOUND, "复核工作新档不存在");
+        }
+
+        var applied = await ApplyMemberChangeFormAsync(
+            draftAppResult.Value, request, operatorName, ct);
+        if (applied.IsFailure)
+        {
+            await tx.RollbackAsync(ct);
+            return Result.Failure<ApplicationFormDto>(
+                applied.ErrorCode!, applied.Message!);
+        }
+
+        var classified = await ClassifyAsync(
+            draftId, userId, operatorName, ct, mode: null);
+        await tx.RollbackAsync(ct);
+        return classified.IsFailure
+            ? classified
+            : Result.Success(classified.Value with { Id = applicationId });
     }
 
     /// <summary>
@@ -875,42 +1238,61 @@ public sealed class ApplicationFormService(
     // ───────────────────────────── 名册结构变化检测 ─────────────────────────────
 
     /// <summary>名册结构变化检测结果（任一计数 &gt;0 即触发上方保存守卫）。</summary>
-    private sealed record RosterStructuralChange(
+    internal sealed record RosterStructuralChange(
         int AddedCount,
         int RemovedCount,
         int CategoryChangedCount);
 
+    /// <summary>库内成员名册行（旧名册快照元素）。</summary>
+    internal sealed record RosterMemberRow(
+        long OldId,
+        string Name,
+        string IdCard,
+        string Relationship,
+        string Category);
+
+    /// <summary>请求名册里的新增成员（Category 已归一化，IsSupport=赡养抚养扶养人）。</summary>
+    internal sealed record RosterAddedMember(
+        string Name,
+        string IdCard,
+        string Relationship,
+        string Category,
+        bool IsSupport);
+
+    /// <summary>身份类型变更：同一身份证仍在册、归一化 member_category 变化（双向）。</summary>
+    internal sealed record RosterCategoryChange(
+        RosterMemberRow OldMember,
+        string NewCategory,
+        string NewName,
+        string NewRelationship);
+
     /// <summary>
-    /// 检测「库内名册 vs 本次请求名册」的结构变化，口径与桌面
-    /// <c>TryTakeOverMemberChangeAsync</c>（ApplicationFormViewModel.ValidationAndSubmit.cs:1057）
-    /// 同源：按身份证集合比对，只判名册增减与身份类型变更（跨块移动），
-    /// 不比既有成员的属性修改（婚姻/健康状况等），否则任何小改动都会拦住普通保存。
-    /// 共同生活块与赡养块（Support 行）同口径一起判——赡养行的增/减也必须走成员变更接管，
-    /// 不允许原地写进在保档案（2026-11 赡养增减接管链）。
-    /// <list type="bullet">
-    /// <item>共同生活增员 = 请求共同生活名册里、库内两条名册都没有的身份证。库内仍在赡养名册的
-    ///（赡养→共同生活跨块移动）不算：成员变更端点的增员校验会因身份证仍存在而拒绝，
-    /// 普通保存也要先删赡养行再保存（两步办理），此处放行走普通保存原路径。</item>
-    /// <item>赡养增员 = 请求赡养名册里、库内两条名册与本次共同生活名册都没有的身份证；
-    /// 同时出现在本次共同生活名册的按跨块重复处理，不在此计（由成员新增/表单校验兜住）。</item>
-    /// <item>共同生活减员 = 库内共同生活名册里、请求没有的身份证（户主行除外）。</item>
-    /// <item>赡养减员 = 库内赡养名册里、请求两条名册都没有的身份证；去了共同生活名册的属
-    /// 跨块移动，不在此计（前端按 crossIn 两步办理拦截，服务端放行普通保存）。</item>
-    /// <item>身份类型变更 = 共同生活减员中身份证仍在请求赡养名册里的（共同生活→赡养跨块移动，
-    /// 接管时按减员登记，前端弹窗按桌面文案单列一类）。</item>
-    /// <item>两端都跳过户主/申请人行（户主由第 1 步主表单向维护）与身份证为空的行
-    ///（历史空行若不跳过会被永远判成减员，保存被卡死）。</item>
-    /// <item>无加载基准（库内一条成员行都没有，含户主）不检测——与桌面
-    /// <c>_loadedMemberEntities.Count == 0</c> 跳过接管同口径：没有比对基准时放行会把
-    /// 全部成员误判成增员。户主单人户**有**基准（户主行不入比对集合但计入行数），
-    /// 否则单人户新增共同生活/赡养成员会被普通保存原地写进在保档案（桌面会接管）。</item>
-    /// <item>请求未携带的名册块视为本次不改写（members / supporters 分块落库），
-    /// 不把块缺失当成整块减员。</item>
-    /// </list>
-    /// 与前端 ApplicationFormView.detectRosterStructuralChange 及桌面
-    /// TryTakeOverMemberChangeAsync 三侧必须保持一致（任一侧修改须同步另外两侧）。
+    /// 库内旧名册 vs 表单新名册的完整差异集合（成员变更单事务权威口径，对齐桌面
+    /// ExecuteMemberChangeSaveAsync：Added / Removed / CategoryChanges 三组互斥）。
     /// </summary>
-    private async Task<Result<RosterStructuralChange?>> DetectRosterStructuralChangeAsync(
+    internal sealed class RosterChangeAnalysis
+    {
+        public List<RosterAddedMember> Added { get; } = [];
+        public List<RosterMemberRow> Removed { get; } = [];
+        public List<RosterCategoryChange> CategoryChanges { get; } = [];
+
+        public int AddedSharedCount => Added.Count(a => !a.IsSupport);
+        public int AddedSupportCount => Added.Count(a => a.IsSupport);
+        public bool HasStructuralChange =>
+            Added.Count > 0 || Removed.Count > 0 || CategoryChanges.Count > 0;
+    }
+
+    /// <summary>
+    /// 权威名册差异分析：按身份证集合比对库内旧名册与请求新名册（含共同生活 + 赡养两块），
+    /// 返回新增、减员、双向身份类型变更三组明细。规则与桌面 ExecuteMemberChangeSaveAsync 同源：
+    /// 同一身份证仍在册但 member_category 归一值变化 → 身份类型变更（不算增员/减员）；
+    /// 身份证不在新名册 → 减员；不在旧名册 → 增员（支持新增）。
+    /// <para>
+    /// 名册块为 null 时按「本次不改写该块」（沿库内旧值），兼容分块保存守卫。
+    /// 无基准（库内一条成员行都没有，含户主行）时返回空差异。
+    /// </para>
+    /// </summary>
+    internal async Task<Result<RosterChangeAnalysis>> AnalyzeRosterChangeAsync(
         long applicationId,
         IReadOnlyList<ApplicationFormMemberDto>? requestMembers,
         IReadOnlyList<ApplicationFormSupporterDto>? requestSupporters,
@@ -919,13 +1301,20 @@ public sealed class ApplicationFormService(
         var storedResult = await familyMembers.GetByApplicationIdAsync(applicationId, ct);
         if (storedResult.IsFailure)
         {
-            return Result.Failure<RosterStructuralChange?>(
+            return Result.Failure<RosterChangeAnalysis>(
                 storedResult.ErrorCode!, storedResult.Message!);
         }
 
+        var analysis = new RosterChangeAnalysis();
         var storedRows = storedResult.Value ?? [];
-        var storedShared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var storedSupport = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // 无加载基准（库内一条成员行都没有，含户主行）不检测——与桌面
+        // _loadedMemberEntities.Count == 0 跳过接管同口径。
+        if (storedRows.Count == 0)
+        {
+            return Result.Success(analysis);
+        }
+
+        var oldByCard = new Dictionary<string, RosterMemberRow>(StringComparer.OrdinalIgnoreCase);
         foreach (var row in storedRows)
         {
             var idCard = (row.IdCard ?? string.Empty).Trim();
@@ -942,84 +1331,133 @@ public sealed class ApplicationFormService(
                 continue;
             }
 
-            (string.Equals(category, MemberCategoryConstants.SUPPORT, StringComparison.OrdinalIgnoreCase)
-                ? storedSupport
-                : storedShared).Add(idCard);
+            oldByCard.TryAdd(idCard, new RosterMemberRow(
+                row.Id,
+                row.Name ?? string.Empty,
+                idCard,
+                row.RelationshipToHead ?? string.Empty,
+                category));
         }
 
-        // 无加载基准（库内一条成员行都没有，含户主行）不检测 —— 与桌面
-        // _loadedMemberEntities.Count == 0 跳过接管同口径：没有比对基准时放行会把
-        // 全部成员误判成增员。只跳过「整表为空」：户主单人户**有**基准（户主行不入
-        // 比对集合但计入行数），否则单人户的成员/赡养增员会被普通保存原地写进在保档案。
-        if (storedRows.Count == 0)
+        var newByCard = new Dictionary<string, RosterAddedMember>(StringComparer.OrdinalIgnoreCase);
+        // 缺块 = 不改写该块：沿库内旧值
+        if (requestMembers is null)
         {
-            return Result.Success<RosterStructuralChange?>(null);
-        }
-
-        // 请求名册：本次未携带的块视为「不改写」（保持库内现值）——members 与 supporters
-        // 分块落库，缺块=该块原样不动；把块缺失当成整块减员会误拦正常保存。
-        var currentShared = requestMembers is null
-            ? new HashSet<string>(storedShared, StringComparer.OrdinalIgnoreCase)
-            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var currentSupport = requestSupporters is null
-            ? new HashSet<string>(storedSupport, StringComparer.OrdinalIgnoreCase)
-            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var member in requestMembers ?? [])
-        {
-            var idCard = (member.IdCard ?? string.Empty).Trim();
-            if (idCard.Length == 0)
+            foreach (var old in oldByCard.Values.Where(o => !string.Equals(
+                         o.Category, MemberCategoryConstants.SUPPORT, StringComparison.OrdinalIgnoreCase)))
             {
+                newByCard[old.IdCard] = new RosterAddedMember(
+                    old.Name, old.IdCard, old.Relationship, old.Category, false);
+            }
+        }
+        else
+        {
+            foreach (var member in requestMembers)
+            {
+                var idCard = (member.IdCard ?? string.Empty).Trim();
+                if (idCard.Length == 0)
+                {
+                    continue;
+                }
+
+                var category = MemberCategoryHelper.Normalize(
+                    member.MemberCategory, member.IsApplicant, member.Relation);
+                if (string.Equals(
+                        category, MemberCategoryConstants.HOUSEHOLD_HEAD, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                newByCard[idCard] = new RosterAddedMember(
+                    member.Name ?? string.Empty,
+                    idCard,
+                    member.Relation ?? string.Empty,
+                    category,
+                    string.Equals(category, MemberCategoryConstants.SUPPORT, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        if (requestSupporters is null)
+        {
+            foreach (var old in oldByCard.Values.Where(o => string.Equals(
+                         o.Category, MemberCategoryConstants.SUPPORT, StringComparison.OrdinalIgnoreCase)))
+            {
+                newByCard[old.IdCard] = new RosterAddedMember(
+                    old.Name, old.IdCard, old.Relationship, old.Category, true);
+            }
+        }
+        else
+        {
+            foreach (var supporter in requestSupporters)
+            {
+                var idCard = (supporter.IdCard ?? string.Empty).Trim();
+                if (idCard.Length == 0)
+                {
+                    continue;
+                }
+
+                newByCard[idCard] = new RosterAddedMember(
+                    supporter.Name ?? string.Empty,
+                    idCard,
+                    supporter.Relation ?? string.Empty,
+                    MemberCategoryConstants.SUPPORT,
+                    true);
+            }
+        }
+
+        foreach (var old in oldByCard.Values)
+        {
+            if (!newByCard.TryGetValue(old.IdCard, out var current))
+            {
+                analysis.Removed.Add(old);
                 continue;
             }
 
-            var category = MemberCategoryHelper.Normalize(
-                member.MemberCategory, member.IsApplicant, member.Relation);
-            if (string.Equals(
-                    category, MemberCategoryConstants.HOUSEHOLD_HEAD, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(old.Category, current.Category, StringComparison.OrdinalIgnoreCase))
             {
-                continue;
+                analysis.CategoryChanges.Add(new RosterCategoryChange(
+                    old, current.Category, current.Name, current.Relationship));
             }
-
-            (string.Equals(category, MemberCategoryConstants.SUPPORT, StringComparison.OrdinalIgnoreCase)
-                ? currentSupport
-                : currentShared).Add(idCard);
         }
 
-        foreach (var supporter in requestSupporters ?? [])
+        foreach (var current in newByCard.Values)
         {
-            var idCard = (supporter.IdCard ?? string.Empty).Trim();
-            if (idCard.Length > 0)
+            if (!oldByCard.ContainsKey(current.IdCard))
             {
-                currentSupport.Add(idCard);
+                analysis.Added.Add(current);
             }
         }
 
-        // 共同生活块增减 + 跨块身份类型变更
-        var addedSharedCount = currentShared.Count(
-            id => !storedShared.Contains(id) && !storedSupport.Contains(id));
-        var removedShared = storedShared.Where(id => !currentShared.Contains(id)).ToList();
-        var categoryChangedCount = removedShared.Count(id => currentSupport.Contains(id));
-        var removedSharedCount = removedShared.Count - categoryChangedCount;
+        return Result.Success(analysis);
+    }
 
-        // 赡养块增减（与前端 ApplicationFormView.detectRosterStructuralChange 同式，三侧同步修改）：
-        //  · 赡养增员 = 请求赡养名册里、库内两条名册与本次共同生活名册都没有的身份证——
-        //    同时出现在本次共同生活名册的属跨块重复（按共同生活增员计），不在此重复计数。
-        //  · 赡养减员 = 库内赡养名册里、请求两条名册都没有的身份证——去了共同生活名册的属
-        //    赡养→共同生活跨块移动，不在此计（前端按 crossIn 两步办理拦截，服务端放行
-        //    普通保存，与既有口径一致）。
-        var addedSupportCount = currentSupport.Count(
-            id => !storedSupport.Contains(id) && !storedShared.Contains(id) && !currentShared.Contains(id));
-        var removedSupportCount = storedSupport.Count(
-            id => !currentSupport.Contains(id) && !currentShared.Contains(id));
+    /// <summary>
+    /// 检测「库内名册 vs 本次请求名册」的结构变化，供普通保存守卫使用。
+    /// 口径与 <see cref="AnalyzeRosterChangeAsync"/> / 前端 detectRosterStructuralChange /
+    /// 桌面 TryTakeOverMemberChangeAsync 三侧同源。
+    /// </summary>
+    internal async Task<Result<RosterStructuralChange?>> DetectRosterStructuralChangeAsync(
+        long applicationId,
+        IReadOnlyList<ApplicationFormMemberDto>? requestMembers,
+        IReadOnlyList<ApplicationFormSupporterDto>? requestSupporters,
+        CancellationToken ct)
+    {
+        var analysisResult = await AnalyzeRosterChangeAsync(
+            applicationId, requestMembers, requestSupporters, ct);
+        if (analysisResult.IsFailure)
+        {
+            return Result.Failure<RosterStructuralChange?>(
+                analysisResult.ErrorCode!, analysisResult.Message!);
+        }
 
-        var addedCount = addedSharedCount + addedSupportCount;
-        var removedCount = removedSharedCount + removedSupportCount;
-
+        var analysis = analysisResult.Value!;
         return Result.Success<RosterStructuralChange?>(
-            addedCount == 0 && removedCount == 0 && categoryChangedCount == 0
-                ? null
-                : new RosterStructuralChange(addedCount, removedCount, categoryChangedCount));
+            analysis.HasStructuralChange
+                ? new RosterStructuralChange(
+                    analysis.Added.Count,
+                    analysis.Removed.Count,
+                    analysis.CategoryChanges.Count)
+                : null);
     }
 
     // ───────────────────────────── 分类判定 ─────────────────────────────
@@ -1038,6 +1476,39 @@ public sealed class ApplicationFormService(
         }
 
         var application = appResult.Value;
+
+        // 复核模式：分类判定写到工作新档，不写旧档。
+        if (string.Equals(mode, ApplicationFormModes.Review, StringComparison.Ordinal)
+            && !IsCompletionMode(application)
+            && IsApprovedOrCompleted((application.Status ?? string.Empty).Trim()))
+        {
+            var draftResult = await ResolveReviewDraftIdAsync(application, operatorName, ct);
+            if (draftResult.IsFailure)
+            {
+                return Result.Failure<ApplicationFormDto>(
+                    draftResult.ErrorCode!, draftResult.Message!);
+            }
+
+            var draftClassified = await ClassifyAsync(
+                draftResult.Value, userId, operatorName, ct, mode: null);
+            if (draftClassified.IsFailure)
+            {
+                return draftClassified;
+            }
+
+            return Result.Success(draftClassified.Value with { Id = applicationId });
+        }
+
+        // 家庭成员变更模式：分类由 member-change 链路按重算后的经济统一判定并停旧建新，
+        // 不允许在这个模式的旧档案上单独分类（对齐全流程单事务口径）。
+        // 导入未补全档案走 Completion 分支，由下方既有补全锁拦截（桌面先把模式换成 Completion）。
+        if (string.Equals(mode, ApplicationFormModes.MemberChange, StringComparison.Ordinal)
+            && !IsCompletionMode(application))
+        {
+            return Result.Failure<ApplicationFormDto>(
+                ErrorCodes.VALIDATION_FAILED,
+                "家庭成员变更由「提交」统一重新认定分类，无需单独分类判定");
+        }
 
         // 异地协助不走分类认定
         if (string.Equals(application.ApplicationType, ApplicationTypeConstants.REMOTE_ASSISTANCE, StringComparison.OrdinalIgnoreCase))

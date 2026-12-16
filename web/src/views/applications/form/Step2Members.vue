@@ -32,19 +32,76 @@ import type {
   ApplicationFormModel,
   ApplicationFormSupporter,
 } from './types'
+import type { ChangeManagementFilters } from '@/types/changeManagement'
+import MemberChangeReasonDialog from './MemberChangeReasonDialog.vue'
 import { deriveHealthStatus, normalizeHealthStatus, parseDisabilityCertificate } from './healthStatus'
 import { ageFromBirthDate, getIdCardError, normalizeIdCard, parseIdCard } from './validation'
+
+/** 逐人增/减员原因登记结果（家庭成员变更模式，与 MemberChangeReasonDialog 载荷同构）。 */
+interface MemberChangeReasonPayload {
+  reasonCode: string
+  reasonName: string
+  eventDate: string
+  eventTime: string | null
+  remark: string | null
+}
 
 const props = defineProps<{
   form: ApplicationFormModel
   /** 查看/复核模式：即使状态仍为草稿（mode=review）也整步禁用。 */
   readonly?: boolean
   /**
-   * 变更入口模式（家庭信息修正 / 编辑家庭信息）：档案已是已审批状态，
-   * 但桌面 `IsStep2Editable` 对这两个模式放行整步编辑——此时「非草稿」不再是禁用理由。
+   * 变更入口模式（家庭成员变更 / 家庭信息修正 / 编辑家庭信息）：档案已是已审批状态，
+   * 但桌面 `IsStep2Editable` 对这些模式放行整步编辑——此时「非草稿」不再是禁用理由。
    */
   nonDraftEditable?: boolean
+  /** 家庭成员变更模式：增/减成员先弹逐人原因登记（桌面 Add/Remove 命令的弹出分支）。 */
+  memberChangeMode?: boolean
+  /** 增/减员原因字典选项（家庭成员变更模式下由表单页加载传入）。 */
+  changeFilters?: ChangeManagementFilters | null
 }>()
+
+const emit = defineEmits<{
+  'member-added-with-reason': [payload: { member: ApplicationFormMember; reason: MemberChangeReasonPayload }]
+  'member-removed-with-reason': [payload: { memberId: number; reason: MemberChangeReasonPayload }]
+}>()
+
+const reasonDialog = reactive<{
+  visible: boolean
+  kind: 'add' | 'remove'
+  memberName: string
+}>({
+  visible: false,
+  kind: 'add',
+  memberName: '',
+})
+let reasonResolver: ((value: MemberChangeReasonPayload | null) => void) | null = null
+
+function askMemberChangeReason(
+  kind: 'add' | 'remove',
+  memberName = '',
+): Promise<MemberChangeReasonPayload | null> {
+  return new Promise((resolve) => {
+    reasonResolver = resolve
+    reasonDialog.kind = kind
+    reasonDialog.memberName = memberName
+    reasonDialog.visible = true
+  })
+}
+
+function handleReasonConfirm(payload: MemberChangeReasonPayload): void {
+  const resolve = reasonResolver
+  reasonResolver = null
+  reasonDialog.visible = false
+  resolve?.(payload)
+}
+
+function handleReasonCancel(): void {
+  const resolve = reasonResolver
+  reasonResolver = null
+  reasonDialog.visible = false
+  resolve?.(null)
+}
 
 /**
  * 赡养卡全量字段由后端 DTO 末尾追加（个人信息/地址/健康残疾/就业收入/自家人口），
@@ -581,9 +638,21 @@ function memberIdIssue(member: ApplicationFormMember): string {
   return ''
 }
 
-function addMember(): void {
+async function addMember(): Promise<void> {
   if (isReadonly.value) return
+  let reason: MemberChangeReasonPayload | null = null
+  if (props.memberChangeMode) {
+    // 家庭成员变更模式：先登记增员原因与事由日期（桌面 AddSharedLivingMemberAsync 同款，取消则不新增）
+    reason = await askMemberChangeReason('add')
+    if (!reason) return
+  }
   members.value.push(createMember({ relation: '其他' }))
+  if (reason) {
+    emit('member-added-with-reason', {
+      member: members.value[members.value.length - 1],
+      reason,
+    })
+  }
 }
 
 async function removeMember(member: ApplicationFormMember): Promise<void> {
@@ -593,25 +662,36 @@ async function removeMember(member: ApplicationFormMember): Promise<void> {
     return
   }
 
-  try {
-    await ElMessageBox.confirm(
-      `确定删除成员「${member.name || '未命名'}」吗？删除后需重新保存草稿。`,
-      '删除成员',
-      {
-        type: 'warning',
-        confirmButtonText: '删除',
-        cancelButtonText: '取消',
-        confirmButtonClass: 'el-button--danger',
-      },
-    )
-  } catch {
-    return
+  let reason: MemberChangeReasonPayload | null = null
+  if (props.memberChangeMode) {
+    // 家庭成员变更模式（桌面 RemoveFamilyMemberAsync 同款）：只弹减员原因登记，取消即不减员，
+    // 不再叠加通用删除确认框（原因登记弹窗本身即确认步骤）。
+    reason = await askMemberChangeReason('remove', member.name || '未命名')
+    if (!reason) return
+  } else {
+    try {
+      await ElMessageBox.confirm(
+        `确定删除成员「${member.name || '未命名'}」吗？删除后需重新保存草稿。`,
+        '删除成员',
+        {
+          type: 'warning',
+          confirmButtonText: '删除',
+          cancelButtonText: '取消',
+          confirmButtonClass: 'el-button--danger',
+        },
+      )
+    } catch {
+      return
+    }
   }
 
   const index = members.value.indexOf(member)
   if (index < 0) return
 
   members.value.splice(index, 1)
+  if (reason) {
+    emit('member-removed-with-reason', { memberId: member.id, reason })
+  }
 }
 
 /** 自动/手动把第 1 步申请人同步到户主。 */
@@ -668,23 +748,33 @@ function addSupporter(): void {
 
 async function removeSupporter(supporter: SupporterRow): Promise<void> {
   if (isReadonly.value) return
-  try {
-    await ElMessageBox.confirm(
-      `确定删除赡养人「${supporter.name || '未命名'}」吗？`,
-      '删除赡养人',
-      {
-        type: 'warning',
-        confirmButtonText: '删除',
-        cancelButtonText: '取消',
-        confirmButtonClass: 'el-button--danger',
-      },
-    )
-  } catch {
-    return
+  let reason: MemberChangeReasonPayload | null = null
+  if (props.memberChangeMode) {
+    // 赡养人删除同属减员，成员变更模式只弹原因登记（桌面 RemoveFamilyMemberAsync 同款）
+    reason = await askMemberChangeReason('remove', supporter.name || '未命名')
+    if (!reason) return
+  } else {
+    try {
+      await ElMessageBox.confirm(
+        `确定删除赡养人「${supporter.name || '未命名'}」吗？`,
+        '删除赡养人',
+        {
+          type: 'warning',
+          confirmButtonText: '删除',
+          cancelButtonText: '取消',
+          confirmButtonClass: 'el-button--danger',
+        },
+      )
+    } catch {
+      return
+    }
   }
 
   const index = supporters.value.indexOf(supporter)
   if (index >= 0) supporters.value.splice(index, 1)
+  if (reason) {
+    emit('member-removed-with-reason', { memberId: supporter.id, reason })
+  }
 }
 
 /** 月费/月数/计赡养费人口任一变化都重算年费；外部换表单（加载/分类回填）也走同一入口。 */
@@ -1757,6 +1847,16 @@ onMounted(() => {
       </div>
     </NcCard>
   </div>
+
+  <MemberChangeReasonDialog
+    v-if="memberChangeMode"
+    v-model="reasonDialog.visible"
+    :kind="reasonDialog.kind"
+    :filters="changeFilters ?? null"
+    :member-name="reasonDialog.memberName"
+    @confirm="handleReasonConfirm"
+    @cancel="handleReasonCancel"
+  />
 </template>
 
 <style scoped>

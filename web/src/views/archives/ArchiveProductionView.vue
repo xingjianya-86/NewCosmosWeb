@@ -167,6 +167,10 @@ function goOutput(): void {
   const operationOverride = info.value.operationOverride || firstQuery('operationOverride')
   if (operationOverride) query.operationOverride = operationOverride
 
+  // 单人户死亡停保卷宗等入口预置的文档类型白名单：透传给档案输出页。
+  const docTypes = firstQuery('docTypes')
+  if (docTypes) query.docTypes = docTypes
+
   void router.push({ name: 'archive-output', query })
 }
 

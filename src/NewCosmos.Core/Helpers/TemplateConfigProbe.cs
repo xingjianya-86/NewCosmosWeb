@@ -20,6 +20,54 @@ public static class TemplateConfigProbe
     public static bool IsCopiesBySupporter(string? configJson)
         => ReadBool(configJson, "copiesBySupporter");
 
+    /// <summary>
+    /// 模板生效份数：config_json 的 <c>copiesByClassification[classification]</c>（分类级优先）
+    /// → <c>copies</c>（模板级默认）→ 1，钳制 1..99；缺失/损坏一律回退 1。
+    /// 与桌面 <c>TemplateConfig.ResolveCopies</c> 同口径，供 Server 补打装配期使用。
+    /// </summary>
+    public static int ResolveCopies(string? configJson, string? classification)
+    {
+        if (string.IsNullOrWhiteSpace(configJson))
+        {
+            return 1;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(configJson);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return 1;
+            }
+
+            if (!string.IsNullOrWhiteSpace(classification)
+                && TryGetProperty(root, "copiesByClassification", out var byClassification)
+                && byClassification.ValueKind == JsonValueKind.Object
+                && TryGetProperty(byClassification, classification, out var exact)
+                && exact.ValueKind == JsonValueKind.Number
+                && exact.TryGetInt32(out var exactCopies)
+                && exactCopies > 0)
+            {
+                return Math.Clamp(exactCopies, 1, 99);
+            }
+
+            if (TryGetProperty(root, "copies", out var copies)
+                && copies.ValueKind == JsonValueKind.Number
+                && copies.TryGetInt32(out var configuredCopies)
+                && configuredCopies > 0)
+            {
+                return Math.Clamp(configuredCopies, 1, 99);
+            }
+        }
+        catch (JsonException)
+        {
+            // 损坏配置按 1 份降级，不阻断模板清单/打印装配。
+        }
+
+        return 1;
+    }
+
     private static bool ReadBool(string? configJson, string name)
     {
         if (string.IsNullOrWhiteSpace(configJson))

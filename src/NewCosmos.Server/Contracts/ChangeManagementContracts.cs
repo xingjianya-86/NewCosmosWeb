@@ -95,7 +95,9 @@ public sealed record ChangeManagementDetailDto(
     ChangeMonthlyFlagsDto Monthly,
     ChangeGraceInfoDto? Grace,
     ChangeHeadInfoDto Head,
-    IReadOnlyList<ChangeMemberDto> Members);
+    IReadOnlyList<ChangeMemberDto> Members,
+    /// <summary>导入库建档未补全（source_type=imported_archive 且 data_completed_at 为空）：须先完成数据补全再办变更。</summary>
+    bool CompletionRequired = false);
 
 /// <summary>本月已办理提示（口径同旧版 ChangeViewModel：FundChange+经济复核 / 成员类 / 户主变更 / 户主死亡）。</summary>
 public sealed record ChangeMonthlyFlagsDto(
@@ -245,7 +247,15 @@ public sealed record MemberChangeRequest(
     string ChangeReason,
     IReadOnlyList<MemberAddRequest>? Additions,
     IReadOnlyList<MemberRemoveRequest>? Removals,
-    IReadOnlyList<MemberModifyRequest>? Modifications);
+    IReadOnlyList<MemberModifyRequest>? Modifications,
+    // 可选 Form：与成员变更同事务落库的整单表单块（members/supporters/economy/economicDetails/survey/
+    // alimonyFamilySize）。提供时服务端按桌面 ExecuteMemberChangeSaveAsync 顺序：
+    // 先在同一事务内保存成员/赡养人/经济明细并按表单现值重算收入，再调
+    // ExecuteMemberChangeAsync 以重算后的 New* 重新认定、停旧建新、写变更记录。
+    // 缺省（旧客户端/仅成员清单）沿用旧行为：只落成员行，经济沿用旧档汇总（按新人数重算人均）。
+    ApplicationFormSaveRequest? Form = null,
+    // 入口版本（GET /form 返回的 updatedAt 原值）：提交时与旧档当前 updated_at 比对，不一致即拒绝。
+    string? EntryVersion = null);
 
 /// <param name="MemberCategory">
 /// 成员类别声明：缺省/空 = SharedLiving（旧客户端行为）；"Support" = 新增赡养抚养扶养行。

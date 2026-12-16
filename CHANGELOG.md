@@ -10,6 +10,23 @@
 
 ### 新增
 
+- **家庭成员变更对齐 PC 端（走五步表单 + 单事务经济重算）**：动态管理「家庭成员变更」不再打开
+  独立抽屉，改为跳转 `/applications/{id}/edit?mode=member-change`（桌面 `FormOperationMode.MemberChange`）：
+  锁 Step1 户主、Step2 增删成员（逐人原因登记弹窗，取消不操作、不再叠加通用删除确认）、Step3 经济可调、
+  Step4 仅「原因详情」可编辑、初始归位第 2 步；提交不再弹全局二次确认，变更原因必填；
+  服务端按库内旧名册 vs 表单新名册权威推导增员/减员/身份类型变更（双向支持，一次办理），
+  逐人增/减/身份变更明细与摘要、change_type 逐项对齐桌面：身份类型变更拆「减旧身份 + 增新身份」两条、
+  保留用户登记的减员原因、死亡减员禁止以新身份加回；赡养增员原因留空。提交时 `POST …/member-change`
+  携带整单表单块（members/supporters/economy/economicDetails），服务端同一事务内按桌面
+  `ExecuteMemberChangeSaveAsync` 顺序先落成员/赡养人/经济明细并重算收入（主表仅走
+  `UpdateEconomicInfoAsync`，不落 Step1 Basic / 户主卡 / Step4 调查表），再以重算后的 New* 调 Core
+  `ExecuteMemberChangeAsync` 重新认定分类/保障金/渐退/停保并停旧建新、写变更记录；Step5「分类判定」
+  在成员变更模式改为事务内试算后回滚（`member-change-classify-preview`），不写旧档，提交时统一生效。`CHANGE_MANAGE` 入口权限补齐到服务端：`mode=review /
+  family-correction / edit-family-info / member-change` 的表单 GET/PUT/classify/support-mode 均校验
+  `CHANGE_MANAGE`；经济复核按钮在无权限时置灰。同步移除经济复核页 PC 端没有的「家庭信息修正模式」勾选项；
+  复核提交后收尾对齐桌面（重建 → 档案制作标题「经济复核」；未重建 → 提示无变化并返回动态管理）。
+  户主变更结果「进入档案制作」、单人户户主死亡停保后进档案制作输出停保卷宗。
+
 - **高龄年度认证·收集表四要素导入 + 个人报告单**：兼容问卷型收集表长表头
   （`待生存认证的老人姓名（必填）` 等），支持多 ZIP 分卷/图片文件夹；照片统一压缩为 WebP
   一人只保存一份（多图候选人工选一张）；姓名/身份证/照片三项核对，定位只留档不校验异地；

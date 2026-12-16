@@ -250,6 +250,8 @@ onMounted(() => {
       v-model="resultVisible"
       :result="result"
       title="户主变更结果"
+      new-application-target="archive"
+      new-application-title="户主变更"
       @done="handleResultDone"
     />
   </div>

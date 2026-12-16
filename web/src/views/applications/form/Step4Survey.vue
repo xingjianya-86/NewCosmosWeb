@@ -15,11 +15,17 @@ const props = defineProps<{
    * 只锁日期这一个控件，其余调查字段照常可填。
    */
   dateLocked?: boolean
+  /**
+   * 家庭成员变更模式：成员变更事务不落调查表，仅「原因详情」（提交时作为变更原因写入变更记录）
+   * 可编辑，其余调查字段只读，避免界面可改但保存被丢弃。
+   */
+  reasonOnly?: boolean
 }>()
 
 const survey = computed(() => props.form.survey)
 
 const dateLocked = computed(() => Boolean(props.dateLocked))
+const formLocked = computed(() => Boolean(props.busy || props.reasonOnly))
 
 const reasonOptions = APPLICATION_REASON_OPTIONS
 
@@ -133,7 +139,7 @@ function setSurveyDate(value: string | number | Date | null): void {
             value-format="YYYY-MM-DD"
             placeholder="选择调查日期"
             :model-value="survey.surveyDate"
-            :disabled="busy || dateLocked"
+            :disabled="formLocked || dateLocked"
             aria-label="调查日期"
             @update:model-value="setSurveyDate"
           />
@@ -148,7 +154,7 @@ function setSurveyDate(value: string | number | Date | null): void {
             class="nc-control"
             maxlength="40"
             placeholder="姓名"
-            :disabled="busy"
+            :disabled="formLocked"
           />
         </div>
 
@@ -160,7 +166,7 @@ function setSurveyDate(value: string | number | Date | null): void {
             class="nc-control"
             maxlength="120"
             placeholder="民政机构名称"
-            :disabled="busy"
+            :disabled="formLocked"
           />
         </div>
 
@@ -181,7 +187,7 @@ function setSurveyDate(value: string | number | Date | null): void {
             v-model="survey.applicationReason"
             class="nc-control"
             placeholder="选择申请理由"
-            :disabled="busy"
+            :disabled="formLocked"
             aria-label="申请理由"
           >
             <el-option
@@ -239,7 +245,7 @@ function setSurveyDate(value: string | number | Date | null): void {
             v-model="survey.surveyConclusion"
             class="nc-control"
             placeholder="选择调查结论"
-            :disabled="busy"
+            :disabled="formLocked"
             aria-label="调查结论"
           >
             <el-option
@@ -261,7 +267,7 @@ function setSurveyDate(value: string | number | Date | null): void {
             :rows="3"
             resize="vertical"
             placeholder="补充说明（选填）"
-            :disabled="busy"
+            :disabled="formLocked"
           />
         </div>
       </div>

@@ -137,4 +137,5 @@ public sealed record ReprintPrintData(
     string Category,
     string? Status,
     Dictionary<string, string> Fields,
-    List<Dictionary<string, string>> TableRows);
+    List<Dictionary<string, string>> TableRows,
+    List<Dictionary<string, string>>? SupporterTableData = null);

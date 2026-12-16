@@ -30,7 +30,6 @@ import type {
 } from '@/types/changeManagement'
 import type { DeathStatementLinkageTask } from '@/types/deathStatement'
 import ChangeDetailPanel from './ChangeDetailPanel.vue'
-import MemberChangeDialog from './MemberChangeDialog.vue'
 import { formatMoney, graceDaysText } from './format'
 
 const LIST_PATH = '/social-assistance/change-management'
@@ -84,7 +83,6 @@ const detailError = ref('')
 const history = ref<ChangeHistoryItem[]>([])
 const historyLoading = ref(false)
 const detailDrawerVisible = ref(false)
-const memberDialogVisible = ref(false)
 const actionBusy = ref(false)
 
 // ── 死亡变更待办（死亡联动待办 ArchiveHead/ArchiveMember 承接面，对齐桌面 ChangePage 任务卡片） ──
@@ -173,10 +171,6 @@ const emptyDescription = computed(() => {
     ? '没有找到匹配的在享保障对象或历史导入库记录'
     : '暂无已审批/已完成的在享保障对象'
 })
-
-const canOpenMemberDialog = computed(
-  () => Boolean(detail.value && filters.value && detail.value.canManage && detail.value.canChangeMember),
-)
 
 const deathTaskTitle = computed(() => `死亡变更（${deathTasks.value.length} 项）`)
 
@@ -445,15 +439,29 @@ function requireDetail(): ChangeManagementDetail | null {
   return detail.value
 }
 
+/**
+ * 导入库未补全档案前置：不允许直接办理成员/户主/停保变更，先引导到补全表单。
+ * 与桌面 ChangeViewModel.NeedsCompletionAsync 同口径（服务端已返回 completionRequired 并兜底拒绝）。
+ */
+function ensureCompletionDone(current: ChangeManagementDetail): boolean {
+  if (!current.completionRequired) return true
+  ElMessage.warning('该档案为导入库未补全档案，请先完成数据补全后再办理变更')
+  void router.push({
+    path: `/applications/${current.applicationId}/edit`,
+    query: { returnTo: LIST_PATH },
+  })
+  return false
+}
+
 function goHeadChange(): void {
   const current = requireDetail()
-  if (!current) return
+  if (!current || !ensureCompletionDone(current)) return
   void router.push(`${LIST_PATH}/head/${current.applicationId}`)
 }
 
 function goHouseholdDeath(): void {
   const current = requireDetail()
-  if (!current) return
+  if (!current || !ensureCompletionDone(current)) return
   void router.push(`${LIST_PATH}/death/${current.applicationId}`)
 }
 
@@ -463,12 +471,23 @@ function goGraceConfirm(): void {
   void router.push(`${LIST_PATH}/grace/${current.applicationId}`)
 }
 
+/**
+ * 家庭成员变更（桌面 NavigateToMemberChangeAsync）：复用五步申请表单 `mode=member-change`，
+ * 锁 Step1 户主、Step2 增删成员、Step3 经济可调，提交时由服务端单事务重算经济并重新认定、
+ * 停旧建新。准入（在保、家庭人数 > 1、CHANGE_MANAGE）由表单页 GET ?mode= 服务端判定。
+ */
 function openMemberChange(): void {
-  if (!canOpenMemberDialog.value) {
-    ElMessage.warning('当前档案不满足成员变更条件（单人户或无办理权限）')
+  const current = requireDetail()
+  if (!current) return
+  if (!ensureCompletionDone(current)) return
+  if (!current.canManage) {
+    ElMessage.warning('当前账号无「办理信息变更」权限（CHANGE_MANAGE），不能办理家庭成员变更')
     return
   }
-  memberDialogVisible.value = true
+  void router.push({
+    path: `/applications/${current.applicationId}/edit`,
+    query: { mode: 'member-change', returnTo: LIST_PATH },
+  })
 }
 
 async function handleEconomicReview(): Promise<void> {
@@ -490,7 +509,10 @@ async function handleEconomicReview(): Promise<void> {
     return
   }
 
-  void router.push({ path: `/applications/${current.applicationId}/edit`, query: { mode: 'review' } })
+  void router.push({
+    path: `/applications/${current.applicationId}/edit`,
+    query: { mode: 'review', returnTo: LIST_PATH },
+  })
 }
 
 /**
@@ -524,7 +546,7 @@ function handleEditFamilyInfo(): void {
  */
 async function handleHouseholdMoveOutStop(): Promise<void> {
   const current = requireDetail()
-  if (!current) return
+  if (!current || !ensureCompletionDone(current)) return
 
   try {
     await ElMessageBox.confirm(
@@ -560,7 +582,7 @@ async function handleHouseholdMoveOutStop(): Promise<void> {
 
 async function handleVerifyStop(): Promise<void> {
   const current = requireDetail()
-  if (!current) return
+  if (!current || !ensureCompletionDone(current)) return
 
   try {
     await ElMessageBox.confirm(
@@ -637,22 +659,6 @@ async function handleResumeGuarantee(): Promise<void> {
     ElMessage.error(getErrorMessage(error, '恢复保障失败'))
   } finally {
     actionBusy.value = false
-  }
-}
-
-async function handleMemberChangeSuccess(): Promise<void> {
-  await load()
-  const id = selectedId.value
-  if (id) {
-    await loadDetail(id)
-  }
-}
-
-function handleMemberDialogVisibility(value: boolean): void {
-  memberDialogVisible.value = value
-  const id = selectedId.value
-  if (!value && id) {
-    void loadDetail(id)
   }
 }
 
@@ -1091,15 +1097,6 @@ function handleRefresh(): void {
       />
     </el-drawer>
 
-    <MemberChangeDialog
-      v-if="detail && filters"
-      v-model="memberDialogVisible"
-      :application-id="detail.applicationId"
-      :detail="detail"
-      :filters="filters"
-      @success="handleMemberChangeSuccess"
-      @update:model-value="handleMemberDialogVisibility"
-    />
   </div>
 </template>
 

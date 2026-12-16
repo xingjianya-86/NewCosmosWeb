@@ -124,7 +124,7 @@ public sealed class AssetVerificationReprintProvider(
             ? Result.Failure<List<ReprintTemplateOption>>(
                 rowsResult.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
                 rowsResult.Message ?? "加载输出模板失败")
-            : ToApplicableTemplateOptions(rowsResult.Value ?? []);
+            : ToApplicableTemplateOptions(rowsResult.Value ?? [], ClassificationConstants.AssetVerification);
     }
 
     public override async Task<Result<ReprintPrintData>> BuildPrintDataAsync(

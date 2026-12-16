@@ -247,6 +247,8 @@ builder.Services.AddScoped<IChangeDocumentApplicabilityService, ChangeDocumentAp
 // 经济复核「覆写前旧值」快照存储（nc_sys_economic_review_snapshots）：
 // Step5 分类判定会覆写分类与保障金，旧值必须持久化，刷新页面后仍能拿到覆写前的值。
 builder.Services.AddScoped<EconomicReviewSnapshotStore>();
+// 变更入口会话与快照（家庭信息修正/编辑家庭信息 入口固化 + 保存后刷新 + 接管关闭）
+builder.Services.AddScoped<ChangeEntrySessionStore>();
 // 死亡情况说明：本村范围、身份八源、提醒、联动、申报台账。
 builder.Services.AddSingleton<DeathIdentityAggregator>();
 builder.Services.AddSingleton<IDeathStatementService, DeathStatementService>();

@@ -1,4 +1,11 @@
 /** 保障对象动态管理：字段与 server/Contracts/ChangeManagementContracts.cs 对齐。 */
+import type {
+  ApplicationFormEconomicDetails,
+  ApplicationFormEconomy,
+  ApplicationFormMember,
+  ApplicationFormSupporter,
+  ApplicationFormSurvey,
+} from '@/views/applications/form/types'
 
 export interface ChangeManagementListResponse {
   items: ChangeManagementListItem[]
@@ -153,6 +160,8 @@ export interface ChangeManagementDetail {
   canHouseholdDeath: boolean
   canGraceConfirm: boolean
   canVerifyStop: boolean
+  /** 导入库建档未补全（须先完成数据补全再办变更/停保） */
+  completionRequired: boolean
   monthly: ChangeMonthlyFlags
   grace: ChangeGraceInfo | null
   head: ChangeHeadInfo
@@ -328,11 +337,27 @@ export interface MemberModifyRequest {
   remark?: string | null
 }
 
+export interface MemberChangeFormPayload {
+  members: ApplicationFormMember[]
+  supporters: ApplicationFormSupporter[]
+  economy: ApplicationFormEconomy
+  economicDetails: ApplicationFormEconomicDetails
+  survey?: ApplicationFormSurvey
+  alimonyFamilySize?: number | null
+}
+
 export interface MemberChangeRequest {
   changeReason: string
   additions: MemberAddRequest[]
   removals: MemberRemoveRequest[]
   modifications: MemberModifyRequest[]
+  /** 入口版本（GET /form 返回的 updatedAt 原值）：服务端做乐观并发校验。 */
+  entryVersion?: string | null
+  /**
+   * 整单表单块：服务端与成员变更同一事务落成员/赡养人/经济明细、按表单现值重算收入，
+   * 再以重算后的 New* 重新认定并停旧建新（桌面 ExecuteMemberChangeSaveAsync 同款）。
+   */
+  form?: MemberChangeFormPayload
 }
 
 export interface ChangeOperationResult {

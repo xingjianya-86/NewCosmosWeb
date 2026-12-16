@@ -215,6 +215,8 @@ export interface ApplicationFormModel {
   survey: ApplicationFormSurvey
   visitRecords: ApplicationFormVisit[]
   classification: ApplicationFormClassification
+  /** 服务端返回的旧档版本（GET /form）：变更入口提交时回传做乐观并发校验。 */
+  updatedAt?: string | null
 }
 
 export function createEmptyForm(): ApplicationFormModel {
