@@ -1,0 +1,10 @@
+[Unit]
+Description=Reconcile NewCosmos containers after ZeroTier IP is ready
+After=docker.service
+Documentation=file:/usr/local/sbin/newcosmos-reconcile.sh
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/newcosmos-reconcile.sh
+Nice=10
+IOSchedulingClass=best-effort

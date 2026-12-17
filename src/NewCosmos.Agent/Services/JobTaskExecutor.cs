@@ -157,10 +157,29 @@ public sealed partial class JobTaskExecutor : IJobTaskExecutor
                 }
 
                 _logger.Info($"[JobTask] 预览 PDF 已生成: No={jobNo}, Bytes={new FileInfo(pdfPath).Length}");
-                _files.OpenWithShell(pdfPath);
-                _logger.Info($"[JobTask] 已调用系统默认阅读器打开预览: No={jobNo}");
 
-                // 预览不立即删除（用户可能还开着），只保留最近 N 个。
+                // Web 预览：回传预览 PDF（status=Preview，不进补打历史），供浏览器内嵌查看。
+                var previewRecord = await TryReadRecordAsync(
+                        job.TemplateName,
+                        BuildRecordFileName(job.TemplateName, jobNo, fileType),
+                        fileType,
+                        sourcePath,
+                        pdfPath,
+                        ct,
+                        isPreview: true)
+                    .ConfigureAwait(false);
+                try
+                {
+                    await UploadPreviewRecordAsync(job.Id, previewRecord, ct).ConfigureAwait(false);
+                }
+                catch
+                {
+                    _files.TryDelete(pdfPath);
+                    throw;
+                }
+
+                // 预览已回传到请求端浏览器展示，本机临时 PDF 不再保留（顺带清理历史遗留）。
+                _files.TryDelete(pdfPath);
                 _files.TrimPreviewFiles(_previewKeepCount);
                 return null;
             }
@@ -314,19 +333,18 @@ public sealed partial class JobTaskExecutor : IJobTaskExecutor
         bool isDuplex,
         CancellationToken ct)
     {
-        var partPaths = new List<string>(partFields.Count * 2);
         string? combinedWarning = null;
+        var succeeded = 0;
+        var failures = new List<PartFailure>();
 
-        try
+        for (var index = 0; index < partFields.Count; index++)
         {
-            for (var index = 0; index < partFields.Count; index++)
-            {
-                var partNo = $"{jobNo}_p{index + 1}";
-                var partSource = _files.GetRenderedSourcePath(partNo, fileType);
-                var partPdf = _files.GetPdfPath(partNo);
-                partPaths.Add(partSource);
-                partPaths.Add(partPdf);
+            var partNo = $"{jobNo}_p{index + 1}";
+            var partSource = _files.GetRenderedSourcePath(partNo, fileType);
+            var partPdf = _files.GetPdfPath(partNo);
 
+            try
+            {
                 await _renderer
                     .RenderSourceAsync(
                         templatePath, fileType, partFields[index], partRows[index], images,
@@ -338,7 +356,7 @@ public sealed partial class JobTaskExecutor : IJobTaskExecutor
                     .ExportPdfFromSourceAsync(partSource, fileType, partPdf, ct)
                     .ConfigureAwait(false);
 
-                // 打印前读取，打印成功后回传；本页失败则随 catch 清理且不上传本页。
+                // 打印前读取，打印成功后回传；本页失败则清理且不上传本页。
                 var record = await TryReadRecordAsync(
                         templateName,
                         BuildRecordFileName(null, partNo, fileType),
@@ -354,16 +372,31 @@ public sealed partial class JobTaskExecutor : IJobTaskExecutor
 
                 combinedWarning = CombineWarnings(combinedWarning, warning);
                 await UploadRecordAsync(jobId, record, ct).ConfigureAwait(false);
+                succeeded++;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // 单份失败不中断后续份数：继续打印其它份，最后统一汇总回写失败原因。
+                failures.Add(new PartFailure(index + 1, null, ex.Message));
+                _logger.Warn(
+                    $"[JobTask] 第 {index + 1}/{partFields.Count} 份打印失败，继续后续份数: " +
+                    $"No={jobNo}, Error={HttpAgentClient.Truncate(ex.Message, 300)}");
+            }
+            finally
+            {
+                // 每份（无论成功失败）立即清理渲染产物，避免含个人信息的文书在 %TEMP% 堆积。
                 _files.TryDelete(partSource, partPdf);
             }
+        }
 
-            return combinedWarning;
-        }
-        catch
-        {
-            _files.TryDelete(partPaths.ToArray());
-            throw;
-        }
+        if (failures.Count > 0)
+            throw BuildPartsFailureException("打印", partFields.Count, succeeded, failures);
+
+        return combinedWarning;
     }
 
     private static List<List<Dictionary<string, string>>> ChunkRows(
@@ -435,6 +468,49 @@ public sealed partial class JobTaskExecutor : IJobTaskExecutor
     private sealed record PartInputs(
         List<Dictionary<string, string>> Fields,
         List<IReadOnlyList<Dictionary<string, string>>> Rows);
+
+    private sealed record PartFailure(int PartNo, string? Name, string Reason);
+
+    private const int MaxPartFailureDetails = 3;
+    private const int MaxPartFailureReasonLength = 120;
+
+    /// <summary>
+    /// 多份/批量打印部分失败汇总：单份失败后继续打印其余份数，最后统一抛出汇总失败，
+    /// 文案说明总份数/成功份数/失败份数与失败明细，供服务端落库并在 Web 端直接展示可读原因。
+    /// 总长度控制在 JobWorker 回写截断（500 字）以内可读的范围内（最多列前 3 份明细）。
+    /// </summary>
+    private static BusinessException BuildPartsFailureException(
+        string actionLabel,
+        int totalParts,
+        int succeededParts,
+        IReadOnlyList<PartFailure> failures)
+    {
+        var head = succeededParts > 0
+            ? $"{actionLabel}部分失败：共 {totalParts} 份，成功 {succeededParts} 份，失败 {failures.Count} 份"
+            : $"{actionLabel}失败：共 {totalParts} 份均未成功";
+
+        var details = failures
+            .Take(MaxPartFailureDetails)
+            .Select(failure =>
+            {
+                var name = string.IsNullOrWhiteSpace(failure.Name)
+                    ? string.Empty
+                    : $"「{failure.Name.Trim()}」";
+                return $"第 {failure.PartNo} 份{name}：{SummarizePartFailureReason(failure.Reason)}";
+            });
+
+        var summary = $"{head}（{string.Join("；", details)}";
+        if (failures.Count > MaxPartFailureDetails)
+            summary += $"；其余 {failures.Count - MaxPartFailureDetails} 份失败原因略";
+        summary += "）";
+        return new BusinessException(ErrorCodes.PRINT_FAILED, summary);
+    }
+
+    private static string SummarizePartFailureReason(string? reason)
+    {
+        var text = (reason ?? string.Empty).Replace("\r", " ").Replace("\n", " ").Trim();
+        return text.Length == 0 ? "未知错误" : HttpAgentClient.Truncate(text, MaxPartFailureReasonLength);
+    }
 
     private static string? CombineWarnings(string? existing, string? next)
     {

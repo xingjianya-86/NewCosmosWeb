@@ -54,6 +54,7 @@ declare module 'vue' {
     NcPageHeader: typeof import('./src/components/NcPageHeader.vue')['default']
     NcStat: typeof import('./src/components/NcStat.vue')['default']
     NcStatusDot: typeof import('./src/components/NcStatusDot.vue')['default']
+    PrintPreviewDialog: typeof import('./src/components/PrintPreviewDialog.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     SplashOverlay: typeof import('./src/components/SplashOverlay.vue')['default']

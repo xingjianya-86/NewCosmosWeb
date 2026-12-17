@@ -226,8 +226,15 @@ Query：`page`、`pageSize`、`keyword`（姓名/身份证）、`certStatus`、`
 `multipart/form-data`：
 
 - `excel`：`.xlsx/.xls`，≤ 20MB
-- `zip`：`.zip`，单个 ≤ 200MB；当前**一次预览只接受一个 Excel + 一个 ZIP**，多 ZIP 追加接口后续再加
+- `zip`：`.zip`，单个 ≤ 200MB；**可重复传多个**（按村分卷），合计受请求体上限约束
 - `campaignId`：long
+
+预览响应在原有字段外增加：`hasResultColumn`、`checkPassRows`、`checkWarnRows`、`checkFailRows`；
+每行增加 `location`、`nameCheck/idCardCheck/photoCheck/checkStatus/checkNote`、
+`selectedPhotoFileName` 与 `photoCandidates[]`（`fileName/entryName/sourceRowNo/submittedAt/isRecommended`）。
+`location` 只留档展示，不参与认证判定。
+
+应用请求增加 `photoSelections: { 行号: 照片文件名 }`，用于人工改选“一人一份”保留哪张照片；未指定时使用推荐候选。
 
 服务端：
 - 校验扩展名/文件头/大小/ZIP 条目数/解压总量；
@@ -367,6 +374,13 @@ Query：`page`、`pageSize`、`keyword`、`certStatus`。
   "followUpDate": "2026-12-15"
 }
 ```
+
+### 2.4.1 个人认证报告单
+
+- `GET /api/elderly/certifications/tasks/{id}/report.pdf`：单人报告单 PDF（含手持身份证照片、定位留档、签字栏），按需生成。
+- `GET /api/elderly/certifications/campaigns/{id}/reports/PERSON.zip`：全量导出 ZIP，
+  内含 `认证花名册.xlsx` 与 `报告单/{年度}_{村}_{姓名}_{证号后4位}.pdf`。
+- 权限均为 `ELDERLY_VIEW`，数据范围按当前用户可见任务过滤。
 
 ### 2.5 报表（Excel / PDF）
 

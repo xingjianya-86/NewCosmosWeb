@@ -269,6 +269,12 @@ const router = createRouter({
           meta: { title: '年度认证报表' },
         },
         {
+          path: 'elderly/certifications/person-reports',
+          name: 'elderly-certifications-person-reports',
+          component: () => import('@/views/elderly/ElderlyCertificationPersonReportView.vue'),
+          meta: { title: '年度认证报告单' },
+        },
+        {
           path: 'elderly/certifications/info-changes',
           name: 'elderly-certifications-info-changes',
           component: () => import('@/views/elderly/ElderlyInfoChangeListView.vue'),
@@ -355,14 +361,16 @@ const router = createRouter({
         {
           path: 'archives/photos',
           name: 'archive-photos',
-          component: () => import('@/views/archives/ArchivePhotoView.vue'),
-          meta: { title: '档案照片查询' },
+          component: () => import('@/views/photos/PhotoCenterView.vue'),
+          meta: { title: '档案照片' },
         },
         {
           path: 'photo-backfill',
           name: 'photo-backfill',
-          component: () => import('@/views/photos/PhotoCenterView.vue'),
-          meta: { title: '照片中心' },
+          redirect: (to) => ({
+            path: '/archives/photos',
+            query: { tab: 'backfill', ...to.query },
+          }),
         },
         {
           path: 'system/data-center',
@@ -399,12 +407,6 @@ const router = createRouter({
           name: 'data-center-bank-flow',
           component: () => import('@/views/system/data-center/BankFlowView.vue'),
           meta: { title: '银行流水核对' },
-        },
-        {
-          path: 'system/network-access',
-          name: 'network-access',
-          component: () => import('@/views/system/NetworkAccessView.vue'),
-          meta: { title: '网络接入' },
         },
         {
           path: 'system/organizations',
@@ -572,6 +574,28 @@ router.beforeEach((to) => {
 
 router.afterEach((to) => {
   document.title = to.meta.title ? `${to.meta.title} · ${APP_NAME}` : APP_NAME
+})
+
+// 懒加载路由 chunk 失效（dev server 重启 / 发版后旧标签页）时自动刷新一次，
+// 避免 router.push 静默中断导致「点击菜单没反应」。
+const CHUNK_RELOAD_KEY = 'nc.web.chunkReloadAt'
+router.onError((error, to) => {
+  const message = String((error as Error)?.message ?? error ?? '')
+  const isChunkError =
+    /dynamically imported module|Importing a module script|Loading chunk|Failed to fetch/i.test(message)
+  if (isChunkError) {
+    try {
+      const last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) ?? '0')
+      if (!Number.isFinite(last) || Date.now() - last > 10_000) {
+        sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()))
+        window.location.assign(to?.fullPath ?? window.location.href)
+        return
+      }
+    } catch {
+      // 存储不可用时按普通错误处理
+    }
+  }
+  console.error('[router] 页面导航失败', error)
 })
 
 export default router

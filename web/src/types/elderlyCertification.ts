@@ -177,11 +177,21 @@ export interface CertificationEvidence {
 
 /* ── 2.3 批量导入 ──────────────────────────────────────────────── */
 
+export interface CertificationPhotoCandidate {
+  fileName: string
+  entryName: string
+  sourceRowNo: number
+  submittedAt: string | null
+  isRecommended: boolean
+}
+
 export interface CertificationImportRow {
   rowNo: number
   idCard: string
   name: string
   village: string
+  /** 定位只留档，不参与认证判定。 */
+  location: string
   certStatus: CertificationStatus | string
   certStatusText: string
   verifyMethod: CertificationVerifyMethod | string
@@ -194,6 +204,16 @@ export interface CertificationImportRow {
   matchStatusText: string
   errorMessage: string
   taskId: number | null
+  /** 重复提交被合并到的保留行号。 */
+  mergedIntoRowNo: number | null
+  nameCheck: string
+  idCardCheck: string
+  photoCheck: string
+  checkStatus: string
+  checkStatusText: string
+  checkNote: string
+  selectedPhotoFileName: string
+  photoCandidates: CertificationPhotoCandidate[]
 }
 
 export interface CertificationImportUnmatchedEntry {
@@ -218,6 +238,10 @@ export interface CertificationImportPreview {
   evidenceMatched: number
   evidenceMissing: number
   evidenceUnmatched: number
+  hasResultColumn: boolean
+  checkPassRows: number
+  checkWarnRows: number
+  checkFailRows: number
   summary: string
   rows: CertificationImportRow[]
   unmatchedEntries: CertificationImportUnmatchedEntry[]
@@ -230,6 +254,8 @@ export interface CertificationImportApplyRequest {
   allowAdverseOverwrite: boolean
   /** 为空表示应用全部可应用行；否则只应用指定 Excel 行号。 */
   rowNumbers: number[] | null
+  /** 行号 → 选中的照片文件名；未指定使用默认推荐候选。 */
+  photoSelections?: Record<number, string> | null
 }
 
 export interface CertificationImportApplyResponse {

@@ -26,6 +26,7 @@ import {
 } from '@/api/deathStatement'
 import { describePrintJobError, listPrintJobs } from '@/api/archivePrint'
 import { listPrinters } from '@/api/printers'
+import { openPrintPreview } from '@/composables/usePrintPreview'
 import NcCard from '@/components/NcCard.vue'
 import NcPageHeader from '@/components/NcPageHeader.vue'
 import NcStatusDot from '@/components/NcStatusDot.vue'
@@ -1130,7 +1131,7 @@ const canOutput = computed(
 )
 
 const copies = ref<number | undefined>(1)
-const isDuplex = ref(false)
+const isDuplex = ref(true)
 const copiesCount = computed(() =>
   Math.min(99, Math.max(1, Math.round(copies.value || 1))),
 )
@@ -1163,7 +1164,7 @@ const JOB_MODE_LABELS: Record<DeathStatementJobMode, string> = {
 }
 
 const JOB_SUCCESS_MESSAGES: Record<DeathStatementJobMode, string> = {
-  preview: '已提交预览任务，请在本机 Agent 查看预览',
+  preview: '已提交预览任务，完成后将弹出预览',
   print: '已提交打印任务，请在本机 Agent 查看打印机',
   save: '已提交保存任务，文件将由本机 Agent 保存到输出目录',
 }
@@ -1300,7 +1301,15 @@ async function pollJob(): Promise<void> {
       errorMessage: found.errorMessage,
       createdAt: found.createdAt || job.createdAt,
     }
-    if (isArchiveJobTerminal(found.status)) stopPolling()
+    if (isArchiveJobTerminal(found.status)) {
+      stopPolling()
+      if (job.mode === 'preview' && (found.status === 'Completed' || found.status === 'Succeeded')) {
+        void openPrintPreview(found.id || job.id, {
+          title: '死亡情况说明打印预览',
+          jobNo: found.jobNo || job.jobNo,
+        })
+      }
+    }
   } catch {
     // 轮询失败不打断页面；下次定时器继续尝试。
   } finally {
@@ -1369,7 +1378,6 @@ onBeforeUnmount(() => {
     <NcPageHeader
       title="死亡情况说明"
       description="死亡申报 · 身份聚合 · 文书出具"
-      kicker="档案管理 · 死亡申报"
     >
       <template #actions>
         <span class="scope-chip">{{ scopeLabel }}</span>
@@ -2159,7 +2167,7 @@ onBeforeUnmount(() => {
               <p v-else class="job-desc">
                 {{
                   currentJob.mode === 'preview'
-                    ? '已推送到 PC 端预览'
+                    ? '预览由本机 Agent 生成并回传到当前浏览器展示'
                     : currentJob.mode === 'print'
                       ? '已推送到 PC 端打印'
                       : '已推送到 PC 端保存到输出目录'
@@ -2598,7 +2606,7 @@ onBeforeUnmount(() => {
 }
 
 .count-chip--warning {
-  border-color: rgba(150, 104, 28, 0.28);
+  border-color: rgba(245, 158, 11, 0.28);
   background-color: var(--nc-amber-soft);
   color: var(--nc-amber-dark);
 }
@@ -2858,10 +2866,10 @@ onBeforeUnmount(() => {
 
 .job-error {
   padding: 10px 12px;
-  border-left: 3px solid var(--nc-seal);
+  border-left: 3px solid var(--nc-danger);
   border-radius: var(--nc-radius-sm);
-  background-color: var(--nc-seal-soft);
-  color: var(--nc-seal-dark);
+  background-color: var(--nc-danger-soft);
+  color: var(--nc-danger-dark);
   font-size: var(--nc-text-sm);
   line-height: 1.6;
   word-break: break-word;
@@ -2922,7 +2930,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--nc-line);
   border-radius: var(--nc-radius-sm);
   background-color: var(--nc-paper-2);
-  box-shadow: 0 -2px 10px rgba(23, 19, 16, 0.07);
+  box-shadow: 0 -2px 10px rgba(17, 24, 39, 0.07);
 }
 
 .bottom-hint {

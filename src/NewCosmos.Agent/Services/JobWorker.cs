@@ -50,6 +50,16 @@ public interface IAgentJobClient
         long jobId,
         IReadOnlyList<AgentPrintRecord> records,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// 批量长任务租约续期（POST /api/agent/jobs/{id}/heartbeat）：每完成一个 part 刷新 claimed_at，
+    /// 避免服务端 10 分钟回收重排导致重复出纸。失败由调用方降级为 Warn，不中断任务。
+    /// </summary>
+    Task HeartbeatAsync(
+        string serverBaseUrl,
+        string deviceKey,
+        long jobId,
+        CancellationToken ct = default);
 }
 
 /// <summary>单个任务的执行器：下载负载之后的渲染/预览/打印。</summary>

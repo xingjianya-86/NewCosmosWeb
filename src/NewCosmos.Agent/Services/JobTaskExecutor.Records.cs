@@ -1,4 +1,5 @@
 using NewCosmos.Agent.Models;
+using NewCosmos.Models.Results;
 
 namespace NewCosmos.Agent.Services;
 
@@ -20,7 +21,8 @@ public sealed partial class JobTaskExecutor
         string sourceType,
         string sourcePath,
         string pdfPath,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool isPreview = false)
     {
         try
         {
@@ -40,7 +42,9 @@ public sealed partial class JobTaskExecutor
                 sourceBytes = await File.ReadAllBytesAsync(sourcePath, ct).ConfigureAwait(false);
             }
 
-            return BuildRecord(templateName, fileName, sourceType, pdfBytes, sourceBytes);
+            var record = BuildRecord(templateName, fileName, sourceType, pdfBytes, sourceBytes);
+            record.IsPreview = isPreview;
+            return record;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -109,6 +113,47 @@ public sealed partial class JobTaskExecutor
             _logger.Warn(
                 $"[JobTask] 打印记录回传失败（不影响任务完成）: Job={jobId}, " +
                 $"Error={HttpAgentClient.Truncate(ex.Message, 300)}");
+        }
+    }
+
+    /// <summary>
+    /// 预览记录回传：必须成功落库到服务端，请求端才能在当前设备浏览器查看 PDF。
+    /// 与普通打印/保存留痕不同，这里不吞异常——读取或上传失败直接抛出，
+    /// 由 JobWorker 把任务回写为 Failed 供用户重试，避免“任务已完成但请求端无预览”。
+    /// </summary>
+    private async Task UploadPreviewRecordAsync(long jobId, AgentPrintRecord? record, CancellationToken ct)
+    {
+        if (record is null)
+        {
+            throw new BusinessException("JOB_PREVIEW_UPLOAD_FAILED", "预览 PDF 读取失败，无法回传预览文件");
+        }
+
+        if (_jobClient is null || string.IsNullOrWhiteSpace(_serverBaseUrl) || string.IsNullOrWhiteSpace(_deviceKey))
+        {
+            throw new BusinessException("JOB_PREVIEW_UPLOAD_FAILED", "Agent 缺少服务端上传配置，无法回传预览文件");
+        }
+
+        try
+        {
+            await _jobClient
+                .UploadPrintRecordsAsync(_serverBaseUrl!, _deviceKey!, jobId, new[] { record }, ct)
+                .ConfigureAwait(false);
+
+            _logger.Info($"[JobTask] 预览文件已回传请求端: Job={jobId}, PdfBytes={record.PdfSize}");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn(
+                $"[JobTask] 预览文件回传失败，任务将失败等待重试: Job={jobId}, " +
+                $"Error={HttpAgentClient.Truncate(ex.Message, 300)}");
+            throw new BusinessException(
+                "JOB_PREVIEW_UPLOAD_FAILED",
+                $"预览文件回传失败，请在请求端重新预览: {HttpAgentClient.Truncate(ex.Message, 200)}",
+                ex);
         }
     }
 

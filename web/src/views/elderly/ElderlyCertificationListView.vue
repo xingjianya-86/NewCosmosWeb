@@ -328,6 +328,14 @@ function goReports(): void {
   })
 }
 
+function goPersonReports(): void {
+  void router.push({
+    path: '/elderly/certifications/person-reports',
+    query:
+      selectedCampaignId.value === null ? {} : { campaignId: String(selectedCampaignId.value) },
+  })
+}
+
 function goInfoChanges(): void {
   void router.push({
     path: '/elderly/certifications/info-changes',
@@ -474,7 +482,6 @@ onBeforeUnmount(() => {
     <NcPageHeader
       title="年度身份认证"
       description="高龄津贴领取资格年度认证 · 生成应认证名单 · 导入核查结果 · 停发预览"
-      kicker="高龄津贴 · 年度认证"
     >
       <template #actions>
         <el-button :icon="Refresh" :loading="listLoading || statsLoading" @click="loadAll()">
@@ -542,6 +549,9 @@ onBeforeUnmount(() => {
           <el-button link :disabled="!hasCampaign" @click="goStopPreview">停发预览</el-button>
           <el-button link :icon="Document" :disabled="!hasCampaign" @click="goReports">
             报表
+          </el-button>
+          <el-button link :icon="Document" :disabled="!hasCampaign" @click="goPersonReports">
+            报告单
           </el-button>
           <el-button link :icon="Edit" @click="goInfoChanges">变更审批</el-button>
         </div>

@@ -608,19 +608,22 @@ WHERE ($1::text = '' OR applicant_id_card ILIKE '%' || $1::text || '%'
             return ScopeFailure(context, scopeResult.Message);
         }
 
-        var ownerResult = await photos.ResolveOwnerAsync(idCard, ct);
+        var ownerResult = await photos.ResolveOwnerForInsertAsync(idCard, ct);
         if (ownerResult.IsFailure)
         {
             return MapPhotoResult(context, ownerResult);
         }
 
-        var owner = ownerResult.Value!;
+        var ownerLookup = ownerResult.Value;
+        var owner = ownerLookup.Owner;
         if (!scopeResult.Value!.Allows(owner.IdCard))
         {
             return NotFound(context, "该人员不在当前用户数据范围内");
         }
 
-        if (!string.IsNullOrEmpty(normalizedDomain)
+        // 未建档人员没有业务域归属，跳过 businessType 匹配；已建档时仍严格校验。
+        if (ownerLookup.IsInArchive
+            && !string.IsNullOrEmpty(normalizedDomain)
             && !owner.BusinessTypes
                 .Split('/', StringSplitOptions.RemoveEmptyEntries)
                 .Any(code => string.Equals(code, normalizedDomain, StringComparison.OrdinalIgnoreCase)))
@@ -1791,24 +1794,7 @@ WHERE ($1::text = '' OR applicant_id_card ILIKE '%' || $1::text || '%'
             item.Code, category?.Trim(), StringComparison.Ordinal));
 
     private static bool TryNormalizeLayout(string? layout, out string? normalized)
-    {
-        normalized = null;
-        if (string.IsNullOrWhiteSpace(layout))
-        {
-            return true;
-        }
-
-        var value = layout.Trim();
-        if (!PhotoLayoutConstants.All.Any(item => string.Equals(
-                item.Code, value, StringComparison.OrdinalIgnoreCase)))
-        {
-            return false;
-        }
-
-        normalized = PhotoLayoutConstants.All.First(item => string.Equals(
-            item.Code, value, StringComparison.OrdinalIgnoreCase)).Code;
-        return true;
-    }
+        => PhotoLayoutConstants.TryNormalizeLayout(layout, out normalized);
 
     private static bool IsAllowedImageFile(IFormFile file, out string? error)
     {

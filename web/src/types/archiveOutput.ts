@@ -31,6 +31,8 @@ export interface ArchiveProductionInfo {
   sidebarGroups: ArchiveProductionSidebarGroup[]
   classification: string
   operationOverride: string
+  /** 申请人身份证号（档案输出页按人加载照片用）。 */
+  applicantIdCard: string
 }
 
 export interface ArchiveProductionQuery {
@@ -55,8 +57,16 @@ export interface ArchiveOutputTemplate {
   fileType: string
   docType: string
   sortOrder: number
+  /** 模板默认份数（config_json 的 copiesByClassification → copies → 1）。 */
+  copies: number
   /** 后端建议的默认勾选状态；缺省按 true 处理。 */
   defaultSelected: boolean
+}
+
+/** 逐模板打印选项：模板级双面。 */
+export interface ArchiveOutputTemplateOption {
+  templateId: number
+  isDuplex: boolean
 }
 
 export type ArchiveOutputMode = 'preview' | 'print' | 'save'
@@ -70,6 +80,8 @@ export interface ArchiveOutputJobInput {
   mode: ArchiveOutputMode
   copies?: number
   isDuplex?: boolean
+  /** 逐模板双面；未传的模板回退 isDuplex。 */
+  templateOptions?: ArchiveOutputTemplateOption[]
   printerBindingId?: number | null
   printerName?: string
 }
@@ -85,6 +97,18 @@ export interface ArchiveOutputJobResult {
   status: string
   jobKind: string
   templates: ArchiveOutputJobTemplate[]
+}
+
+/** 档案输出任务已回传的输出文件。 */
+export interface ArchiveOutputFile {
+  id: number
+  templateName: string
+  fileName: string
+  pdfSize: number
+  sourceSize: number
+  createdAt: string
+  hasPdf: boolean
+  hasSource: boolean
 }
 
 export interface ArchiveOutputCompleteInput {

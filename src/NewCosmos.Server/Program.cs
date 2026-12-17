@@ -42,6 +42,8 @@ using NewCosmos.Helpers;
 PdfSharpLicenseBootstrap.EnsureLoaded();
 
 var serverOptions = ServerEnvironmentOptions.Load();
+// B 线结算日启动注入（PC app.ini BCycleSettleDay 同源；默认 15，生产 NC_APP_BCYCLE_SETTLE_DAY=20）
+BusinessCycleHelper.Configure(serverOptions.App.BCycleSettleDay);
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -159,6 +161,7 @@ builder.Services.AddSingleton<IElderlyApplicationService, ElderlyApplicationServ
 // 普惠高龄年度认证：批次/名单/凭证/停发回写与 Excel+ZIP 导入（算法全部在 Core）。
 builder.Services.AddSingleton<IElderlyCertificationService, ElderlyCertificationService>();
 builder.Services.AddSingleton<IElderlyCertificationImportService, ElderlyCertificationImportService>();
+builder.Services.AddSingleton<ElderlyCertificationPersonReportService>();
 // 高龄年度认证 Web API：查询/写服务 Scoped，导入预览会话 Singleton（临时文件 + 内存会话）。
 builder.Services.AddScoped<ElderlyCertificationQueryService>();
 builder.Services.AddScoped<ElderlyCertificationWriteService>();
@@ -183,6 +186,8 @@ builder.Services.AddSingleton<IQuickVerifyService, QuickVerifyService>();
 builder.Services.AddSingleton<IQuickVerifySimulationService, QuickVerifySimulationService>();
 // 月报服务依赖 Scoped 的 IUserService，必须 Scoped（Singleton 无法消费 Scoped）。
 builder.Services.AddScoped<IMonthlyReportService, MonthlyReportService>();
+builder.Services.AddScoped<IMonthlyReportPrintDataBuilder, MonthlyReportPrintDataBuilder>();
+builder.Services.AddScoped<MonthlyReportPrintService>();
 
 // 后补追缴：业务口径全部在 Core；Server 只做端点/打印装配。
 builder.Services.AddScoped<IRecoveryService, RecoveryService>();
@@ -246,6 +251,8 @@ builder.Services.AddScoped<IChangeDocumentApplicabilityService, ChangeDocumentAp
 // 经济复核「覆写前旧值」快照存储（nc_sys_economic_review_snapshots）：
 // Step5 分类判定会覆写分类与保障金，旧值必须持久化，刷新页面后仍能拿到覆写前的值。
 builder.Services.AddScoped<EconomicReviewSnapshotStore>();
+// 变更入口会话与快照（家庭信息修正/编辑家庭信息 入口固化 + 保存后刷新 + 接管关闭）
+builder.Services.AddScoped<ChangeEntrySessionStore>();
 // 死亡情况说明：本村范围、身份八源、提醒、联动、申报台账。
 builder.Services.AddSingleton<DeathIdentityAggregator>();
 builder.Services.AddSingleton<IDeathStatementService, DeathStatementService>();

@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import type { Component } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowRight, Calendar, Document, Medal, Plus, Refresh, SwitchButton, Warning } from '@element-plus/icons-vue'
+import { ArrowRight, Calendar, Clock, Document, Medal, Plus, Refresh, SwitchButton, UserFilled, Warning } from '@element-plus/icons-vue'
 import { getErrorMessage } from '@/api/http'
 import { getElderlySummary } from '@/api/elderly'
 import NcPageHeader from '@/components/NcPageHeader.vue'
@@ -13,6 +13,8 @@ interface StatCapsule {
   key: string
   label: string
   value: string
+  icon: Component
+  tone: 'seal' | 'pine' | 'amber' | 'violet'
   to: string
 }
 
@@ -38,24 +40,32 @@ const stats = computed<StatCapsule[]>(() => [
     key: 'active',
     label: '在享领取（人）',
     value: formatCount(summary.value?.activeCount),
+    icon: UserFilled,
+    tone: 'seal',
     to: '',
   },
   {
     key: 'monthly-new',
     label: '本月新增登记（人）',
     value: formatCount(summary.value?.monthlyNew),
+    icon: Plus,
+    tone: 'pine',
     to: '',
   },
   {
     key: 'pending-new',
     label: '待新增（人）',
     value: formatCount(summary.value?.pendingNew),
+    icon: Clock,
+    tone: 'amber',
     to: '/elderly/pending',
   },
   {
     key: 'pending-transfer',
     label: '需停旧增新（人）',
     value: formatCount(summary.value?.pendingTransfer),
+    icon: Warning,
+    tone: 'violet',
     to: '/elderly/pending',
   },
 ])
@@ -142,27 +152,27 @@ onMounted(() => {
     <NcPageHeader
       title="高龄津贴发放"
       description="80 周岁以上老年人津贴申请登记 · 停发管理 · 类别复核 · 月度报表"
-      kicker="普惠高龄 · 发放管理"
     >
-      <div class="stat-grid" aria-label="高龄津贴概览">
-        <component
-          v-for="stat in stats"
-          :key="stat.key"
-          :is="stat.to ? 'button' : 'div'"
-          class="stat-capsule"
-          :class="{ 'is-link': Boolean(stat.to) }"
-          @click="openStat(stat)"
-        >
-          <strong class="stat-value">{{ stat.value }}</strong>
-          <span class="stat-label">{{ stat.label }}</span>
-          <el-icon v-if="stat.to" class="stat-arrow"><ArrowRight /></el-icon>
-        </component>
-      </div>
-
       <template #actions>
         <el-button :icon="Refresh" :loading="loading" @click="load()">刷新</el-button>
       </template>
     </NcPageHeader>
+
+    <div class="stat-grid" aria-label="高龄津贴概览">
+      <component
+        v-for="stat in stats"
+        :key="stat.key"
+        :is="stat.to ? 'button' : 'div'"
+        class="stat-card"
+        :class="['stat-card--' + stat.tone, { 'is-link': Boolean(stat.to) }]"
+        @click="openStat(stat)"
+      >
+        <span class="stat-icon"><el-icon><component :is="stat.icon" /></el-icon></span>
+        <span class="stat-label">{{ stat.label }}</span>
+        <strong class="stat-value">{{ stat.value }}</strong>
+        <el-icon v-if="stat.to" class="stat-arrow"><ArrowRight /></el-icon>
+      </component>
+    </div>
 
     <el-alert
       v-if="loadError"
@@ -176,7 +186,7 @@ onMounted(() => {
     </el-alert>
 
     <section class="business-section" aria-label="业务办理">
-      <h2 class="section-title"><span class="seal-dash" aria-hidden="true" />业务办理</h2>
+      <h2 class="section-title">业务办理</h2>
 
       <div class="feature-grid">
         <button
@@ -208,54 +218,88 @@ onMounted(() => {
   gap: 15px;
 }
 
-/* ── 统计胶囊 ─────────────────────────────────────────────────── */
+/* ── 统计卡（与 PC/手机端统一：白卡 + 图标胶囊 + 深色大数字） ───── */
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 16px;
+  gap: 16px;
+  margin-top: 0;
 }
 
-.stat-capsule {
+.stat-card {
+  --stat-tone: var(--nc-seal);
+  --stat-soft: var(--nc-seal-soft);
+
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 8px;
   min-width: 0;
-  padding: 11px 14px 12px;
+  padding: 16px 18px 17px;
   border: 1px solid var(--nc-line);
-  border-left: 3px solid var(--nc-seal);
-  border-radius: var(--nc-radius-sm);
+  border-radius: var(--nc-radius-md);
   background-color: var(--nc-paper-2);
+  box-shadow: var(--nc-shadow-xs);
   color: inherit;
   font-family: inherit;
   text-align: left;
 }
 
-.stat-capsule.is-link {
+.stat-card--pine {
+  --stat-tone: var(--nc-pine-dark);
+  --stat-soft: var(--nc-pine-soft);
+}
+
+.stat-card--amber {
+  --stat-tone: var(--nc-amber-dark);
+  --stat-soft: var(--nc-amber-soft);
+}
+
+.stat-card--violet {
+  --stat-tone: var(--nc-violet);
+  --stat-soft: var(--nc-violet-soft);
+}
+
+.stat-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-bottom: 2px;
+  border-radius: 10px;
+  background-color: var(--stat-soft);
+  color: var(--stat-tone);
+  font-size: 17px;
+}
+
+.stat-card.is-link {
   cursor: pointer;
   transition:
     border-color var(--nc-transition),
-    box-shadow var(--nc-transition);
+    box-shadow var(--nc-transition),
+    transform var(--nc-transition);
 }
 
-.stat-capsule.is-link:hover {
+.stat-card.is-link:hover {
   border-color: var(--nc-line-strong);
   box-shadow: var(--nc-shadow-sm);
+  transform: translateY(-1px);
 }
 
-.stat-capsule.is-link:focus-visible {
+.stat-card.is-link:focus-visible {
   outline: 2px solid var(--nc-seal);
   outline-offset: 1px;
 }
 
 .stat-value {
   overflow: hidden;
-  color: var(--nc-seal);
-  font-family: var(--nc-font-serif);
-  font-size: 24px;
+  color: var(--nc-ink);
+  font-family: var(--nc-font-sans);
+  font-size: 30px;
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.15;
+  letter-spacing: 0;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -263,42 +307,32 @@ onMounted(() => {
 .stat-label {
   overflow: hidden;
   color: var(--nc-muted);
-  font-size: var(--nc-text-xs);
-  letter-spacing: 0.04em;
+  font-size: var(--nc-text-sm);
+  letter-spacing: 0;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .stat-arrow {
   position: absolute;
-  top: 11px;
-  right: 10px;
+  top: 18px;
+  right: 16px;
   color: var(--nc-muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 /* ── 业务办理 ─────────────────────────────────────────────────── */
 .business-section {
-  margin-top: 4px;
+  margin-top: 8px;
 }
 
 .section-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
   margin: 0 0 12px;
   color: var(--nc-ink);
-  font-family: var(--nc-font-serif);
+  font-family: var(--nc-font-sans);
   font-size: 18px;
   font-weight: 700;
-  letter-spacing: 0.03em;
-}
-
-.seal-dash {
-  flex: none;
-  width: 14px;
-  height: 2px;
-  background-color: var(--nc-seal);
+  letter-spacing: 0;
 }
 
 .feature-grid {
@@ -336,7 +370,7 @@ onMounted(() => {
   min-width: 0;
   padding: 18px 20px;
   border: 1px solid var(--nc-line);
-  border-radius: var(--nc-radius-sm);
+  border-radius: var(--nc-radius-md);
   background-color: var(--nc-paper-2);
   box-shadow: var(--nc-shadow-xs);
   color: inherit;
@@ -366,8 +400,8 @@ onMounted(() => {
   place-items: center;
   width: 42px;
   height: 42px;
-  border-radius: 10px;
-  background-color: var(--nc-paper-3);
+  border-radius: 12px;
+  background-color: var(--nc-seal-soft);
   color: var(--nc-seal);
 }
 
@@ -435,7 +469,33 @@ onMounted(() => {
   }
 }
 
-@media (max-width: 420px) {
+@media (max-width: 767px) {
+  .stat-card {
+    gap: 6px;
+    padding: 12px 14px 13px;
+  }
+
+  .stat-icon {
+    width: 30px;
+    height: 30px;
+    font-size: 15px;
+  }
+
+  .stat-value {
+    font-size: 24px;
+  }
+
+  .stat-label {
+    font-size: 12px;
+  }
+
+  .stat-arrow {
+    top: 14px;
+    right: 12px;
+  }
+}
+
+@media (max-width: 340px) {
   .stat-grid {
     grid-template-columns: minmax(0, 1fr);
   }

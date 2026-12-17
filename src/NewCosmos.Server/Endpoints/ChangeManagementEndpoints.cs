@@ -355,6 +355,7 @@ public static class ChangeManagementEndpoints
         DataScopeFilterBuilder dataScope,
         IChangeService changes,
         IFamilyMemberService familyMembers,
+        ApplicationFormService forms,
         IIncomeCalculationService incomeCalculation,
         ILoggerService logger,
         CancellationToken ct)
@@ -381,6 +382,7 @@ public static class ChangeManagementEndpoints
             dataScope,
             changes,
             familyMembers,
+            forms,
             incomeCalculation,
             logger,
             user.Id,

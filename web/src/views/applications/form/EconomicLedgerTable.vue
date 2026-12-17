@@ -598,7 +598,7 @@ function addRow(): void {
   min-width: 88px;
   background-color: var(--nc-paper-soft) !important;
   border-left: 1px solid var(--nc-line);
-  box-shadow: -4px 0 6px rgba(23, 19, 16, 0.04);
+  box-shadow: -4px 0 6px rgba(17, 24, 39, 0.04);
   text-align: center;
   white-space: nowrap;
 }

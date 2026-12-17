@@ -10,6 +10,38 @@
 
 ### 新增
 
+- **家庭成员变更对齐 PC 端（走五步表单 + 单事务经济重算）**：动态管理「家庭成员变更」不再打开
+  独立抽屉，改为跳转 `/applications/{id}/edit?mode=member-change`（桌面 `FormOperationMode.MemberChange`）：
+  锁 Step1 户主、Step2 增删成员（逐人原因登记弹窗，取消不操作、不再叠加通用删除确认）、Step3 经济可调、
+  Step4 仅「原因详情」可编辑、初始归位第 2 步；提交不再弹全局二次确认，变更原因必填；
+  服务端按库内旧名册 vs 表单新名册权威推导增员/减员/身份类型变更（双向支持，一次办理），
+  逐人增/减/身份变更明细与摘要、change_type 逐项对齐桌面：身份类型变更拆「减旧身份 + 增新身份」两条、
+  保留用户登记的减员原因、死亡减员禁止以新身份加回；赡养增员原因留空。提交时 `POST …/member-change`
+  携带整单表单块（members/supporters/economy/economicDetails），服务端同一事务内按桌面
+  `ExecuteMemberChangeSaveAsync` 顺序先落成员/赡养人/经济明细并重算收入（主表仅走
+  `UpdateEconomicInfoAsync`，不落 Step1 Basic / 户主卡 / Step4 调查表），再以重算后的 New* 调 Core
+  `ExecuteMemberChangeAsync` 重新认定分类/保障金/渐退/停保并停旧建新、写变更记录；Step5「分类判定」
+  在成员变更模式改为事务内试算后回滚（`member-change-classify-preview`），不写旧档，提交时统一生效。`CHANGE_MANAGE` 入口权限补齐到服务端：`mode=review /
+  family-correction / edit-family-info / member-change` 的表单 GET/PUT/classify/support-mode 均校验
+  `CHANGE_MANAGE`；经济复核按钮在无权限时置灰。同步移除经济复核页 PC 端没有的「家庭信息修正模式」勾选项；
+  复核提交后收尾对齐桌面（重建 → 档案制作标题「经济复核」；未重建 → 提示无变化并返回动态管理）。
+  户主变更结果「进入档案制作」、单人户户主死亡停保后进档案制作输出停保卷宗。
+
+- **高龄年度认证·收集表四要素导入 + 个人报告单**：兼容问卷型收集表长表头
+  （`待生存认证的老人姓名（必填）` 等），支持多 ZIP 分卷/图片文件夹；照片统一压缩为 WebP
+  一人只保存一份（多图候选人工选一张）；姓名/身份证/照片三项核对，定位只留档不校验异地；
+  新增每人一份 PDF 报告单（含手持身份证照片、定位留档、签字栏）、报告单列表与全量导出 ZIP
+  （花名册 Excel + 每人报告单）。
+
+- **档案照片「特殊位置（证件照）」打印**：选中照片全部为「本人照片/证件照」时，打印弹窗的版式新增该选项；
+  固定 A4 竖版，默认右上角 28×30mm、距上 35mm、距右 8mm，`cover` 等比裁剪填满，不打印姓名/身份证抬头。
+  位置、尺寸、边距与 cover/contain 由打印端 `agent.json` 的 `photoCorner` 配置，Server 仅接受本人照片/证件照使用该版式；
+  与桌面 Word COM 同口径，无数据库迁移。
+
+- **档案照片统一页**：「档案照片查询」并入「照片中心」（`/archives/photos` 为唯一入口，`/photo-backfill` 重定向）；
+  照片查询标签新增**插入照片**，支持**不在档案人员**凭 18 位身份证直接归档（数据范围受限用户仍拒绝）；
+  人员补全/照片查询/待归属三标签保留，特殊位置打印等既有能力不变。
+
 - **农业补贴「按确权家庭比例填写」**：Step3 农业补贴台账新增按钮，按土地确权归户表跨组汇总的
   **家庭份数 ÷ 总份数** 计算 0–1 比例系数，四舍五入 4 位（DB `NUMERIC(5,4)`）后一次性回写
   全部补贴明细并逐行重算金额，旁边显示当前计算比例与份数；无补贴行/总份数为 0/家庭份数为 0
@@ -237,6 +269,26 @@
   `VARCHAR(20)`→`VARCHAR(50)` 已同步（见 NewCosmos 仓库 `7cfd765`）。改后两边同名 Schema **SHA256 完全一致**。
 
 ### 修复
+
+- **特困取消备案表停发时间/停发原因改为详细文本（与桌面/安卓同口径）**：
+  `{特困供养对象停发时间}`（`DESTITUTE_CANCEL_STOP_TIME`）由光日期改为整句
+  「于{yyyy年M月d日}停止其特困{分散|集中}供养待遇。」（无空格，供养方式缺失按分类码兜底/省略）；
+  `{特困供养对象停发原因}`（`DESTITUTE_CANCEL_STOP_REASON`）不再输出 5 行 ☑/□ 勾选，改输出
+  `app.StopReason` 详细文本，户主死亡补死亡记录原因（`户主死亡（因病自然死亡）`），原因为空回退
+  最近停保变更记录原因/「其他」。共享 `ArchiveFieldBuilder`、Core 镜像与死亡停保记录查询同步补齐
+  `DeathReason`。
+- **启动动画/序列登录缺少「星尘闭眼」视频过场（Web 端未同步桌面端 12-15 改动）**：`web/public/splash` 此前仍是
+  11-24 旧副本，五步核验后直接进终幕，线上 `/splash/media/stardust.mp4` 404。现同步桌面端
+  `media/stardust.mp4`、`scenes/scene-stardust.js`、`core/anim-dom.js`（视频浮层 + 欢迎语）、
+  `splash.js`/`login.js` 的 `stardust.play` 调用、`splash.html`/`login.html` 脚本引入、`splash.css` 浮层样式与
+  `.dsu-dots`/logo 高度、`core/anim-config.js` 的 `video: true`；同批同步 `audio/line-6.mp3`
+  （自生成「Welcome to New Cosmos.」）与 `core/anim-audio-assets.js`、`THIRD-PARTY-NOTICES.md` 许可说明；
+  保留 Web 的 `bridge.js`/`config.js`/`login.css`/冷色主题变量。`scene-stardust.js` 增加浏览器兜底：
+  带声 `play()` 被自动播放策略拒绝时改静音重试一次（画面照播），仍失败才直接进终幕。
+  `.2` nginx 配置增 `location = /splash/media/stardust.mp4`（`default_type video/mp4`），避免 `nosniff` 下缺 MIME 拒播。
+- **已登录访问 Web 端不播启动动画**：`App.vue` 启动闸门改为已登录进入应用前也播 `splash.html` 完整动画（含视频），
+  同一浏览器会话（标签页）只播一次（`sessionStorage` 的 `nc.splash.seen`），播完才挂载 `RouterView`；
+  `?splash=1` 仍强制重播，`?nosplash=1` 跳过。
 
 - **Step4「申请理由」不会自动生成「原因详情」**：`Step4Survey.vue` 此前只做了 v-model 绑定，
   切换申请理由后详情恒为空。现新增只读接口 `POST /api/applications/reason-preview`，

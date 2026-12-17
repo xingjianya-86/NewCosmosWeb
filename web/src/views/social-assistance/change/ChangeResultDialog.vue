@@ -9,6 +9,10 @@ const props = defineProps<{
   result: ChangeOperationResult | null
   /** 单人户整户停止等场景的标题覆盖。 */
   title?: string
+  /** 新档案去向：edit=去完善新档案（默认）；archive=停旧建新后直接进档案制作（户主变更同桌面）。 */
+  newApplicationTarget?: 'edit' | 'archive'
+  /** archive 去向时档案制作页的展示标题（经济复核 / 成员变更 / 户主变更）。 */
+  newApplicationTitle?: string
 }>()
 
 const emit = defineEmits<{
@@ -38,6 +42,17 @@ function goNewApplication(): void {
   const newId = props.result.newApplicationId
   navigatingAway.value = true
   visible.value = false
+  if (props.newApplicationTarget === 'archive') {
+    void router.push({
+      path: '/archives/production',
+      query: {
+        businessType: 'EconomicReview',
+        businessId: String(newId),
+        ...(props.newApplicationTitle ? { title: props.newApplicationTitle } : {}),
+      },
+    })
+    return
+  }
   void router.push(`/applications/${newId}/edit`)
 }
 
@@ -116,7 +131,7 @@ function close(): void {
     <template #footer>
       <el-button @click="close">关闭</el-button>
       <el-button v-if="hasNewApplication" type="primary" @click="goNewApplication">
-        去完善新档案
+        {{ newApplicationTarget === 'archive' ? '进入档案制作' : '去完善新档案' }}
       </el-button>
     </template>
   </el-dialog>
@@ -139,7 +154,7 @@ function close(): void {
 .result__badge {
   display: inline-flex;
   padding: 2px 9px;
-  border: 1px solid rgba(46, 71, 56, 0.35);
+  border: 1px solid rgba(16, 185, 129, 0.35);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine-dark);
   font-size: var(--nc-text-xs);
@@ -210,7 +225,7 @@ function close(): void {
 }
 
 .tag--seal {
-  border-color: rgba(171, 50, 39, 0.35);
+  border-color: rgba(37, 99, 235, 0.35);
   background-color: var(--nc-seal-soft);
   color: var(--nc-seal-dark);
 }

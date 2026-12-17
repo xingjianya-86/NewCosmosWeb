@@ -6,6 +6,7 @@ import { ElMessage } from 'element-plus'
 import { listAssetTasks } from '@/api/assetVerification'
 import { useAssetPrintDialog } from '@/api/assetPrint'
 import { getErrorMessage } from '@/api/http'
+import { waitForPrintPreview } from '@/composables/usePrintPreview'
 import type { AssetCheckStatus, AssetTaskListItem } from '@/types/assetVerification'
 import NcCard from '@/components/NcCard.vue'
 import NcPageHeader from '@/components/NcPageHeader.vue'
@@ -161,8 +162,16 @@ async function handlePrintSubmit(): Promise<void> {
   }
 
   try {
-    await submitPrintJob(printTaskId.value)
-    ElMessage.success('已推送到 PC 端')
+    const job = await submitPrintJob(printTaskId.value)
+    if (job.mode === 'preview') {
+      ElMessage.success('已提交预览任务，完成后将弹出预览')
+      void waitForPrintPreview(job.id, {
+        title: '资产核对文书预览',
+        jobNo: job.jobNo,
+      })
+    } else {
+      ElMessage.success('已推送到 PC 端')
+    }
     printVisible.value = false
     await load()
   } catch (error) {
@@ -180,7 +189,6 @@ onMounted(() => {
     <NcPageHeader
       title="快速经济核对"
       description="查看快速经济核对任务、报告状态与同批次家庭成员。"
-      kicker="家庭经济状况核对 · 快速核对任务"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="router.push('/asset-verification/new')">

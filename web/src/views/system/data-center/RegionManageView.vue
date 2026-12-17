@@ -679,7 +679,6 @@ onMounted(async () => {
     <NcPageHeader
       title="行政区划管理"
       description="维护省、市、县区、乡镇街道、村社区五级数据"
-      kicker="系统 · 数据中心"
     >
       <template #actions>
         <el-button :icon="Connection" :loading="actionLoading.schema" @click="handleSyncSchema">
@@ -996,7 +995,7 @@ onMounted(async () => {
 }
 
 .region-row.is-selected {
-  border-color: rgba(171, 50, 39, 0.36);
+  border-color: rgba(37, 99, 235, 0.36);
   background-color: var(--nc-seal-wash);
 }
 
@@ -1019,7 +1018,7 @@ onMounted(async () => {
 .region-row__type {
   flex: none;
   padding: 0 4px;
-  border: 1px solid rgba(171, 50, 39, 0.22);
+  border: 1px solid rgba(37, 99, 235, 0.22);
   border-radius: var(--nc-radius-xs);
   color: var(--nc-seal-dark);
   font-size: 10px;

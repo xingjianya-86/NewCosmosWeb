@@ -384,7 +384,6 @@ onMounted(refreshAll)
     <NcPageHeader
       title="数据中心"
       description="数据库状态监控、Schema 管理、备份还原、日志与软删除维护，以及数据导入、字典、标准与区划配置。"
-      kicker="系统 · 数据中心"
     >
       <template #actions>
         <el-button :icon="Refresh" @click="refreshAll">刷新</el-button>
@@ -831,20 +830,20 @@ onMounted(refreshAll)
 .stat-tile {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 14px 16px;
-  border-radius: var(--nc-radius-sm);
-  color: #fff;
+  gap: 6px;
+  padding: 16px 18px;
+  border: 1px solid var(--nc-line);
+  border-radius: var(--nc-radius-md);
+  background: var(--nc-paper-2);
+  color: var(--nc-ink);
+  box-shadow: var(--nc-shadow-xs);
 }
 
-.stat-tile span { font-size: var(--nc-text-xs); opacity: 0.9; }
-.stat-tile strong { font-size: 22px; line-height: 1.3; }
-.stat-tile small { font-size: 11px; opacity: 0.8; }
+.stat-tile span { color: var(--nc-muted); font-size: var(--nc-text-sm); }
+.stat-tile strong { color: var(--nc-ink); font-size: 26px; line-height: 1.2; }
+.stat-tile small { color: var(--nc-muted); font-size: var(--nc-text-xs); }
 
-.stat-tile--green { background: linear-gradient(135deg, #2f7d5b, #1f5c42); }
-.stat-tile--blue { background: linear-gradient(135deg, #2563eb, #1e40af); }
-.stat-tile--amber { background: linear-gradient(135deg, #d97706, #b45309); }
-.stat-tile--purple { background: linear-gradient(135deg, #7c3aed, #5b21b6); }
+/* 四个语义色仅保留类名（模板沿用），底色统一为白卡 */
 
 .maintain-grid {
   display: grid;

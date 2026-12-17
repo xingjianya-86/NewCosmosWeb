@@ -134,11 +134,10 @@ public partial class Supporter : ObservableObject
     partial void OnCalcFamilySizeChanged(int value) => RecalculateAnnualFee();
 
     /// <summary>
-    /// 计算用家庭人口 = **低收入人口认定申请表的家庭人口**（2026-11-12 口径裁决：
-    /// 赡养人自己家庭的人口不参与赡养费计算）。
-    /// 来源：① SupporterService 加载时经子查询带出申请表 family_size；② VM 在申请表家庭人口
-    /// 变化/新增赡养人时下发（ApplyCalcFamilySizeToSupporters）。0 = 尚未下发（外部直读实体），
-    /// 此时年费回退按 SupporterFamilySize（赡养人家庭人口）计算，保持历史行为。不落库。
+    /// 计算用人口 = **计赡养费人口**（独立于申请表家庭人口，按依法应赡养人口人工核定；
+    /// 为空回退申请表 family_size）。来源：① SupporterService 加载时经子查询带出
+    /// alimony_family_size / family_size；② 服务端保存/预览时按请求下发。0 = 尚未下发
+    /// （外部直读实体），此时年费回退按 SupporterFamilySize 计算，保持历史行为。不落库。
     /// </summary>
     [ObservableProperty]
     private int _calcFamilySize;

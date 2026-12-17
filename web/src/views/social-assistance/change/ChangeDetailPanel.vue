@@ -214,6 +214,8 @@ function memberMeta(member: ChangeMember): string {
           type="primary"
           plain
           v-if="!detail.isStopped"
+          :disabled="!detail.canManage || Boolean(busy)"
+          :loading="Boolean(busy)"
           @click="emit('economic-review')"
         >
           经济状况复核
@@ -411,13 +413,13 @@ function memberMeta(member: ChangeMember): string {
 }
 
 .chip--active {
-  border-color: rgba(46, 71, 56, 0.32);
+  border-color: rgba(16, 185, 129, 0.32);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine-dark);
 }
 
 .chip--stopped {
-  border-color: rgba(171, 50, 39, 0.32);
+  border-color: rgba(37, 99, 235, 0.32);
   background-color: var(--nc-seal-soft);
   color: var(--nc-seal-dark);
 }

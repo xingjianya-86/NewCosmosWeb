@@ -203,7 +203,6 @@ onMounted(() => {
     <NcPageHeader
       title="银行流水核对"
       description="按批次查看核对结果，超阈值与证件存疑单独标记"
-      kicker="系统 · 数据中心"
     >
       <template #actions>
         <el-button :icon="Download" :loading="exporting" @click="handleExport">
@@ -527,7 +526,7 @@ onMounted(() => {
 }
 
 .summary-item--danger strong {
-  color: var(--nc-seal-dark);
+  color: var(--nc-danger-dark);
 }
 
 .summary-item--warn strong {
@@ -593,13 +592,13 @@ onMounted(() => {
 }
 
 .flow-badge.is-danger {
-  border-color: rgba(171, 50, 39, 0.24);
-  background-color: var(--nc-seal-soft);
-  color: var(--nc-seal-dark);
+  border-color: rgba(220, 38, 38, 0.24);
+  background-color: var(--nc-danger-soft);
+  color: var(--nc-danger-dark);
 }
 
 .flow-badge.is-warn {
-  border-color: rgba(150, 104, 28, 0.26);
+  border-color: rgba(245, 158, 11, 0.26);
   background-color: var(--nc-amber-soft);
   color: var(--nc-amber-dark);
 }

@@ -188,7 +188,7 @@ watchEffect(() => {
 
 .placeholder-stamp {
   padding: 1px 8px;
-  border: 1px solid rgba(171, 50, 39, 0.5);
+  border: 1px solid rgba(37, 99, 235, 0.5);
   background-color: var(--nc-seal-wash);
   color: var(--nc-seal-dark);
   font-family: var(--nc-font-mono);
@@ -274,7 +274,7 @@ watchEffect(() => {
   min-width: 132px;
   height: 44px;
   padding: 0 20px;
-  border-radius: 2px;
+  border-radius: var(--nc-radius-md);
   font-size: var(--nc-text-base);
   font-weight: 700;
   letter-spacing: 0.04em;

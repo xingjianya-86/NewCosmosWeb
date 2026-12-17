@@ -280,7 +280,7 @@ public class ApplicationService : BaseService, IApplicationService
               is_special_approval, special_approval_id,
               application_type,
               status, current_step, created_by, created_at, updated_at, bank_name, bank_account,
-              medical_self_paid_12m, remote_marker)
+              medical_self_paid_12m, remote_marker, alimony_family_size)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,
                     $11,$12,$13,$14,$15,$16,$17,$18,
                     $19,$20,$21,$22,$23,$24,$25,$26,
@@ -289,7 +289,7 @@ public class ApplicationService : BaseService, IApplicationService
                     $44,$45,$46,$47,$48,$49,$50,$51,$52,$53,
                     $54,$55,$56,$57,$58,$59,$60,$61,$62,$63,
                     $64,$65,$66,$67,$68,$69,$70,$71,$72,$73,
-                    $74,$75,$76,$77,$78,$79,$80,$81,$82,$83)
+                    $74,$75,$76,$77,$78,$79,$80,$81,$82,$83,$84)
             RETURNING id";
 
             var insertResult = await _db.ExecuteScalarAsync(sql, ct,
@@ -330,7 +330,8 @@ public class ApplicationService : BaseService, IApplicationService
                 DateTime.Now,
                 application.BankName ?? string.Empty, application.BankAccount ?? string.Empty,
                 (object?)application.MedicalSelfPaid12m,
-                (object?)application.RemoteMarker);
+                (object?)application.RemoteMarker,
+                (object?)application.AlimonyFamilySize);
 
             if (insertResult.IsFailure)
             {
@@ -556,6 +557,7 @@ public class ApplicationService : BaseService, IApplicationService
             SetIfChanged("caregiver_type", request.CaregiverType, app.CaregiverType);
             SetIfChanged("destitute_support_type", request.DestituteSupportType, app.DestituteSupportType);
             SetIfChanged("confirmed_family_size", request.ConfirmedFamilySize, app.ConfirmedFamilySize);
+            SetIfChanged("alimony_family_size", request.AlimonyFamilySize, app.AlimonyFamilySize);
             SetIfChanged("is_single_rescue", request.IsSingleRescue, app.IsSingleRescue);
             SetIfChanged("support_mode", request.SupportMode, app.SupportMode);
             SetIfChanged("support_institution_id", request.SupportInstitutionId, app.SupportInstitutionId);
@@ -695,6 +697,7 @@ public class ApplicationService : BaseService, IApplicationService
             BankName = application.BankName ?? string.Empty,
             BankAccount = application.BankAccount ?? string.Empty,
             ConfirmedFamilySize = application.ConfirmedFamilySize,
+            AlimonyFamilySize = application.AlimonyFamilySize,
             IsSingleRescue = application.IsSingleRescue,
             SupportMode = application.SupportMode,
             SupportInstitutionId = application.SupportInstitutionId,
@@ -968,13 +971,16 @@ public class ApplicationService : BaseService, IApplicationService
             ? Math.Round(request.TotalAnnualIncome / request.FamilySize / 12m, 2)
             : 0;
 
+        // family_size 必须随收入汇总一起落库：成员变更工作草稿从旧档克隆，若这里不写，
+        // 草稿会残留旧档人口数（收入按新名册算、分类/保障金却按旧人口算，2026-12-17 实证）。
         var sql = $@"UPDATE nc_biz_applications SET 
             work_income_total = $1, business_income_total = $2, property_income_total = $3,
             transfer_income_total = $4, other_income_total = $5, alimony_income = $6,
             rigid_expenditure = $7, total_family_income = $8, per_capita_income = $9,
             land_income_total = $10, subsidy_total = $11,
             total_annual_income = $12, per_capita_annual_income = $13,
-            updated_by = $14, updated_at = NOW()
+            updated_by = $14, updated_at = NOW(),
+            family_size = CASE WHEN $16 > 0 THEN $16 ELSE family_size END
             WHERE id = $15";
 
         var updateResult = await _db.ExecuteNonQueryAsync(sql, ct,
@@ -983,7 +989,7 @@ public class ApplicationService : BaseService, IApplicationService
             request.RigidExpenditure, totalMonthly, perCapitaMonthly,
             request.LandIncome, request.SubsidyIncome,
             request.TotalAnnualIncome, request.PerCapitaAnnualIncome,
-            request.UpdatedBy, request.ApplicationId);
+            request.UpdatedBy, request.ApplicationId, request.FamilySize);
 
         if (updateResult.IsFailure)
             return Result.Failure(updateResult.ErrorCode!, updateResult.Message!);

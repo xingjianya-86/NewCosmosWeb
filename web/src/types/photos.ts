@@ -17,7 +17,7 @@ export type PhotoDomain =
 export type PhotoBackfillStatus = '' | 'unuploaded' | 'partial' | 'uploaded'
 
 /** 照片打印版式；空字符串 = 按默认（身份证原寸，其余整页）。 */
-export type PhotoPrintLayout = '' | 'FULL_PAGE' | 'HALF_PAGE' | 'ID_CARD'
+export type PhotoPrintLayout = '' | 'FULL_PAGE' | 'HALF_PAGE' | 'ID_CARD' | 'CORNER'
 
 export interface PhotoCategory {
   code: string
@@ -89,6 +89,30 @@ export interface PhotoPage {
   total: number
   page: number
   pageSize: number
+}
+
+/** 照片归属人（四业务域档案人员）。 */
+export interface PhotoOwner {
+  idCard: string
+  personName: string
+  businessTypes: string[]
+  businessId: number | null
+  photoCount: number
+  hasPhoto: boolean
+}
+
+export interface PhotoCategoryCount {
+  category: string
+  categoryName: string
+  count: number
+}
+
+/** GET /api/photos/person/{idCard}：归属人 + 照片 + 类别计数 + 缺失类别。 */
+export interface PhotoPerson {
+  owner: PhotoOwner
+  photos: PhotoRecord[]
+  counts: PhotoCategoryCount[]
+  missing: PhotoCategory[]
 }
 
 export interface PhotoUploadInput {

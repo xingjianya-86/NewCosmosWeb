@@ -184,6 +184,24 @@ async function submit(): Promise<void> {
 }
 
 function handleResultDone(): void {
+  // 单人户整户停止（只停不建新档）：对齐桌面 HouseholdDeathChangeViewModel 成功后进入档案制作中心
+  // 输出停保卷宗（封面/目录/变更告知书），不再回到列表让用户自己找档案。
+  if (isSinglePersonHousehold.value && detail.value && result.value) {
+    // 单人户整户停止：对齐桌面 HouseholdDeathChangeViewModel 的文书输出上下文——
+    // 仅出停保卷宗（封面/目录/变更告知书），白名单剔除入户调查表；特困追加取消备案表。
+    const docTypes = ['封面', '目录', '变更告知书']
+    if ((detail.value.classification || '').includes('Destitute')) {
+      docTypes.push('特困取消备案表')
+    }
+    void router.push({
+      path: '/archives/production',
+      query: {
+        applicationId: String(detail.value.applicationId),
+        docTypes: docTypes.join(','),
+      },
+    })
+    return
+  }
   void router.push(LIST_PATH)
 }
 
@@ -246,7 +264,6 @@ onMounted(() => {
     <NcPageHeader
       title="户主死亡变更"
       description="登记死亡信息并选择新户主。多人口户停旧建新；单人户整户停止、不建立新档案。"
-      kicker="保障对象动态管理 · 户主死亡"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="goBack">返回列表</el-button>
@@ -508,7 +525,7 @@ onMounted(() => {
   place-items: center;
   width: 34px;
   height: 34px;
-  border: 1px solid rgba(46, 71, 56, 0.25);
+  border: 1px solid rgba(16, 185, 129, 0.25);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine-dark);
   font-family: var(--nc-font-serif);

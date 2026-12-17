@@ -9,6 +9,7 @@ using NewCosmos.Services.Core;
 using NewCosmos.Services.Database;
 using NewCosmos.Services.Domain.ChangeManagement;
 using NewCosmos.Services.Domain.SocialAssistance;
+using ApplicationEntity = NewCosmos.Models.Entities.Application;
 
 namespace NewCosmos.Server.Services;
 
@@ -68,6 +69,10 @@ public static class ChangeManagementCommandService
             }
 
             var application = appResult.Value!;
+            if (NeedsCompletion(application))
+            {
+                return CompletionRequiredFailure();
+            }
 
             var membersResult = await familyMembers.GetByApplicationIdAsync(applicationId, ct);
             if (membersResult.IsFailure)
@@ -128,6 +133,7 @@ public static class ChangeManagementCommandService
         DataScopeFilterBuilder dataScope,
         IChangeService changes,
         IFamilyMemberService familyMembers,
+        ApplicationFormService forms,
         IIncomeCalculationService incomeCalculation,
         ILoggerService logger,
         int userId,
@@ -143,13 +149,22 @@ public static class ChangeManagementCommandService
         if (string.IsNullOrWhiteSpace(request.ChangeReason))
         {
             return Result.Failure<ChangeOperationResultDto>(
-                ErrorCodes.VALIDATION_FAILED, "请填写变更原因");
+                ErrorCodes.VALIDATION_FAILED, "请填写变更原因（入户调查步骤的“原因详情”）");
         }
 
-        if (additions.Count == 0 && removals.Count == 0 && modifications.Count == 0)
+        // 整单表单模式（桌面 ExecuteMemberChangeSaveAsync 同款）：成员变更只此一条数据流，
+        // 增员/减员/身份类型变更一律由服务端按库内旧名册 vs 表单新名册权威推导。
+        var formPayload = request.Form;
+        if (formPayload is null)
         {
             return Result.Failure<ChangeOperationResultDto>(
-                ErrorCodes.VALIDATION_FAILED, "未检测到家庭成员变化（新增、减员或属性变更）");
+                ErrorCodes.VALIDATION_FAILED, "家庭成员变更缺少表单数据，请刷新后重试");
+        }
+
+        if (formPayload.Members is null)
+        {
+            return Result.Failure<ChangeOperationResultDto>(
+                ErrorCodes.VALIDATION_FAILED, "家庭成员变更缺少成员名册数据");
         }
 
         try
@@ -170,6 +185,55 @@ public static class ChangeManagementCommandService
             }
 
             var application = appResult.Value!;
+            if (NeedsCompletion(application))
+            {
+                return CompletionRequiredFailure();
+            }
+
+            DateTime? expectedUpdatedAt = null;
+            if (!string.IsNullOrWhiteSpace(request.EntryVersion)
+                && DateTime.TryParse(
+                    request.EntryVersion.Trim(),
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.RoundtripKind,
+                    out var parsedVersion))
+            {
+                expectedUpdatedAt = parsedVersion;
+            }
+
+            // 乐观并发校验必须在任何写入之前（后续 ApplyMemberChangeFormAsync 会刷新旧档 updated_at）
+            if (expectedUpdatedAt is { } exp && exp != default
+                && application.UpdatedAt != default && application.UpdatedAt != exp)
+            {
+                return Result.Failure<ChangeOperationResultDto>(
+                    ErrorCodes.VALIDATION_FAILED, "档案已被他人修改，请刷新后重新办理");
+            }
+
+            // 变更前真值快照：必须在任何写入（整单表单落库 / 成员行写入）之前捕获，
+            // 供 Core ExecuteMemberChangeAsync 写 Before 快照、还原旧档、重判分类与保障金变更登记。
+            var oldClassification = application.ClassificationResult;
+            var oldIsEligible = application.IsEligible;
+            var oldGuaranteeAmount = application.TotalGuaranteeAmount;
+            var oldHouseholdMonthly = application.HouseholdMonthlyGuaranteeAmount;
+            var oldClassifiedSubsidy = application.ClassifiedSubsidyAmount;
+            var oldCaregiverSubsidy = application.CaregiverSubsidyAmount;
+            var oldTotalFamilyIncome = application.TotalFamilyIncome;
+            var oldPerCapitaIncome = application.PerCapitaIncome;
+            var oldTotalAnnualIncome = application.TotalAnnualIncome;
+            var oldPerCapitaAnnualIncome = application.PerCapitaAnnualIncome;
+            var oldRigidExpenditure = application.RigidExpenditure;
+            var oldComponents = new IncomeComponentValues
+            {
+                WorkIncomeTotal = application.WorkIncomeTotal,
+                BusinessIncomeTotal = application.BusinessIncomeTotal,
+                PropertyIncomeTotal = application.PropertyIncomeTotal,
+                TransferIncomeTotal = application.TransferIncomeTotal,
+                OtherIncomeTotal = application.OtherIncomeTotal,
+                RigidExpenditure = application.RigidExpenditure,
+                AlimonyIncome = application.AlimonyIncome,
+                LandIncomeTotal = application.LandIncomeTotal,
+                SubsidyTotal = application.SubsidyTotal
+            };
 
             await using var tx = await database.BeginTransactionScopeAsync(ct);
 
@@ -196,22 +260,138 @@ public static class ChangeManagementCommandService
                     validation.ErrorCode!, validation.Message!);
             }
 
-            var entries = new List<MemberChangeEntry>();
-            var summaryParts = new List<string>();
+            // ── 权威名册差异（桌面 ExecuteMemberChangeSaveAsync 同口径）：服务端按库内旧名册
+            //    vs 表单新名册直接推导 增员 / 减员 / 身份类型变更（双向），不信任前端增删清单 ──
+            var analysisResult = await forms.AnalyzeRosterChangeAsync(
+                applicationId, formPayload.Members, formPayload.Supporters, ct);
+            if (analysisResult.IsFailure)
+            {
+                await tx.RollbackAsync(ct);
+                return Result.Failure<ChangeOperationResultDto>(
+                    analysisResult.ErrorCode!, analysisResult.Message!);
+            }
 
+            var analysis = analysisResult.Value!;
+            if (!analysis.HasStructuralChange)
+            {
+                await tx.RollbackAsync(ct);
+                // 失败也留痕：此前无日志，前端/服务端同文案的“未检测到变化”无法追溯（2026-12-17 排查教训）
+                logger.Warn(
+                    $"成员变更被拒（库内名册与请求名册无结构差异）: ApplicationId={applicationId}, " +
+                    $"RequestMembers={formPayload.Members.Count}, RequestSupporters={formPayload.Supporters?.Count ?? 0}, " +
+                    $"Operator={operatorName}");
+                return Result.Failure<ChangeOperationResultDto>(
+                    ErrorCodes.VALIDATION_FAILED,
+                    "未检测到家庭成员变化（增员、减员或身份类型变更），无需执行成员变更");
+            }
+
+            // 新增行必须填全姓名/身份证号（桌面 blankAdded 校验同口径）
+            var blankAdded = formPayload.Members.Count(m =>
+                    !m.IsHouseholdHead && !m.IsApplicant && m.Id <= 0
+                    && (string.IsNullOrWhiteSpace(m.Name) || string.IsNullOrWhiteSpace(m.IdCard)))
+                + (formPayload.Supporters ?? []).Count(s =>
+                    s.Id <= 0 && (string.IsNullOrWhiteSpace(s.Name) || string.IsNullOrWhiteSpace(s.IdCard)));
+            if (blankAdded > 0)
+            {
+                await tx.RollbackAsync(ct);
+                return Result.Failure<ChangeOperationResultDto>(
+                    ErrorCodes.VALIDATION_FAILED,
+                    $"有 {blankAdded} 名新增成员未填写姓名或身份证号，请补全后再提交");
+            }
+
+            // 前端清单仅作逐人原因/事由日期来源：按身份证（新增）与成员ID（减员）建索引
+            var additionByCard = new Dictionary<string, MemberAddRequest>(StringComparer.OrdinalIgnoreCase);
+            foreach (var addition in additions)
+            {
+                var idCard = (addition.IdCard ?? string.Empty).Trim();
+                if (idCard.Length > 0)
+                {
+                    additionByCard.TryAdd(idCard, addition);
+                }
+            }
+            var removalById = new Dictionary<long, MemberRemoveRequest>();
             foreach (var removal in removals)
             {
-                var member = oldMembers.First(m => m.Id == removal.MemberId);
-                var eventDate = ParseDate(removal.EventDate) ?? DateTime.Today;
+                removalById.TryAdd(removal.MemberId, removal);
+            }
+
+            var entries = new List<MemberChangeEntry>();
+            var summaryParts = new List<string>();
+            var missingReason = new List<string>();
+            const string autoCode = "AUTO";
+            const string autoName = "家庭成员变更";
+
+            // 1) 增员（顺序同桌面 addedMembers：共同生活增员在前、赡养增员在后）
+            foreach (var added in analysis.Added)
+            {
+                if (added.IsSupport)
+                {
+                    // 桌面口径：赡养/抚养/扶养人新增不登记增员原因，ReasonCode/ReasonName/Remark 留空
+                    summaryParts.Add($"新增 {added.Name}");
+                    entries.Add(new MemberChangeEntry
+                    {
+                        Direction = DictionaryConstants.ChangeType.MEMBER_ADD,
+                        MemberId = 0,
+                        Name = added.Name,
+                        IdCard = added.IdCard,
+                        RelationshipToHead = added.Relationship,
+                        MemberCategory = MemberCategoryConstants.SUPPORT,
+                        ReasonCode = string.Empty,
+                        ReasonName = string.Empty,
+                        EventDate = DateTime.Today,
+                        Remark = string.Empty
+                    });
+                    continue;
+                }
+
+                additionByCard.TryGetValue(added.IdCard, out var addition);
+                var reasonCode = (addition?.ReasonCode ?? string.Empty).Trim();
+                var reasonName = (addition?.ReasonName ?? string.Empty).Trim();
+                if (reasonCode.Length == 0 || reasonName.Length == 0)
+                {
+                    missingReason.Add(added.Name);
+                    continue;
+                }
+
+                var eventDate = ParseDate(addition?.EventDate) ?? DateTime.Today;
+                summaryParts.Add($"新增 {added.Name}（{reasonName}）");
+                entries.Add(new MemberChangeEntry
+                {
+                    Direction = DictionaryConstants.ChangeType.MEMBER_ADD,
+                    MemberId = 0,
+                    Name = added.Name,
+                    IdCard = added.IdCard,
+                    RelationshipToHead = added.Relationship,
+                    MemberCategory = MemberCategoryConstants.SHARED_LIVING,
+                    ReasonCode = reasonCode,
+                    ReasonName = reasonName,
+                    EventDate = eventDate,
+                    Remark = addition?.Remark ?? string.Empty
+                });
+            }
+
+            // 2) 减员（纯减员：旧名册有、新名册没有）
+            foreach (var removed in analysis.Removed)
+            {
+                removalById.TryGetValue(removed.OldId, out var removal);
+                var reasonCode = (removal?.ReasonCode ?? string.Empty).Trim();
+                var reasonName = (removal?.ReasonName ?? string.Empty).Trim();
+                if (reasonCode.Length == 0 || reasonName.Length == 0)
+                {
+                    missingReason.Add(removed.Name);
+                    continue;
+                }
+
+                var eventDate = ParseDate(removal!.EventDate) ?? DateTime.Today;
                 TimeSpan? eventTime = null;
-                if (MemberChangeReasonConstants.IsDeath(removal.ReasonCode))
+                if (MemberChangeReasonConstants.IsDeath(reasonCode))
                 {
                     if (!TryParseTime(removal.EventTime, out var parsedTime))
                     {
                         await tx.RollbackAsync(ct);
                         return Result.Failure<ChangeOperationResultDto>(
                             ErrorCodes.VALIDATION_FAILED,
-                            $"减员 {member.Name} 选择「{removal.ReasonName}」时必须填写死亡确切时间");
+                            $"减员 {removed.Name} 选择「{reasonName}」时必须填写死亡确切时间");
                     }
 
                     eventTime = parsedTime;
@@ -220,161 +400,216 @@ public static class ChangeManagementCommandService
                         await tx.RollbackAsync(ct);
                         return Result.Failure<ChangeOperationResultDto>(
                             ErrorCodes.VALIDATION_FAILED,
-                            $"减员 {member.Name} 的死亡时间不能晚于当前时间");
+                            $"减员 {removed.Name} 的死亡时间不能晚于当前时间");
                     }
                 }
 
-                var deleteResult = await familyMembers.DeleteAsync(member.Id, ct);
-                if (deleteResult.IsFailure)
-                {
-                    await tx.RollbackAsync(ct);
-                    return Result.Failure<ChangeOperationResultDto>(
-                        deleteResult.ErrorCode!, deleteResult.Message!);
-                }
-
-                summaryParts.Add($"减员 {member.Name}（{removal.ReasonName}）");
+                summaryParts.Add($"减员 {removed.Name}（{reasonName}）");
                 entries.Add(new MemberChangeEntry
                 {
                     Direction = DictionaryConstants.ChangeType.MEMBER_REMOVE,
-                    MemberId = member.Id,
-                    Name = member.Name,
-                    IdCard = member.IdCard,
-                    RelationshipToHead = member.RelationshipToHead,
-                    MemberCategory = member.MemberCategory,
-                    ReasonCode = removal.ReasonCode.Trim(),
-                    ReasonName = removal.ReasonName.Trim(),
+                    MemberId = removed.OldId,
+                    Name = removed.Name,
+                    IdCard = removed.IdCard,
+                    RelationshipToHead = removed.Relationship,
+                    MemberCategory = removed.Category,
+                    ReasonCode = reasonCode,
+                    ReasonName = reasonName,
                     EventDate = eventDate,
                     EventTime = eventTime,
                     Remark = removal.Remark ?? string.Empty
                 });
             }
 
-            foreach (var modification in modifications)
+            // 3) 身份类型变更（同一身份证仍在册、归一化 member_category 变化，双向均支持）
+            //    结构完全对齐桌面 ExecuteMemberChangeSaveAsync：拆成「减旧身份 + 增新身份」两条明细
+            //    （Direction 只允许 MemberAdd/MemberRemove，避免下游把身份变更误读成死亡退出）。
+            //    补充设计：保留用户在删除原身份时登记的逐人原因；自动接管无人工登记才用 AUTO。
+            foreach (var change in analysis.CategoryChanges)
             {
-                var member = oldMembers.First(m => m.Id == modification.MemberId);
-                var merged = BuildUpdateRequest(member, modification);
-                var updateResult = await familyMembers.UpdateAsync(merged, ct);
-                if (updateResult.IsFailure)
+                removalById.TryGetValue(change.OldMember.OldId, out var removal);
+                if (removal is not null
+                    && MemberChangeReasonConstants.IsDeath(removal.ReasonCode))
                 {
                     await tx.RollbackAsync(ct);
                     return Result.Failure<ChangeOperationResultDto>(
-                        updateResult.ErrorCode!, updateResult.Message!);
+                        ErrorCodes.VALIDATION_FAILED,
+                        $"成员 {change.OldMember.Name} 的减员原因为人员死亡，不能以新身份重新加入家庭成员");
                 }
 
-                summaryParts.Add($"属性变更 {member.Name}（{modification.Reason.Trim()}）");
+                var retainedCode = (removal?.ReasonCode ?? string.Empty).Trim();
+                var retainedName = (removal?.ReasonName ?? string.Empty).Trim();
+                var useRetained = retainedCode.Length > 0 && retainedName.Length > 0
+                                  && !string.Equals(retainedCode, autoCode, StringComparison.OrdinalIgnoreCase);
+                var reasonCode = useRetained ? retainedCode : autoCode;
+                var reasonName = useRetained ? retainedName : autoName;
+                var eventDate = useRetained
+                    ? ParseDate(removal!.EventDate) ?? DateTime.Today
+                    : DateTime.Today;
+
+                var oldDisplay = MemberCategoryHelper.ToDisplay(change.OldMember.Category);
+                var newDisplay = MemberCategoryHelper.ToDisplay(change.NewCategory);
+                var transition = $"身份类型变更：{oldDisplay}→{newDisplay}";
+                var memberName = string.IsNullOrWhiteSpace(change.NewName)
+                    ? change.OldMember.Name
+                    : change.NewName;
+
+                summaryParts.Add($"身份变更 {memberName}（{oldDisplay}→{newDisplay}）");
                 entries.Add(new MemberChangeEntry
                 {
-                    Direction = DictionaryConstants.ChangeType.MEMBER_ATTRIBUTE,
-                    MemberId = member.Id,
-                    Name = member.Name,
-                    IdCard = member.IdCard,
-                    RelationshipToHead = string.IsNullOrWhiteSpace(modification.RelationshipToHead)
-                        ? member.RelationshipToHead
-                        : modification.RelationshipToHead.Trim(),
-                    MemberCategory = member.MemberCategory,
-                    ReasonCode = "Attribute",
-                    ReasonName = modification.Reason.Trim(),
-                    EventDate = DateTime.Today,
-                    Remark = modification.Remark ?? string.Empty
+                    Direction = DictionaryConstants.ChangeType.MEMBER_REMOVE,
+                    MemberId = change.OldMember.OldId,
+                    Name = change.OldMember.Name,
+                    IdCard = change.OldMember.IdCard,
+                    RelationshipToHead = change.OldMember.Relationship,
+                    MemberCategory = change.OldMember.Category,
+                    ReasonCode = reasonCode,
+                    ReasonName = reasonName,
+                    EventDate = eventDate,
+                    Remark = transition + "（旧身份）"
                 });
-            }
-
-            foreach (var addition in additions)
-            {
-                var birthDate = ParseDate(addition.BirthDate)
-                                 ?? IdCardValidator.ExtractBirthDate(addition.IdCard);
-                var gender = string.IsNullOrWhiteSpace(addition.Gender)
-                    ? IdCardValidator.ExtractGender(addition.IdCard) ?? string.Empty
-                    : NormalizeGender(addition.Gender);
-                var age = addition.Age ?? IdCardValidator.ExtractAgeBasic(addition.IdCard);
-                var eventDate = ParseDate(addition.EventDate) ?? DateTime.Today;
-
-                // 类别声明已在 ValidateMemberOperations 校验（缺省 SharedLiving；此处兜底同缺省值）
-                var requestedCategory = ResolveRequestedMemberCategory(addition.MemberCategory)
-                                        ?? MemberCategoryConstants.SHARED_LIVING;
-                var isSupportAddition = string.Equals(
-                    requestedCategory, MemberCategoryConstants.SUPPORT, StringComparison.OrdinalIgnoreCase);
-
-                var createRequest = new FamilyMemberCreateRequest
-                {
-                    ApplicationId = applicationId,
-                    Name = addition.Name.Trim(),
-                    IdCard = addition.IdCard.Trim().ToUpperInvariant(),
-                    Relation = addition.RelationshipToHead.Trim(),
-                    Gender = gender,
-                    Age = age,
-                    BirthDate = birthDate,
-                    HealthStatus = addition.HealthStatus ?? string.Empty,
-                    Phone = addition.Phone ?? string.Empty,
-                    IsHouseholdHead = false,
-                    MemberCategory = requestedCategory,
-                    WorkCapacity = string.Empty,
-                    CreatedBy = operatorName
-                };
-
-                if (isSupportAddition)
-                {
-                    // 赡养行专属列（person_type / 月费 / 月数 / 自家人口 / 赡养能力）：
-                    // 分类特困判定读 is_support_ability，须在 Core 重新认定前落库（桌面同事务
-                    // SaveSupportersAsync 先于 ExecuteMemberChangeAsync 的顺序）。
-                    var supportMonths = addition.SupportMonths is > 0
-                        ? addition.SupportMonths.Value
-                        : 12;
-                    var monthlySupportFee = addition.MonthlySupportFee ?? 0m;
-                    createRequest.PersonType = (addition.PersonType ?? string.Empty).Trim();
-                    createRequest.MonthlySupportFee = monthlySupportFee;
-                    createRequest.SupportMonths = supportMonths;
-                    createRequest.FamilySize = addition.SupporterFamilySize is > 0
-                        ? addition.SupporterFamilySize.Value
-                        : 1;
-                    createRequest.IsSupportAbility = addition.IsSupportAbility ?? true;
-                    // 年费 = 月费 × 月数 × 申请表家庭人口（复用 ApplicationFormService 的
-                    // Core Supporter 联动公式，禁止另抄）；乘数取变更前家庭人口——接管收尾的
-                    // 整单表单保存（SaveSupportersAsync）会按最终家庭人口重算覆盖。
-                    createRequest.AnnualSupportFee = ApplicationFormService.CalculateAnnualSupportFee(
-                        monthlySupportFee, supportMonths, oldFamilySize);
-                }
-
-                var addResult = await familyMembers.AddAsync(createRequest, ct);
-                if (addResult.IsFailure)
-                {
-                    await tx.RollbackAsync(ct);
-                    return Result.Failure<ChangeOperationResultDto>(
-                        addResult.ErrorCode!, addResult.Message!);
-                }
-
-                // 赡养行可能无逐人理由（SUPPORT 豁免）：只拼姓名，不拼空括号（桌面 L1231-1233 同款）
-                var reasonName = (addition.ReasonName ?? string.Empty).Trim();
-                summaryParts.Add(reasonName.Length > 0
-                    ? $"新增 {createRequest.Name}（{reasonName}）"
-                    : $"新增 {createRequest.Name}");
                 entries.Add(new MemberChangeEntry
                 {
                     Direction = DictionaryConstants.ChangeType.MEMBER_ADD,
-                    MemberId = addResult.Value,
-                    Name = createRequest.Name,
-                    IdCard = createRequest.IdCard,
-                    RelationshipToHead = createRequest.Relation,
-                    MemberCategory = requestedCategory,
-                    ReasonCode = (addition.ReasonCode ?? string.Empty).Trim(),
+                    MemberId = change.OldMember.OldId,
+                    Name = memberName,
+                    IdCard = change.OldMember.IdCard,
+                    RelationshipToHead = change.NewRelationship,
+                    MemberCategory = change.NewCategory,
+                    ReasonCode = reasonCode,
                     ReasonName = reasonName,
                     EventDate = eventDate,
-                    Remark = addition.Remark ?? string.Empty
+                    Remark = transition + "（新身份）"
                 });
             }
 
-            var refreshedResult = await familyMembers.GetByApplicationIdAsync(applicationId, ct);
-            if (refreshedResult.IsFailure)
+            if (missingReason.Count > 0)
             {
                 await tx.RollbackAsync(ct);
                 return Result.Failure<ChangeOperationResultDto>(
-                    refreshedResult.ErrorCode!, refreshedResult.Message!);
+                    ErrorCodes.VALIDATION_FAILED,
+                    $"以下成员缺少变更原因登记：{string.Join("、", missingReason.Distinct())}");
             }
 
-            var refreshed = refreshedResult.Value ?? [];
-            var household = refreshed.Where(m => !IsSupport(m)).ToList();
-            var refreshedHead = HouseholdHeadResolver.Resolve(application, household);
-            var newFamilySize = household.Count + (refreshedHead.IsVirtual ? 1 : 0);
+            // 4) 工作草稿模式：先克隆旧档为独立 Draft（成员/赡养人/经济明细/调查/照料人），
+            //    之后所有表单写入只落草稿；旧档关联表全程保持原样，定稿时停旧档并原地转正草稿。
+            long draftId;
+            var existingDraftResult = await database.QuerySingleAsync<long?>(
+                @"SELECT id FROM nc_biz_applications
+                  WHERE original_application_id = $1
+                    AND chain_type = $2
+                    AND status = 'Draft'
+                    AND deleted_at IS NULL
+                  ORDER BY id DESC LIMIT 1",
+                ct, applicationId, ChainTypeConstants.MEMBER_CHANGE);
+            if (existingDraftResult.IsFailure)
+            {
+                await tx.RollbackAsync(ct);
+                return Result.Failure<ChangeOperationResultDto>(
+                    existingDraftResult.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
+                    existingDraftResult.Message ?? "查询成员变更工作新档失败");
+            }
+            if (existingDraftResult.Value is > 0)
+            {
+                draftId = existingDraftResult.Value.Value;
+            }
+            else
+            {
+                var createDraftResult = await changes.CreateWorkingDraftAsync(
+                    applicationId, ChainTypeConstants.MEMBER_CHANGE, operatorName, ct);
+                if (createDraftResult.IsFailure)
+                {
+                    await tx.RollbackAsync(ct);
+                    return Result.Failure<ChangeOperationResultDto>(
+                        createDraftResult.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
+                        createDraftResult.Message ?? "创建成员变更工作新档失败");
+                }
+                draftId = createDraftResult.Value;
+            }
+
+            // 旧成员 ID → 草稿成员 ID 映射（按身份证；用于把表单成员/经济明细 ID 改指草稿行）
+            var draftMembersResult = await familyMembers.GetByApplicationIdAsync(draftId, ct);
+            if (draftMembersResult.IsFailure)
+            {
+                await tx.RollbackAsync(ct);
+                return Result.Failure<ChangeOperationResultDto>(
+                    draftMembersResult.ErrorCode!, draftMembersResult.Message!);
+            }
+            var draftByCard = (draftMembersResult.Value ?? [])
+                .Where(m => !string.IsNullOrWhiteSpace(m.IdCard))
+                .GroupBy(m => m.IdCard.Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
+            var oldToDraftMemberId = new Dictionary<long, long>();
+            foreach (var oldMember in oldMembers)
+            {
+                var card = (oldMember.IdCard ?? string.Empty).Trim();
+                if (card.Length > 0 && draftByCard.TryGetValue(card, out var draftMemberId))
+                {
+                    oldToDraftMemberId[oldMember.Id] = draftMemberId;
+                }
+            }
+
+            var remappedMembers = formPayload.Members
+                .Select(m => m with
+                {
+                    Id = m.Id > 0 && oldToDraftMemberId.TryGetValue(m.Id, out var draftIdForMember)
+                        ? draftIdForMember
+                        : 0L
+                })
+                .ToList();
+            var draftPayload = formPayload with { Members = remappedMembers };
+
+            // 经济明细中的成员 ID 同步改指草稿成员行
+            long MapDraftMemberId(long oldMemberId)
+                => oldMemberId > 0 && oldToDraftMemberId.TryGetValue(oldMemberId, out var draftMemberId)
+                    ? draftMemberId
+                    : oldMemberId;
+            if (draftPayload.EconomicDetails is { } draftDetails)
+            {
+                foreach (var item in draftDetails.LaborIncomes ?? []) item.MemberId = MapDraftMemberId(item.MemberId);
+                foreach (var item in draftDetails.BusinessIncomes ?? []) item.MemberId = MapDraftMemberId(item.MemberId);
+                foreach (var item in draftDetails.PropertyIncomes ?? []) item.MemberId = MapDraftMemberId(item.MemberId);
+                foreach (var item in draftDetails.TransferIncomes ?? []) item.MemberId = MapDraftMemberId(item.MemberId);
+                foreach (var item in draftDetails.RigidExpenditures ?? []) item.MemberId = MapDraftMemberId(item.MemberId);
+                foreach (var item in draftDetails.FamilyProperties ?? []) item.MemberId = MapDraftMemberId(item.MemberId);
+                foreach (var item in draftDetails.Vehicles ?? []) item.MemberId = MapDraftMemberId(item.MemberId);
+                foreach (var item in draftDetails.Machineries ?? []) item.MemberId = MapDraftMemberId(item.MemberId);
+            }
+
+            var draftAppResult = await database.QuerySingleAsync<ApplicationEntity>(
+                $"SELECT {ApplicationColumns.Full} FROM nc_biz_applications WHERE id = $1 AND deleted_at IS NULL",
+                ct, draftId);
+            if (draftAppResult.IsFailure || draftAppResult.Value is null)
+            {
+                await tx.RollbackAsync(ct);
+                return Result.Failure<ChangeOperationResultDto>(
+                    draftAppResult.ErrorCode ?? ErrorCodes.APPLICATION_NOT_FOUND,
+                    draftAppResult.Message ?? "成员变更工作新档不存在");
+            }
+
+            // 5) 整单表单落库 + 经济重算（只写工作草稿，同事务）
+            var applyResult = await forms.ApplyMemberChangeFormAsync(
+                draftAppResult.Value, draftPayload, operatorName, ct);
+            if (applyResult.IsFailure)
+            {
+                await tx.RollbackAsync(ct);
+                return Result.Failure<ChangeOperationResultDto>(
+                    applyResult.ErrorCode!, applyResult.Message!);
+            }
+
+            var updatedDraftResult = await database.QuerySingleAsync<ApplicationEntity>(
+                $"SELECT {ApplicationColumns.Full} FROM nc_biz_applications WHERE id = $1 AND deleted_at IS NULL",
+                ct, draftId);
+            if (updatedDraftResult.IsFailure || updatedDraftResult.Value is null)
+            {
+                await tx.RollbackAsync(ct);
+                return Result.Failure<ChangeOperationResultDto>(
+                    updatedDraftResult.ErrorCode ?? ErrorCodes.APPLICATION_NOT_FOUND,
+                    updatedDraftResult.Message ?? "成员变更工作新档不存在");
+            }
+            var updatedDraft = updatedDraftResult.Value;
+
+            var newFamilySize = updatedDraft.FamilySize;
             if (newFamilySize <= 0)
             {
                 await tx.RollbackAsync(ct);
@@ -382,52 +617,47 @@ public static class ChangeManagementCommandService
                     ErrorCodes.VALIDATION_FAILED, "变更后家庭共同生活成员不能为空");
             }
 
-            var changeType = additions.Count > 0 && removals.Count == 0 && modifications.Count == 0
+            // 变更类型只按增员/减员计数（桌面同式）：纯身份类型变更落 MemberModify
+            var changeType = analysis.Added.Count > 0 && analysis.Removed.Count == 0
                 ? DictionaryConstants.ChangeType.MEMBER_ADD
-                : removals.Count > 0 && additions.Count == 0 && modifications.Count == 0
+                : analysis.Removed.Count > 0 && analysis.Added.Count == 0
                     ? DictionaryConstants.ChangeType.MEMBER_REMOVE
                     : DictionaryConstants.ChangeType.MEMBER_MODIFY;
 
-            var totalAnnualIncome = application.TotalAnnualIncome;
+            var newTotalAnnualIncome = updatedDraft.TotalAnnualIncome;
+            var newPerCapitaAnnualIncome = updatedDraft.PerCapitaAnnualIncome;
+            var newTotalFamilyIncome = updatedDraft.TotalFamilyIncome;
+            var newPerCapitaIncome = updatedDraft.PerCapitaIncome;
+            var newRigidExpenditure = updatedDraft.RigidExpenditure;
+
             var context = new MemberChangeContext
             {
                 ApplicationId = applicationId,
+                WorkingDraftId = draftId,
                 ChangeType = changeType,
                 ChangeSummary = string.Join("；", summaryParts),
                 ChangeReason = request.ChangeReason.Trim(),
                 Entries = entries,
                 OldFamilySize = oldFamilySize,
-                OldClassification = application.ClassificationResult,
-                OldIsEligible = application.IsEligible,
-                OldGuaranteeAmount = application.TotalGuaranteeAmount,
-                OldHouseholdMonthlyGuaranteeAmount = application.HouseholdMonthlyGuaranteeAmount,
-                OldClassifiedSubsidyAmount = application.ClassifiedSubsidyAmount,
-                OldCaregiverSubsidyAmount = application.CaregiverSubsidyAmount,
-                OldTotalFamilyIncome = application.TotalFamilyIncome,
-                OldPerCapitaIncome = application.PerCapitaIncome,
-                OldRigidExpenditure = application.RigidExpenditure,
-                OldTotalAnnualIncome = application.TotalAnnualIncome,
-                OldPerCapitaAnnualIncome = application.PerCapitaAnnualIncome,
-                OldComponents = new IncomeComponentValues
-                {
-                    WorkIncomeTotal = application.WorkIncomeTotal,
-                    BusinessIncomeTotal = application.BusinessIncomeTotal,
-                    PropertyIncomeTotal = application.PropertyIncomeTotal,
-                    TransferIncomeTotal = application.TransferIncomeTotal,
-                    OtherIncomeTotal = application.OtherIncomeTotal,
-                    RigidExpenditure = application.RigidExpenditure,
-                    AlimonyIncome = application.AlimonyIncome,
-                    LandIncomeTotal = application.LandIncomeTotal,
-                    SubsidyTotal = application.SubsidyTotal
-                },
-                NewTotalAnnualIncome = totalAnnualIncome,
-                NewPerCapitaAnnualIncome = incomeCalculation.CalculatePerCapitaAnnual(
-                    totalAnnualIncome, newFamilySize),
-                NewTotalFamilyIncome = incomeCalculation.MonthlyFromAnnual(totalAnnualIncome),
-                NewPerCapitaIncome = incomeCalculation.PerCapitaMonthly(
-                    totalAnnualIncome, newFamilySize),
-                NewRigidExpenditure = application.RigidExpenditure,
+                OldClassification = oldClassification,
+                OldIsEligible = oldIsEligible,
+                OldGuaranteeAmount = oldGuaranteeAmount,
+                OldHouseholdMonthlyGuaranteeAmount = oldHouseholdMonthly,
+                OldClassifiedSubsidyAmount = oldClassifiedSubsidy,
+                OldCaregiverSubsidyAmount = oldCaregiverSubsidy,
+                OldTotalFamilyIncome = oldTotalFamilyIncome,
+                OldPerCapitaIncome = oldPerCapitaIncome,
+                OldRigidExpenditure = oldRigidExpenditure,
+                OldTotalAnnualIncome = oldTotalAnnualIncome,
+                OldPerCapitaAnnualIncome = oldPerCapitaAnnualIncome,
+                OldComponents = oldComponents,
+                NewTotalAnnualIncome = newTotalAnnualIncome,
+                NewPerCapitaAnnualIncome = newPerCapitaAnnualIncome,
+                NewTotalFamilyIncome = newTotalFamilyIncome,
+                NewPerCapitaIncome = newPerCapitaIncome,
+                NewRigidExpenditure = newRigidExpenditure,
                 NewFamilySize = newFamilySize,
+                ExpectedUpdatedAt = expectedUpdatedAt,
                 OperatorName = operatorName
             };
 
@@ -438,6 +668,17 @@ public static class ChangeManagementCommandService
                 return Result.Failure<ChangeOperationResultDto>(
                     changeResult.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
                     changeResult.Message ?? "家庭成员变更失败");
+            }
+
+            // 成员变更成功：关闭该旧档所有 Open 变更入口会话（家庭信息修正/编辑家庭信息接管等）。
+            var closeSessionResult = await database.ExecuteNonQueryAsync(
+                @"UPDATE nc_sys_change_sessions
+                  SET status = 'Committed', request_id = $2, updated_at = NOW()
+                  WHERE source_application_id = $1 AND status = 'Open'",
+                ct, applicationId, changeResult.Value.ChangeId.ToString());
+            if (closeSessionResult.IsFailure)
+            {
+                logger.Warn($"成员变更关闭入口会话失败: ApplicationId={applicationId}, {closeSessionResult.Message}");
             }
 
             await tx.CommitAsync(ct);
@@ -509,6 +750,10 @@ public static class ChangeManagementCommandService
             }
 
             var application = appResult.Value!;
+            if (NeedsCompletion(application))
+            {
+                return CompletionRequiredFailure();
+            }
             var membersResult = await familyMembers.GetByApplicationIdAsync(applicationId, ct);
             if (membersResult.IsFailure)
             {
@@ -741,6 +986,11 @@ public static class ChangeManagementCommandService
                     appResult.ErrorCode!, appResult.Message!);
             }
 
+            if (NeedsCompletion(appResult.Value!))
+            {
+                return CompletionRequiredFailure();
+            }
+
             var result = await changes.ExecuteVerifyStopAsync(new VerifyStopContext
             {
                 ApplicationId = applicationId,
@@ -851,6 +1101,15 @@ public static class ChangeManagementCommandService
     /// 写接口状态闸：只有已审批/已完成（在保）档案可办理变更；
     /// 与旧版 ChangeViewModel.EnsureChangeableStatusAsync 同口径。
     /// </summary>
+    /// <summary>导入库建档未补全（必须先走数据补全，不允许直接办变更）。</summary>
+    private static bool NeedsCompletion(Application application)
+        => string.Equals(application.SourceType, ChainTypeConstants.IMPORTED_ARCHIVE, StringComparison.OrdinalIgnoreCase)
+           && application.DataCompletedAt is null;
+
+    private static Result<ChangeOperationResultDto> CompletionRequiredFailure()
+        => Result.Failure<ChangeOperationResultDto>(
+            ErrorCodes.VALIDATION_FAILED, "该档案为导入库未补全档案，请先完成数据补全后再办理变更");
+
     private static async Task<Result<Application>> LoadChangeableApplicationAsync(
         IDatabaseService database,
         long applicationId,
@@ -1294,19 +1553,113 @@ public static class ChangeManagementCommandService
                     appResult.ErrorCode!, appResult.Message!);
             }
 
-            var app = appResult.Value!;
+            var oldApp = appResult.Value!;
+
+            // 复核工作新档（第一次进入/保存时创建，旧档保持只读）：
+            // New* 取工作新档最终态；只要草稿相对旧档存在业务数据差异就强制停旧建新。
+            var draftId = 0L;
+            var draftLookup = await database.QuerySingleAsync<long?>(
+                @"SELECT id FROM nc_biz_applications
+                  WHERE original_application_id = $1 AND chain_type = $2
+                    AND status = 'Draft' AND deleted_at IS NULL
+                  ORDER BY id DESC LIMIT 1",
+                ct, applicationId, ChainTypeConstants.CATEGORY_REBUILD);
+            if (draftLookup.IsFailure)
+            {
+                return Result.Failure<ChangeOperationResultDto>(
+                    draftLookup.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
+                    draftLookup.Message ?? "查询复核工作新档失败");
+            }
+            if (draftLookup.Value is > 0)
+            {
+                draftId = draftLookup.Value.Value;
+            }
+
+            var valueSource = oldApp;
+            if (draftId > 0)
+            {
+                var draftRow = await database.QuerySingleAsync<Application>(
+                    $"SELECT {ApplicationColumns.Full} FROM nc_biz_applications WHERE id = $1 AND deleted_at IS NULL",
+                    ct, draftId);
+                if (draftRow.IsFailure || draftRow.Value is null)
+                {
+                    return Result.Failure<ChangeOperationResultDto>(
+                        draftRow.ErrorCode ?? ErrorCodes.APPLICATION_NOT_FOUND,
+                        draftRow.Message ?? "复核工作新档不存在");
+                }
+                valueSource = draftRow.Value;
+            }
+
+            var draftDiffers = draftId > 0
+                && (valueSource.ClassificationResult != oldApp.ClassificationResult
+                    || valueSource.IsEligible != oldApp.IsEligible
+                    || valueSource.TotalGuaranteeAmount != oldApp.TotalGuaranteeAmount
+                    || valueSource.HouseholdMonthlyGuaranteeAmount != oldApp.HouseholdMonthlyGuaranteeAmount
+                    || valueSource.ClassifiedSubsidyAmount != oldApp.ClassifiedSubsidyAmount
+                    || valueSource.FamilySize != oldApp.FamilySize
+                    || valueSource.TotalAnnualIncome != oldApp.TotalAnnualIncome
+                    || valueSource.TotalFamilyIncome != oldApp.TotalFamilyIncome
+                    || valueSource.PerCapitaAnnualIncome != oldApp.PerCapitaAnnualIncome
+                    || valueSource.PerCapitaIncome != oldApp.PerCapitaIncome
+                    || valueSource.RigidExpenditure != oldApp.RigidExpenditure
+                    || valueSource.WorkIncomeTotal != oldApp.WorkIncomeTotal
+                    || valueSource.BusinessIncomeTotal != oldApp.BusinessIncomeTotal
+                    || valueSource.PropertyIncomeTotal != oldApp.PropertyIncomeTotal
+                    || valueSource.TransferIncomeTotal != oldApp.TransferIncomeTotal
+                    || valueSource.OtherIncomeTotal != oldApp.OtherIncomeTotal
+                    || valueSource.AlimonyIncome != oldApp.AlimonyIncome
+                    || valueSource.LandIncomeTotal != oldApp.LandIncomeTotal
+                    || valueSource.SubsidyTotal != oldApp.SubsidyTotal);
+
+            // 复核模式 Step4 调查表也可编辑：调查表相对旧档有任何内容差异同样必须停旧建新。
+            if (draftId > 0 && !draftDiffers)
+            {
+                const string surveySql = @"SELECT id, application_id, survey_date, surveyor_name,
+                        surveyor_organization, respondent_name, respondent_relation, application_reason,
+                        application_reason_detail, survey_conclusion, survey_notes,
+                        created_at, updated_at, deleted_at
+                    FROM nc_biz_household_surveys
+                    WHERE application_id = $1 AND deleted_at IS NULL
+                    ORDER BY id DESC LIMIT 1";
+                var oldSurveyResult = await database.QuerySingleAsync<HouseholdSurvey?>(surveySql, ct, applicationId);
+                var draftSurveyResult = await database.QuerySingleAsync<HouseholdSurvey?>(surveySql, ct, draftId);
+                if (oldSurveyResult.IsSuccess && draftSurveyResult.IsSuccess)
+                {
+                    var os = oldSurveyResult.Value;
+                    var ds = draftSurveyResult.Value;
+                    if ((os is null) != (ds is null))
+                    {
+                        draftDiffers = true;
+                    }
+                    else if (os is not null && ds is not null
+                        && (os.SurveyDate != ds.SurveyDate
+                            || !string.Equals(os.SurveyorName ?? string.Empty, ds.SurveyorName ?? string.Empty, StringComparison.Ordinal)
+                            || !string.Equals(os.SurveyorOrganization ?? string.Empty, ds.SurveyorOrganization ?? string.Empty, StringComparison.Ordinal)
+                            || !string.Equals(os.RespondentName ?? string.Empty, ds.RespondentName ?? string.Empty, StringComparison.Ordinal)
+                            || !string.Equals(os.RespondentRelation ?? string.Empty, ds.RespondentRelation ?? string.Empty, StringComparison.Ordinal)
+                            || !string.Equals(os.ApplicationReason ?? string.Empty, ds.ApplicationReason ?? string.Empty, StringComparison.Ordinal)
+                            || !string.Equals(os.ApplicationReasonDetail ?? string.Empty, ds.ApplicationReasonDetail ?? string.Empty, StringComparison.Ordinal)
+                            || !string.Equals(os.SurveyConclusion ?? string.Empty, ds.SurveyConclusion ?? string.Empty, StringComparison.Ordinal)
+                            || !string.Equals(os.SurveyNotes ?? string.Empty, ds.SurveyNotes ?? string.Empty, StringComparison.Ordinal)))
+                    {
+                        draftDiffers = true;
+                    }
+                }
+            }
 
             var result = await changes.ExecuteEconomicReviewAsync(new EconomicReviewContext
             {
                 ApplicationId = applicationId,
+                ForceRebuild = draftDiffers,
+                WorkingDraftId = draftId,
 
-                // New*：档案现值（Step3 经济 / Step5 分类已落库），不由前端传，防口径漂移
-                NewTotalFamilyIncome = app.TotalFamilyIncome,
-                NewPerCapitaIncome = app.PerCapitaIncome,
-                NewTotalAnnualIncome = app.TotalAnnualIncome,
-                NewPerCapitaAnnualIncome = app.PerCapitaAnnualIncome,
-                NewRigidExpenditure = app.RigidExpenditure,
-                NewFamilySize = app.FamilySize,
+                // New*：复核工作新档最终态（无草稿时回退旧档现值）
+                NewTotalFamilyIncome = valueSource.TotalFamilyIncome,
+                NewPerCapitaIncome = valueSource.PerCapitaIncome,
+                NewTotalAnnualIncome = valueSource.TotalAnnualIncome,
+                NewPerCapitaAnnualIncome = valueSource.PerCapitaAnnualIncome,
+                NewRigidExpenditure = valueSource.RigidExpenditure,
+                NewFamilySize = valueSource.FamilySize,
 
                 ReviewReason = string.IsNullOrWhiteSpace(request.ReviewReason)
                     ? "经济复核"
@@ -1344,8 +1697,16 @@ public static class ChangeManagementCommandService
             var mapped = MapChangeResult(result, "经济复核失败");
             if (mapped.IsSuccess)
             {
-                // 复核完成 → 清除旧值快照，下次进入复核时重新固化
+                // 复核完成 → 清除旧值快照；仅未停旧建新（草稿未转正）时清理工作新档
                 await snapshots.ClearAsync(applicationId, ct);
+                if (draftId > 0 && !(result.Value?.Rebuilt ?? false))
+                {
+                    await database.ExecuteNonQueryAsync(
+                        @"UPDATE nc_biz_applications
+                          SET deleted_at = NOW(), is_working_draft = FALSE, updated_at = NOW()
+                          WHERE id = $1 AND status = 'Draft' AND deleted_at IS NULL",
+                        ct, draftId);
+                }
             }
 
             return mapped;

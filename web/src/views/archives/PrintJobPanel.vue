@@ -380,7 +380,7 @@ function resendText(job: PrintJobListItem): string {
 }
 
 .mode-chip--print {
-  border-color: rgba(171, 50, 39, 0.22);
+  border-color: rgba(37, 99, 235, 0.22);
   background-color: var(--nc-seal-soft);
   color: var(--nc-seal-dark);
 }
@@ -392,7 +392,7 @@ function resendText(job: PrintJobListItem): string {
   align-items: center;
   margin-left: 6px;
   padding: 1px 6px;
-  border: 1px solid rgba(171, 50, 39, 0.28);
+  border: 1px solid rgba(37, 99, 235, 0.28);
   border-radius: var(--nc-radius-xs);
   background-color: var(--nc-seal-soft);
   color: var(--nc-seal-dark);
@@ -407,12 +407,12 @@ function resendText(job: PrintJobListItem): string {
 }
 
 .job-status.is-failed :deep(.nc-status) {
-  --status-tone: var(--nc-seal);
+  --status-tone: var(--nc-danger);
 }
 
 .job-status.is-failed :deep(.nc-status__dot) {
-  background-color: var(--nc-seal);
-  box-shadow: 0 0 0 3px rgba(171, 50, 39, 0.14);
+  background-color: var(--nc-danger);
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.14);
 }
 
 .job-error {
@@ -421,7 +421,7 @@ function resendText(job: PrintJobListItem): string {
   gap: 4px;
   max-width: 100%;
   overflow: hidden;
-  color: var(--nc-seal);
+  color: var(--nc-danger);
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -515,9 +515,9 @@ function resendText(job: PrintJobListItem): string {
   gap: 5px;
   margin-top: 8px;
   padding: 6px 8px;
-  border-left: 2px solid var(--nc-seal);
-  background-color: var(--nc-seal-wash);
-  color: var(--nc-seal-dark);
+  border-left: 2px solid var(--nc-danger);
+  background-color: var(--nc-danger-soft);
+  color: var(--nc-danger-dark);
   font-size: 11px;
   line-height: 1.6;
   word-break: break-word;

@@ -105,7 +105,6 @@ onMounted(() => {
     <NcPageHeader
       :title="`历史开奖 · ${currentLabel}`"
       description="往期开奖记录查询与数据浏览，每页 30 期"
-      kicker="彩票助手 · 历史记录"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="router.push('/lottery')">返回彩票助手</el-button>

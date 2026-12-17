@@ -32,19 +32,76 @@ import type {
   ApplicationFormModel,
   ApplicationFormSupporter,
 } from './types'
+import type { ChangeManagementFilters } from '@/types/changeManagement'
+import MemberChangeReasonDialog from './MemberChangeReasonDialog.vue'
 import { deriveHealthStatus, normalizeHealthStatus, parseDisabilityCertificate } from './healthStatus'
 import { ageFromBirthDate, getIdCardError, normalizeIdCard, parseIdCard } from './validation'
+
+/** 逐人增/减员原因登记结果（家庭成员变更模式，与 MemberChangeReasonDialog 载荷同构）。 */
+interface MemberChangeReasonPayload {
+  reasonCode: string
+  reasonName: string
+  eventDate: string
+  eventTime: string | null
+  remark: string | null
+}
 
 const props = defineProps<{
   form: ApplicationFormModel
   /** 查看/复核模式：即使状态仍为草稿（mode=review）也整步禁用。 */
   readonly?: boolean
   /**
-   * 变更入口模式（家庭信息修正 / 编辑家庭信息）：档案已是已审批状态，
-   * 但桌面 `IsStep2Editable` 对这两个模式放行整步编辑——此时「非草稿」不再是禁用理由。
+   * 变更入口模式（家庭成员变更 / 家庭信息修正 / 编辑家庭信息）：档案已是已审批状态，
+   * 但桌面 `IsStep2Editable` 对这些模式放行整步编辑——此时「非草稿」不再是禁用理由。
    */
   nonDraftEditable?: boolean
+  /** 家庭成员变更模式：增/减成员先弹逐人原因登记（桌面 Add/Remove 命令的弹出分支）。 */
+  memberChangeMode?: boolean
+  /** 增/减员原因字典选项（家庭成员变更模式下由表单页加载传入）。 */
+  changeFilters?: ChangeManagementFilters | null
 }>()
+
+const emit = defineEmits<{
+  'member-added-with-reason': [payload: { member: ApplicationFormMember; reason: MemberChangeReasonPayload }]
+  'member-removed-with-reason': [payload: { memberId: number; reason: MemberChangeReasonPayload }]
+}>()
+
+const reasonDialog = reactive<{
+  visible: boolean
+  kind: 'add' | 'remove'
+  memberName: string
+}>({
+  visible: false,
+  kind: 'add',
+  memberName: '',
+})
+let reasonResolver: ((value: MemberChangeReasonPayload | null) => void) | null = null
+
+function askMemberChangeReason(
+  kind: 'add' | 'remove',
+  memberName = '',
+): Promise<MemberChangeReasonPayload | null> {
+  return new Promise((resolve) => {
+    reasonResolver = resolve
+    reasonDialog.kind = kind
+    reasonDialog.memberName = memberName
+    reasonDialog.visible = true
+  })
+}
+
+function handleReasonConfirm(payload: MemberChangeReasonPayload): void {
+  const resolve = reasonResolver
+  reasonResolver = null
+  reasonDialog.visible = false
+  resolve?.(payload)
+}
+
+function handleReasonCancel(): void {
+  const resolve = reasonResolver
+  reasonResolver = null
+  reasonDialog.visible = false
+  resolve?.(null)
+}
 
 /**
  * 赡养卡全量字段由后端 DTO 末尾追加（个人信息/地址/健康残疾/就业收入/自家人口），
@@ -185,13 +242,14 @@ async function handleSupporterDiseaseCodeChange(supporter: SupporterRow): Promis
 }
 
 /**
- * 申请表家庭人口（含户主，年赡养费乘数）：
- * 优先使用表单上已有的 familySize；否则按共同生活成员数计算，无户主行时 +1。
- * 后端 form.members 已排除赡养行，户主 + 共同生活成员都在其中。
+ * 计赡养费人口（年赡养费乘数，独立于申请表家庭人口）：
+ * 默认取后端返回的 alimonyFamilySize（为空回退申请表家庭人口），可按依法应赡养人口人工修改。
+ * 共同生活成员可能是赡养人无赡养义务的同辈亲属，因此成员增减不会自动改写本值。
+ * 旧响应缺字段时按共同生活成员数兜底（含户主）。
  */
-const householdFamilySize = computed(() => {
-  const declared = (props.form as ApplicationFormModel & { familySize?: number | null }).familySize
-  if (typeof declared === 'number' && Number.isFinite(declared) && declared > 0) {
+const alimonyFamilySizeValue = computed(() => {
+  const declared = Number(props.form.alimonyFamilySize)
+  if (Number.isFinite(declared) && declared > 0) {
     return Math.trunc(declared)
   }
 
@@ -201,17 +259,23 @@ const householdFamilySize = computed(() => {
   return hasHouseholdHead ? list.length : list.length + 1
 })
 
+/** 修改计赡养费人口：正整数，最小 1；清空/非法值回退 1。 */
+function handleAlimonyFamilySizeChange(value: number | null | undefined): void {
+  const next = Number(value)
+  props.form.alimonyFamilySize = Number.isFinite(next) && next > 0 ? Math.trunc(next) : 1
+}
+
 /** 月数缺省 12（旧版默认口径）。 */
 function supportMonthsOf(supporter: SupporterRow): number {
   const value = Number(supporter.supportMonths)
   return Number.isFinite(value) && value > 0 ? Math.trunc(value) : 12
 }
 
-/** 年赡养费只读派生：round(月费 × 月数 × 申请表家庭人口, 2)，与 legacy Supporter 同口径。 */
+/** 年赡养费只读派生：round(月费 × 月数 × 计赡养费人口, 2)，与 Core Supporter 同口径。 */
 function annualSupportFeeOf(supporter: SupporterRow): number {
   const monthly = Number(supporter.monthlySupportFee ?? 0)
   if (!Number.isFinite(monthly) || monthly <= 0) return 0
-  return Math.round(monthly * supportMonthsOf(supporter) * householdFamilySize.value * 100) / 100
+  return Math.round(monthly * supportMonthsOf(supporter) * alimonyFamilySizeValue.value * 100) / 100
 }
 
 /** 记录关闭赡养能力前的月费，重新打开时恢复（不覆盖用户重填值）。 */
@@ -574,9 +638,21 @@ function memberIdIssue(member: ApplicationFormMember): string {
   return ''
 }
 
-function addMember(): void {
+async function addMember(): Promise<void> {
   if (isReadonly.value) return
+  let reason: MemberChangeReasonPayload | null = null
+  if (props.memberChangeMode) {
+    // 家庭成员变更模式：先登记增员原因与事由日期（桌面 AddSharedLivingMemberAsync 同款，取消则不新增）
+    reason = await askMemberChangeReason('add')
+    if (!reason) return
+  }
   members.value.push(createMember({ relation: '其他' }))
+  if (reason) {
+    emit('member-added-with-reason', {
+      member: members.value[members.value.length - 1],
+      reason,
+    })
+  }
 }
 
 async function removeMember(member: ApplicationFormMember): Promise<void> {
@@ -586,25 +662,36 @@ async function removeMember(member: ApplicationFormMember): Promise<void> {
     return
   }
 
-  try {
-    await ElMessageBox.confirm(
-      `确定删除成员「${member.name || '未命名'}」吗？删除后需重新保存草稿。`,
-      '删除成员',
-      {
-        type: 'warning',
-        confirmButtonText: '删除',
-        cancelButtonText: '取消',
-        confirmButtonClass: 'el-button--danger',
-      },
-    )
-  } catch {
-    return
+  let reason: MemberChangeReasonPayload | null = null
+  if (props.memberChangeMode) {
+    // 家庭成员变更模式（桌面 RemoveFamilyMemberAsync 同款）：只弹减员原因登记，取消即不减员，
+    // 不再叠加通用删除确认框（原因登记弹窗本身即确认步骤）。
+    reason = await askMemberChangeReason('remove', member.name || '未命名')
+    if (!reason) return
+  } else {
+    try {
+      await ElMessageBox.confirm(
+        `确定删除成员「${member.name || '未命名'}」吗？删除后需重新保存草稿。`,
+        '删除成员',
+        {
+          type: 'warning',
+          confirmButtonText: '删除',
+          cancelButtonText: '取消',
+          confirmButtonClass: 'el-button--danger',
+        },
+      )
+    } catch {
+      return
+    }
   }
 
   const index = members.value.indexOf(member)
   if (index < 0) return
 
   members.value.splice(index, 1)
+  if (reason) {
+    emit('member-removed-with-reason', { memberId: member.id, reason })
+  }
 }
 
 /** 自动/手动把第 1 步申请人同步到户主。 */
@@ -661,28 +748,38 @@ function addSupporter(): void {
 
 async function removeSupporter(supporter: SupporterRow): Promise<void> {
   if (isReadonly.value) return
-  try {
-    await ElMessageBox.confirm(
-      `确定删除赡养人「${supporter.name || '未命名'}」吗？`,
-      '删除赡养人',
-      {
-        type: 'warning',
-        confirmButtonText: '删除',
-        cancelButtonText: '取消',
-        confirmButtonClass: 'el-button--danger',
-      },
-    )
-  } catch {
-    return
+  let reason: MemberChangeReasonPayload | null = null
+  if (props.memberChangeMode) {
+    // 赡养人删除同属减员，成员变更模式只弹原因登记（桌面 RemoveFamilyMemberAsync 同款）
+    reason = await askMemberChangeReason('remove', supporter.name || '未命名')
+    if (!reason) return
+  } else {
+    try {
+      await ElMessageBox.confirm(
+        `确定删除赡养人「${supporter.name || '未命名'}」吗？`,
+        '删除赡养人',
+        {
+          type: 'warning',
+          confirmButtonText: '删除',
+          cancelButtonText: '取消',
+          confirmButtonClass: 'el-button--danger',
+        },
+      )
+    } catch {
+      return
+    }
   }
 
   const index = supporters.value.indexOf(supporter)
   if (index >= 0) supporters.value.splice(index, 1)
+  if (reason) {
+    emit('member-removed-with-reason', { memberId: supporter.id, reason })
+  }
 }
 
-/** 月费/月数/家庭人口任一变化都重算年费；外部换表单（加载/分类回填）也走同一入口。 */
+/** 月费/月数/计赡养费人口任一变化都重算年费；外部换表单（加载/分类回填）也走同一入口。 */
 watch(
-  [supporters, householdFamilySize],
+  [supporters, () => props.form.alimonyFamilySize],
   () => {
     for (const supporter of supporters.value) syncSupporterFees(supporter)
   },
@@ -1710,8 +1807,16 @@ onMounted(() => {
               </label>
 
               <label class="field">
-                <span class="field__label">家庭人口（申请表）</span>
-                <el-input :model-value="String(householdFamilySize)" readonly />
+                <span class="field__label">计赡养费人口</span>
+                <el-input-number
+                  :model-value="alimonyFamilySizeValue"
+                  :min="1"
+                  :precision="0"
+                  :controls="false"
+                  placeholder="1"
+                  :disabled="isReadonly"
+                  @update:model-value="handleAlimonyFamilySizeChange($event)"
+                />
               </label>
 
               <label class="field">
@@ -1731,6 +1836,9 @@ onMounted(() => {
                 />
               </label>
             </div>
+            <p class="field-note">
+              计赡养费人口默认取申请表家庭人口，可按依法应赡养人口修改；仅用于年赡养费计算（月赡养费 × 月数 × 本值），不改变申请表家庭人口与人均收入。
+            </p>
             <p v-if="!supporter.isSupportAbility" class="support-note">
               无赡养能力：月费已清零，不计入赡养收入；重新打开能力开关会恢复关闭前的月费。
             </p>
@@ -1739,6 +1847,16 @@ onMounted(() => {
       </div>
     </NcCard>
   </div>
+
+  <MemberChangeReasonDialog
+    v-if="memberChangeMode"
+    v-model="reasonDialog.visible"
+    :kind="reasonDialog.kind"
+    :filters="changeFilters ?? null"
+    :member-name="reasonDialog.memberName"
+    @confirm="handleReasonConfirm"
+    @cancel="handleReasonCancel"
+  />
 </template>
 
 <style scoped>
@@ -1820,13 +1938,13 @@ onMounted(() => {
 }
 
 .badge--head {
-  border-color: rgba(171, 50, 39, 0.32);
+  border-color: rgba(37, 99, 235, 0.32);
   background-color: var(--nc-seal-soft);
   color: var(--nc-seal-dark);
 }
 
 .badge--warn {
-  border-color: rgba(150, 104, 28, 0.3);
+  border-color: rgba(245, 158, 11, 0.3);
   background-color: var(--nc-amber-soft);
   color: var(--nc-amber-dark);
 }
@@ -1887,7 +2005,7 @@ onMounted(() => {
 }
 
 .field--error :deep(.el-input__wrapper) {
-  box-shadow: 0 0 0 1px var(--nc-seal) inset;
+  box-shadow: 0 0 0 1px var(--nc-danger) inset;
 }
 
 .field--switch {
@@ -1924,7 +2042,7 @@ onMounted(() => {
 
 .field-error {
   margin-top: 9px;
-  color: var(--nc-seal);
+  color: var(--nc-danger);
   font-size: var(--nc-text-xs);
   line-height: 1.5;
 }

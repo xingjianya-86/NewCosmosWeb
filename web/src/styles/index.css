@@ -2,8 +2,8 @@
 @import './element-theme.css';
 
 /* ═══════════════════════════════════════════════════════════════════
-   全局基座 · 纸墨档案风
-   暖纸底 / 暖墨字 / 宋体标题 / 黑体正文 / 发丝线 / 近直角。
+   全局基座 · 现代圆角
+   冷灰底 / 白卡 / 冷墨字 / 蓝色主色 / 发丝线 / 12–16px 圆角。
    ═══════════════════════════════════════════════════════════════════ */
 
 *,
@@ -26,9 +26,6 @@ body {
   margin: 0;
   min-width: 320px;
   background-color: var(--nc-paper);
-  background-image:
-    radial-gradient(1100px 620px at 14% -12%, rgba(255, 253, 248, 0.6), transparent 62%),
-    repeating-linear-gradient(0deg, rgba(23, 19, 16, 0.011) 0 1px, transparent 1px 3px);
   color: var(--nc-ink);
   font-family: var(--nc-font-sans);
   font-size: var(--nc-text-base);
@@ -78,7 +75,8 @@ h3 {
 
 ::-webkit-scrollbar-thumb {
   background-color: var(--nc-paper-4);
-  border: 2px solid var(--nc-paper);
+  border: 2px solid transparent;
+  border-radius: var(--nc-radius-pill);
 }
 
 ::-webkit-scrollbar-thumb:hover {
@@ -94,7 +92,7 @@ h3 {
   width: 100%;
   max-width: var(--nc-content-max);
   margin: 0 auto;
-  padding: 20px;
+  padding: 20px 24px 28px;
 }
 
 .nc-page-header {
@@ -109,35 +107,30 @@ h3 {
   display: flex;
   align-items: center;
   gap: 12px;
-  font-family: var(--nc-font-serif);
+  font-family: var(--nc-font-sans);
   font-size: var(--nc-text-2xl);
   font-weight: 700;
-  line-height: 1.35;
-  letter-spacing: 0.04em;
+  line-height: 1.3;
+  letter-spacing: 0;
   color: var(--nc-ink);
 }
 
 .nc-page-title::before {
-  content: '';
-  flex: none;
-  width: 3px;
-  height: 1.05em;
-  border-radius: var(--nc-radius-xs);
-  background-color: var(--nc-seal);
+  content: none;
 }
 
 .nc-page-desc {
-  margin-top: 7px;
+  margin-top: 6px;
   font-size: var(--nc-text-sm);
   line-height: 1.7;
-  color: var(--nc-muted-2);
+  color: var(--nc-text-muted);
 }
 
 /* ── 纸卡 / 区块标题 ──────────────────────────────────────────── */
 .nc-card {
   background-color: var(--nc-paper-2);
   border: 1px solid var(--nc-line);
-  border-radius: var(--nc-radius-sm);
+  border-radius: var(--nc-radius-md);
   box-shadow: var(--nc-shadow-xs);
 }
 
@@ -145,20 +138,15 @@ h3 {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-family: var(--nc-font-serif);
+  font-family: var(--nc-font-sans);
   font-size: var(--nc-text-lg);
   font-weight: 700;
-  letter-spacing: 0.03em;
+  letter-spacing: 0;
   color: var(--nc-ink);
 }
 
 .nc-section-title::before {
-  content: '';
-  flex: none;
-  width: 3px;
-  height: 15px;
-  border-radius: var(--nc-radius-xs);
-  background-color: var(--nc-seal);
+  content: none;
 }
 
 .nc-muted {
@@ -179,10 +167,10 @@ h3 {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 8px;
-  border: 1px solid rgba(171, 50, 39, 0.5);
-  border-radius: var(--nc-radius-xs);
-  background-color: var(--nc-seal-wash);
+  padding: 3px 10px;
+  border: 0;
+  border-radius: var(--nc-radius-pill);
+  background-color: var(--nc-seal-soft);
   color: var(--nc-seal-dark);
   font-size: var(--nc-text-xs);
   font-weight: 700;

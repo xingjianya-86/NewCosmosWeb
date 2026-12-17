@@ -39,6 +39,7 @@ public sealed class ReprintPrintRecordService(IDatabaseService database)
                                     COALESCE(OCTET_LENGTH(pdf_data), 0) AS PdfSize
                              FROM nc_biz_print_records
                              WHERE business_type = $1 AND business_id = $2
+                               AND COALESCE(status, '') <> 'Preview'
                              ORDER BY created_at DESC
                              LIMIT $3";
 
@@ -86,6 +87,7 @@ public sealed class ReprintPrintRecordService(IDatabaseService database)
         const string sql = @"SELECT id, template_name, pdf_data, COALESCE(pdf_path, '') AS PdfPath, created_at
                              FROM nc_biz_print_records
                              WHERE business_type = $1 AND business_id = $2
+                               AND COALESCE(status, '') <> 'Preview'
                              ORDER BY created_at DESC
                              OFFSET $3 LIMIT 1";
 
@@ -132,6 +134,47 @@ public sealed class ReprintPrintRecordService(IDatabaseService database)
         return Result.Failure<ReprintOriginalPdf>(
             ErrorCodes.NOT_FOUND,
             "该留痕没有 PDF 数据（可能仅保存了源文件），无法原样补打，请改用模板补打");
+    }
+
+    /// <summary>
+    /// 读取某打印任务的预览 PDF（Agent 回传 status=Preview 的留痕）。
+    /// 预览任务统一由当前请求端浏览器查看：按 job id 编码在 remark 里的
+    /// <c>补打留痕|job={id}|...</c> 精确匹配；旧数据/批量任务兼容按 batch_no 兜底。
+    /// </summary>
+    public async Task<Result<byte[]>> GetPreviewPdfAsync(PrintJob job, CancellationToken ct = default)
+    {
+        if (job is null)
+        {
+            return Result.Failure<byte[]>(ErrorCodes.NOT_FOUND, "打印任务不存在");
+        }
+
+        const string sql = @"SELECT pdf_data FROM nc_biz_print_records
+            WHERE status = 'Preview' AND pdf_data IS NOT NULL
+              AND (
+                    remark LIKE '补打留痕|job=' || $1::text || '|%'
+                    OR remark = '补打留痕|job=' || $1::text
+                    OR ($2 <> '' AND batch_no = $2 AND business_type = $3 AND COALESCE(business_id, 0) = $4)
+              )
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1";
+
+        var result = await database.ExecuteScalarAsync<byte[]>(
+            sql,
+            ct,
+            job.Id,
+            job.BatchNo ?? string.Empty,
+            job.BusinessType ?? string.Empty,
+            job.BusinessId ?? 0);
+        if (result.IsFailure)
+        {
+            return Result.Failure<byte[]>(
+                result.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
+                result.Message ?? "读取预览文件失败");
+        }
+
+        return result.Value is { Length: > 0 }
+            ? Result.Success(result.Value)
+            : Result.Failure<byte[]>(ErrorCodes.NOT_FOUND, "预览文件尚未生成或已清理");
     }
 
     /// <summary>
@@ -236,7 +279,7 @@ public sealed class ReprintPrintRecordService(IDatabaseService database)
                 job.RequestedBy,
                 job.RequestedByName ?? string.Empty,
                 job.ApplicantIdCard ?? string.Empty,
-                PrintJobConstants.StatusCompleted,
+                record.IsPreview ? "Preview" : PrintJobConstants.StatusCompleted,
                 remark);
 
             if (insertResult.IsFailure)

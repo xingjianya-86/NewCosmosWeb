@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Reflection;
+using NewCosmos.Constants;
 using NewCosmos.Models.Options;
 
 namespace NewCosmos.Server.Configuration;
@@ -73,7 +74,10 @@ public sealed class ServerEnvironmentOptions
                 ?? typeof(ServerEnvironmentOptions).Assembly.GetName().Version?.ToString(3)
                 ?? "2.2.20261130"),
             ApplicationName = GetString("NC_APP_NAME", "NewCosmos"),
-            WindowTitle = "NewCosmos Server"
+            WindowTitle = "NewCosmos Server",
+            // B 线结算日：与 PC app.ini BCycleSettleDay 同源（默认 15；生产 NC_APP_BCYCLE_SETTLE_DAY=20）。
+            // 启动时注入 BusinessCycleHelper（见 Program.cs），供时间线/月报/档案日期统一使用。
+            BCycleSettleDay = GetInt("NC_APP_BCYCLE_SETTLE_DAY", BusinessCycleConstants.DefaultSettleDay)
         };
 
         var storage = new StorageOptions

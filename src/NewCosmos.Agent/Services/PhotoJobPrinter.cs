@@ -3,6 +3,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Printing;
 using NewCosmos.Constants;
 using NewCosmos.Helpers;
+using NewCosmos.Models.Options;
 using NewCosmos.Models.Results;
 using NewCosmos.Services.Core;
 using SkiaSharp;
@@ -36,10 +37,12 @@ public interface IPhotoJobPrinter
 public sealed class PhotoJobPrinter : IPhotoJobPrinter
 {
     private readonly ILoggerService _logger;
+    private readonly PhotoCornerOptions _cornerOptions;
 
-    public PhotoJobPrinter(ILoggerService logger)
+    public PhotoJobPrinter(ILoggerService logger, PhotoCornerOptions? cornerOptions = null)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _cornerOptions = cornerOptions ?? new PhotoCornerOptions();
     }
 
     public void Print(
@@ -152,6 +155,10 @@ public sealed class PhotoJobPrinter : IPhotoJobPrinter
                 // 忽略：不支持 Duplex 设置的驱动仍可正常打印。
             }
 
+            // 特殊位置固定 A4 竖版（不依赖驱动默认纸张）；先定纸张再定横竖/页边距
+            if (PhotoLayoutConstants.IsCorner(layout))
+                TryUseA4(document);
+
             document.DefaultPageSettings.Landscape = false;
             // 清零默认 1 英寸页边距；实际边界使用打印机的可打印区域（VisibleClipBounds）。
             document.DefaultPageSettings.Margins = new Margins(0, 0, 0, 0);
@@ -178,7 +185,48 @@ public sealed class PhotoJobPrinter : IPhotoJobPrinter
         }
     }
 
-    private static void DrawPhoto(
+    /// <summary>
+    /// 特殊位置模式优先使用 A4；驱动未提供 A4 时按 210×297mm 尺寸匹配，仍找不到则保留当前纸张并告警。
+    /// </summary>
+    private void TryUseA4(PrintDocument document)
+    {
+        try
+        {
+            PaperSize? a4 = null;
+            foreach (PaperSize size in document.PrinterSettings.PaperSizes)
+            {
+                if (size.Kind == PaperKind.A4)
+                {
+                    a4 = size;
+                    break;
+                }
+            }
+
+            if (a4 is null)
+            {
+                // 兜底：部分驱动把 A4 标成 Custom，按 1/100 英寸尺寸匹配（210×297mm ≈ 827×1169）
+                foreach (PaperSize size in document.PrinterSettings.PaperSizes)
+                {
+                    if (Math.Abs(size.Width - 827) <= 5 && Math.Abs(size.Height - 1169) <= 5)
+                    {
+                        a4 = size;
+                        break;
+                    }
+                }
+            }
+
+            if (a4 is not null)
+                document.DefaultPageSettings.PaperSize = a4;
+            else
+                _logger.Warn("[PhotoPrint] 特殊位置：打印机未提供 A4 纸张，按当前纸张定位");
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn($"[PhotoPrint] 特殊位置：设置 A4 纸张失败，按当前纸张定位: {ex.Message}");
+        }
+    }
+
+    private void DrawPhoto(
         PrintPageEventArgs e,
         Image image,
         string layout,
@@ -208,6 +256,55 @@ public sealed class PhotoJobPrinter : IPhotoJobPrinter
 
         if (printable.Width <= 0 || printable.Height <= 0)
             printable = new RectangleF(0, 0, e.PageBounds.Width, e.PageBounds.Height);
+
+        // 特殊位置：不画抬头，按配置把照片贴到纸张角落（纸张坐标 = 可打印区原点 - 打印机硬边距）
+        if (PhotoLayoutConstants.IsCorner(layout))
+        {
+            var paper = new RectangleF(0f, 0f, e.PageBounds.Width, e.PageBounds.Height);
+            var cornerBox = PhotoLayoutMapping.GetCornerBox(_cornerOptions, paper);
+            if (cornerBox.Width <= 0 || cornerBox.Height <= 0 || image.Width <= 0 || image.Height <= 0)
+            {
+                e.HasMorePages = false;
+                return;
+            }
+
+            graphics.TranslateTransform(
+                -Math.Max(0f, e.PageSettings.HardMarginX),
+                -Math.Max(0f, e.PageSettings.HardMarginY));
+
+            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            graphics.SmoothingMode = SmoothingMode.HighQuality;
+
+            if (_cornerOptions.IsCover)
+            {
+                // cover：等比放大后居中裁剪，目标框就是最终 2.8×3.0cm，不变形不拉伸。
+                var coverScale = Math.Max(cornerBox.Width / image.Width, cornerBox.Height / image.Height);
+                var scaledWidth = image.Width * coverScale;
+                var scaledHeight = image.Height * coverScale;
+                var sourceWidth = image.Width * (cornerBox.Width / scaledWidth);
+                var sourceHeight = image.Height * (cornerBox.Height / scaledHeight);
+                var sourceX = (image.Width - sourceWidth) / 2f;
+                var sourceY = (image.Height - sourceHeight) / 2f;
+                var sourceRect = new RectangleF(sourceX, sourceY, sourceWidth, sourceHeight);
+
+                graphics.DrawImage(image, cornerBox, sourceRect, GraphicsUnit.Pixel);
+            }
+            else
+            {
+                // contain：完整不裁剪，贴齐所选外侧角（可能小于配置框）。
+                var cornerScale = Math.Min(cornerBox.Width / image.Width, cornerBox.Height / image.Height);
+                var cornerWidth = image.Width * cornerScale;
+                var cornerHeight = image.Height * cornerScale;
+                var cornerX = _cornerOptions.IsRight ? cornerBox.Right - cornerWidth : cornerBox.Left;
+                var cornerY = _cornerOptions.IsBottom ? cornerBox.Bottom - cornerHeight : cornerBox.Top;
+
+                graphics.DrawImage(image, cornerX, cornerY, cornerWidth, cornerHeight);
+            }
+
+            e.HasMorePages = false;
+            return;
+        }
 
         var target = PhotoLayoutMapping.GetTargetBox(layout, printable);
         if (target.Width <= 0 || target.Height <= 0 || image.Width <= 0 || image.Height <= 0)

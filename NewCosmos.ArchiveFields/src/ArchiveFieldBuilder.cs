@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using NewCosmos.Constants;
 using NewCosmos.Helpers;
 using NewCosmos.Models;
@@ -247,6 +248,7 @@ public sealed partial class ArchiveFieldBuilder
         var reviewEffective = new DateTime(tl.CycleEndDate.Year, tl.CycleEndDate.Month, 1).AddMonths(1).ToString("M月d日");
         var surveyDate = ResolveSurveyDate(tl, _cachedHouseholdSurvey?.SurveyDate, applicationDate);
         var hukouAddress = await ResolveHukouAddressAsync(app);
+        var hukouParts = await ResolveHukouRegionPartsAsync(app);
 
         _fieldData = new Dictionary<string, string>
         {
@@ -254,6 +256,7 @@ public sealed partial class ArchiveFieldBuilder
             [FieldKeys.APPLICANT_ID_CARD] = app.ApplicantIdCard,
             [FieldKeys.APPLICANT_ID_TYPE] = "居民身份证",
             [FieldKeys.FAMILY_ADDRESS] = fullAddress,
+            [FieldKeys.RESIDENCE_ADDRESS] = fullAddress,
             [FieldKeys.COMMUNITY] = app.Community ?? "",
             [FieldKeys.APPLICATION_REASON] = GetApplicationReasonDisplay(app.ApplicationReason),
             [FieldKeys.APPLICATION_DATE] = applicationDate.ToString("yyyy-MM-dd"),
@@ -285,6 +288,9 @@ public sealed partial class ArchiveFieldBuilder
             // 文书分类文字（目录{社会救助类型}/一事一议/渐退{享受类型}）一律用复核前旧分类
             [FieldKeys.CLASSIFICATION_RESULT] = ClassificationConstants.ConvertToFullName(_docClassification),
             [FieldKeys.HUKOU_ADDRESS] = hukouAddress,
+            [FieldKeys.HUKOU_DISTRICT] = hukouParts.District,
+            [FieldKeys.HUKOU_TOWN] = hukouParts.Town,
+            [FieldKeys.HUKOU_COMMUNITY] = hukouParts.Village,
             [FieldKeys.SURVEY_DATE] = surveyDate, // SURVEY_TIME 已于 2026-10-16 批3 并入本键（config 同批迁移，供给行随之删除）
             [FieldKeys.APPLICATION_REASON_DETAIL] = "-",  // 模板10其它困难原因：需求要求固定留空为"-"
             // 家庭总收入/人均收入：城乡口径（城市=月值=年÷12、农村=年值），见 FormatIncomeByHukou
@@ -834,15 +840,19 @@ public sealed partial class ArchiveFieldBuilder
         }
 
         // 特困供养人员取消（停止）情况表字段装配（仅停发特困档案；退出/停发时专用）：
-        // 复用 DestitutePrintDataBuilder（含年保障金额=特困供养标准×12 一次舍入），停发原因按 app.StopReason 自由文本归一。
+        // 复用 DestitutePrintDataBuilder（含年保障金额=特困供养标准×12 一次舍入）：
+        // 停发时间=整句（于{日期}停止其特困{分散|集中}供养待遇。），停发原因=详细文本（户主死亡补死亡原因）。
         try
         {
             if (string.Equals(app.Status, ApplicationStatusCodes.STOPPED, StringComparison.Ordinal)
                 && ClassificationConstants.IsCodeDestitute(app.ClassificationResult ?? string.Empty))
             {
-                var cancelReasonKey = Constants.DestituteStopReason.ResolveKeyFromText(app.StopReason);
+                var deathReason = await Services.Domain.SocialAssistance.DestitutePrintDataBuilder
+                    .ResolveDeathReasonIfNeededAsync(_changeService, app, ct);
+                var stopReasonFallback = await Services.Domain.SocialAssistance.DestitutePrintDataBuilder
+                    .ResolveStopReasonFallbackAsync(_changeService, app, ct);
                 var cancelFields = await Services.Domain.SocialAssistance.DestitutePrintDataBuilder
-                    .BuildSingleFieldsAsync(_standardConfigService, app, cancelReasonKey, ct);
+                    .BuildSingleFieldsAsync(_standardConfigService, app, deathReason, stopReasonFallback, ct);
                 // 仅补 DESTITUTE_CANCEL_* 新键；共享键（APPLICANT_NAME/FAMILY_ADDRESS/DESTITUTE_SUPPORT_TYPE…）
                 // 制作中心已按各自口径装配（FAMILY_ADDRESS 等有 code/文本双语义），此处不覆盖，避免影响封面/告知书等其它模板。
                 foreach (var kv in cancelFields)
@@ -1366,9 +1376,258 @@ if (membersResult.HasValue)
         // 复核组：{定期复核情况}/{复核时间}/{待遇变化分类}/{待遇变化金额}（按流程分支，见 ApplyReviewGroupAsync）
         await ApplyReviewGroupAsync(app, applicationId);
 
+        // 渐退期审批表（GP_*）与增员减员调整表（ADJ_*）：原先只在 PC ArchiveProductionViewModel.Sidebar 填充，
+        // PC 打印改走本共享 Builder 后全部丢失（增员减员调整表打印全空/渐退期表同隐患）；迁入共享源三端同源。
+        await ApplyGraceGroupAsync(app, applicationId, subsidyRatioNote);
+        await ApplyMemberChangeGroupAsync(app, applicationId);
 
         LogBusiness("LoadApplicationDataAsync 完成", ("ApplicationId", applicationId.ToString()), ("FieldCount", _fieldData.Count.ToString()));
         return true;
+    }
+
+    /// <summary>
+    /// 渐退期审批表字段组（GP_*）：基础 8 项（户主/人口/分类/地址/电话等）不依赖渐退行，
+    /// 有渐退记录时再填变动说明/月数/起止/退出说明（取最近一条，含已退出）。
+    /// </summary>
+    private async Task ApplyGraceGroupAsync(ApplicationEntity app, long applicationId, string subsidyRatioNote)
+    {
+        _fieldData[FieldKeys.GP_HEAD_NAME] = app.ApplicantName ?? "";
+        _fieldData[FieldKeys.GP_HEAD_GENDER] = ResolveGender(app.ApplicantIdCard, app.Gender);
+        _fieldData[FieldKeys.GP_HEAD_ID_CARD] = app.ApplicantIdCard ?? "";
+        _fieldData[FieldKeys.GP_HEAD_AGE] = (IdCardValidator.ExtractAge(app.ApplicantIdCard ?? "") ?? 0).ToString();
+        _fieldData[FieldKeys.GP_FAMILY_SIZE] = app.FamilySize.ToString();
+        _fieldData[FieldKeys.GP_CLASSIFICATION] = ClassificationConstants.ConvertToFullName(_docClassification);
+        _fieldData[FieldKeys.GP_ADDRESS] = AddressResolver.BuildAddressFromText(app.District, app.Town, app.Community, app.Address);
+        _fieldData[FieldKeys.GP_PHONE] = app.ApplicantPhone ?? "";
+        _fieldData[FieldKeys.GP_AUDIT_TIME] = DateTime.Now.ToString("yyyy年M月d日");
+
+        var graceRes = await _gracePeriodService.GetLatestAsync(applicationId);
+        if (!graceRes.HasValue || graceRes.Value is null)
+        {
+            if (graceRes.IsFailure)
+                _logger.Warn($"渐退期记录查询失败（渐退期审批表动态字段留空）: ApplicationId={applicationId}, {graceRes.ErrorCode} {graceRes.Message}");
+            return;
+        }
+
+        var grace = graceRes.Value;
+        _fieldData[FieldKeys.GP_CHANGE_DETAIL] = await BuildGraceChangeDetailAsync(app, grace, subsidyRatioNote);
+        _fieldData[FieldKeys.GP_PERIOD_MONTHS] = grace.GracePeriodMonths?.ToString() ?? "";
+        _fieldData[FieldKeys.GP_START] = grace.StartDate?.ToString("yyyy年M月d日") ?? "";
+        _fieldData[FieldKeys.GP_END] = grace.EndDate?.ToString("yyyy年M月d日") ?? "";
+        var gpStartText = grace.StartDate?.ToString("yyyy年M月d日") ?? "";
+        var gpEndText = grace.EndDate?.ToString("yyyy年M月d日") ?? "";
+        _fieldData[FieldKeys.GP_PERIOD_RANGE] =
+            string.IsNullOrEmpty(gpStartText) && string.IsNullOrEmpty(gpEndText) ? ""
+            : string.IsNullOrEmpty(gpStartText) ? $"渐退期至{gpEndText}为止"
+            : string.IsNullOrEmpty(gpEndText) ? $"渐退期自{gpStartText}起"
+            : $"渐退期自{gpStartText}起，至{gpEndText}为止";
+        _fieldData[FieldKeys.GP_EXIT_SITUATION] = await BuildGraceExitSituationAsync(app, grace);
+    }
+
+    /// <summary>
+    /// 增员减员调整表字段组（ADJ_*）：表头公共字段无条件填；变更记录/逐人增减明细挂在旧档时经
+    /// new_application_id 关联到新档（GetMemberChangeRecordsAsync/GetMemberAdjustEntriesAsync 已含 OR 关联）。
+    /// 金额口径：渐退期内 0.00 → 有保障金变更登记取登记差额 → 否则旧记录差额累加且须过登记阈值。
+    /// </summary>
+    private async Task ApplyMemberChangeGroupAsync(ApplicationEntity app, long applicationId)
+    {
+        var changeRes = await _changeService.GetMemberChangeRecordsAsync(applicationId, 5);
+        var graceRes = await _gracePeriodService.GetLatestAsync(applicationId);
+
+        // 审批时间走档案文书时间轴（停旧建新复核归档按所在 B 线周期当月工单 → 845 为 2026-12-15）
+        var (_, tlAdj) = ResolveBusinessAnchor(app, _cachedHouseholdSurvey?.SurveyDate);
+        var adjAuditTime = tlAdj.AuditDate;
+
+        _fieldData[FieldKeys.ADJ_HEAD_NAME] = app.ApplicantName ?? "";
+        _fieldData[FieldKeys.ADJ_HEAD_GENDER] = ResolveGender(app.ApplicantIdCard, app.Gender);
+        _fieldData[FieldKeys.ADJ_HEAD_BIRTH] = IdCardValidator.ExtractBirthDate(app.ApplicantIdCard ?? "")?.ToString("yyyy-MM-dd") ?? "";
+        _fieldData[FieldKeys.ADJ_HEAD_NATION] = _dictCacheService.GetValue(DictionaryTypeCodes.Ethnicities, app.Ethnicity ?? "");
+        _fieldData[FieldKeys.ADJ_HEAD_FAMILY_SIZE] = app.FamilySize.ToString();
+        _fieldData[FieldKeys.ADJ_HEAD_FAMILY_TYPE] = app.HukouType ?? "";
+        _fieldData[FieldKeys.ADJ_HEAD_ADDRESS] = AddressResolver.BuildAddressFromText(app.District, app.Town, app.Community, app.Address);
+        _fieldData[FieldKeys.ADJ_HEAD_CLASSIFICATION] = _docClassification;
+        _fieldData[FieldKeys.ADJ_HEAD_HUKOU] = await ResolveHukouAddressAsync(app);
+        _fieldData[FieldKeys.ADJ_HEAD_ID_CARD] = app.ApplicantIdCard ?? "";
+        // 执行时间 = 审批时间的次月 1 号（与模板1 复核组 {审核次月日期} 同口径）
+        _fieldData[FieldKeys.ADJ_EFFECTIVE_DATE] =
+            new DateTime(adjAuditTime.Year, adjAuditTime.Month, 1).AddMonths(1).ToString("yyyy年M月1日");
+
+        if (!changeRes.HasValue || changeRes.Value is not { Count: > 0 })
+        {
+            if (changeRes.IsFailure)
+                _logger.Warn($"增减员调整表：变更记录查询失败，仅输出表头: ApplicationId={applicationId}, {changeRes.ErrorCode} {changeRes.Message}");
+            return;
+        }
+
+        int addCount = 0, removeCount = 0;
+        decimal amountDiff = 0;
+        static bool IsRemoveType(string t) => t is "MemberDeath" or "MemberRemove" or "HouseholdDeath";
+        foreach (var ch in changeRes.Value)
+        {
+            var chType = ch.ChangeType ?? "";
+            var oldAmt = ch.OldGuaranteeAmount ?? 0;
+            var newAmt = ch.NewGuaranteeAmount ?? 0;
+            if (IsRemoveType(chType)) removeCount++;
+            else if (chType is "MemberAdd" or "MemberModify" or "HouseholdHeadChange") addCount++;
+            amountDiff += newAmt - oldAmt;
+        }
+
+        var inGracePeriod = graceRes.HasValue && graceRes.Value is { IsActive: true };
+        var registrationRes = await _changeService.GetLatestFundChangeRegistrationAsync(applicationId);
+        if (registrationRes.IsFailure)
+            _logger.Warn($"增减员调整表：保障金变更登记查询失败，按无登记分支计算: ApplicationId={applicationId}, {registrationRes.ErrorCode} {registrationRes.Message}");
+        var registration = registrationRes.IsSuccess ? registrationRes.Value : null;
+        if (inGracePeriod)
+        {
+            amountDiff = 0m;
+        }
+        else if (registration != null)
+        {
+            amountDiff = registration.NewGuaranteeAmount - registration.OldGuaranteeAmount;
+        }
+        else if (!FundChangeThresholdHelper.MeetsThreshold(amountDiff))
+        {
+            amountDiff = 0m;
+        }
+
+        if (amountDiff > 0)
+        {
+            _fieldData[FieldKeys.ADJ_INCREASE_AMOUNT] = amountDiff.ToString("N2");
+            _fieldData[FieldKeys.ADJ_DECREASE_AMOUNT] = "0.00";
+        }
+        else
+        {
+            _fieldData[FieldKeys.ADJ_INCREASE_AMOUNT] = "0.00";
+            _fieldData[FieldKeys.ADJ_DECREASE_AMOUNT] = global::System.Math.Abs(amountDiff).ToString("N2");
+        }
+
+        var adjustRes = await _changeService.GetMemberAdjustEntriesAsync(applicationId, 5);
+        var adjustEntries = adjustRes.HasValue && adjustRes.Value is not null
+            ? adjustRes.Value
+            : new List<MemberAdjustEntry>();
+        if (adjustRes.IsFailure)
+            _logger.Warn($"增减员调整表：逐人明细加载失败，人员槽留空: ApplicationId={applicationId}, {adjustRes.ErrorCode} {adjustRes.Message}");
+
+        var addAll = adjustEntries
+            .Where(e => string.Equals(e.Direction, DictionaryConstants.ChangeType.MEMBER_ADD, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var removeAll = adjustEntries
+            .Where(e => string.Equals(e.Direction, DictionaryConstants.ChangeType.MEMBER_REMOVE, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (addAll.Count > 0) addCount = addAll.Count;
+        if (removeAll.Count > 0) removeCount = removeAll.Count;
+
+        for (var slot = 0; slot < addAll.Count && slot < 3; slot++)
+            FillAdjustSlot(isAdd: true, slot + 1, addAll[slot]);
+        for (var slot = 0; slot < removeAll.Count && slot < 3; slot++)
+            FillAdjustSlot(isAdd: false, slot + 1, removeAll[slot]);
+
+        // 镇政府意见-家庭具体情况 = 逐人增减摘要 + 定期复核情况全文（复核组已先行装配）
+        var summaryParts = new List<string>();
+        foreach (var e in removeAll.Take(3))
+        {
+            var reason = ResolveAdjustShortReason(e);
+            summaryParts.Add(string.IsNullOrEmpty(reason) ? $"减员：{e.Name}" : $"减员：{e.Name}（{reason}）");
+        }
+        foreach (var e in addAll.Take(3))
+        {
+            var reason = ResolveAdjustShortReason(e);
+            summaryParts.Add(string.IsNullOrEmpty(reason) ? $"增员：{e.Name}" : $"增员：{e.Name}（{reason}）");
+        }
+        var adjustSummary = string.Join("；", summaryParts);
+        var reviewSituation = _fieldData.GetValueOrDefault(FieldKeys.REVIEW_SITUATION, "");
+        var familyFallback = $"{app.ApplicantName}户，家庭人口{app.FamilySize}人，" +
+            $"{ClassificationConstants.ConvertToFullName(_docClassification)}，月保障金{FormatDecimal(app.TotalGuaranteeAmount)}元";
+        _fieldData[FieldKeys.ADJ_FAMILY_DETAIL] = string.IsNullOrWhiteSpace(reviewSituation)
+            ? (string.IsNullOrWhiteSpace(adjustSummary) ? familyFallback : $"{adjustSummary}。{familyFallback}")
+            : string.IsNullOrWhiteSpace(adjustSummary) ? reviewSituation : $"{adjustSummary}。{reviewSituation}";
+        _fieldData[FieldKeys.ADJ_CHANGE_SUMMARY] = $"增员{addCount}人，减员{removeCount}人";
+        _fieldData[FieldKeys.ADJ_ADD_COUNT] = addCount.ToString();
+        _fieldData[FieldKeys.ADJ_REMOVE_COUNT] = removeCount.ToString();
+    }
+
+    /// <summary>增/减员槽位填充（槽位 1..3）：关系/身体状况走字典显示值、性别按身份证推导、收入按年值。</summary>
+    private void FillAdjustSlot(bool isAdd, int slot, MemberAdjustEntry entry)
+    {
+        var name = entry.Name ?? "";
+        var idCard = entry.IdCard ?? "";
+        var gender = ResolveGender(idCard, entry.Gender);
+        var relation = _dictCacheService.GetValue(DictionaryTypeCodes.FamilyRelationships, entry.RelationshipToHead ?? "");
+        var health = _dictCacheService.GetValue(DictionaryTypeCodes.HealthStatuses, entry.HealthStatus ?? "");
+        var workplace = entry.WorkUnit ?? "";
+        var income = entry.AnnualIncome > 0 ? $"{entry.AnnualIncome:N2}元/年" : "";
+        var reason = ResolveAdjustShortReason(entry);
+
+        if (isAdd)
+        {
+            switch (slot)
+            {
+                case 1:
+                    _fieldData[FieldKeys.ADJ_ADD_NAME_1] = name; _fieldData[FieldKeys.ADJ_ADD_ID_CARD_1] = idCard;
+                    _fieldData[FieldKeys.ADJ_ADD_GENDER_1] = gender; _fieldData[FieldKeys.ADJ_ADD_RELATION_1] = relation;
+                    _fieldData[FieldKeys.ADJ_ADD_HEALTH_1] = health; _fieldData[FieldKeys.ADJ_ADD_WORKPLACE_1] = workplace;
+                    _fieldData[FieldKeys.ADJ_ADD_REASON_1] = reason; _fieldData[FieldKeys.ADJ_ADD_INCOME_1] = income;
+                    break;
+                case 2:
+                    _fieldData[FieldKeys.ADJ_ADD_NAME_2] = name; _fieldData[FieldKeys.ADJ_ADD_ID_CARD_2] = idCard;
+                    _fieldData[FieldKeys.ADJ_ADD_GENDER_2] = gender; _fieldData[FieldKeys.ADJ_ADD_RELATION_2] = relation;
+                    _fieldData[FieldKeys.ADJ_ADD_HEALTH_2] = health; _fieldData[FieldKeys.ADJ_ADD_WORKPLACE_2] = workplace;
+                    _fieldData[FieldKeys.ADJ_ADD_REASON_2] = reason; _fieldData[FieldKeys.ADJ_ADD_INCOME_2] = income;
+                    break;
+                case 3:
+                    _fieldData[FieldKeys.ADJ_ADD_NAME_3] = name; _fieldData[FieldKeys.ADJ_ADD_ID_CARD_3] = idCard;
+                    _fieldData[FieldKeys.ADJ_ADD_GENDER_3] = gender; _fieldData[FieldKeys.ADJ_ADD_RELATION_3] = relation;
+                    _fieldData[FieldKeys.ADJ_ADD_HEALTH_3] = health; _fieldData[FieldKeys.ADJ_ADD_WORKPLACE_3] = workplace;
+                    _fieldData[FieldKeys.ADJ_ADD_REASON_3] = reason; _fieldData[FieldKeys.ADJ_ADD_INCOME_3] = income;
+                    break;
+            }
+            return;
+        }
+
+        switch (slot)
+        {
+            case 1:
+                _fieldData[FieldKeys.ADJ_REMOVE_NAME_1] = name; _fieldData[FieldKeys.ADJ_REMOVE_ID_CARD_1] = idCard;
+                _fieldData[FieldKeys.ADJ_REMOVE_GENDER_1] = gender; _fieldData[FieldKeys.ADJ_REMOVE_RELATION_1] = relation;
+                _fieldData[FieldKeys.ADJ_REMOVE_HEALTH_1] = health; _fieldData[FieldKeys.ADJ_REMOVE_WORKPLACE_1] = workplace;
+                _fieldData[FieldKeys.ADJ_REMOVE_REASON_1] = reason; _fieldData[FieldKeys.ADJ_REMOVE_INCOME_1] = income;
+                break;
+            case 2:
+                _fieldData[FieldKeys.ADJ_REMOVE_NAME_2] = name; _fieldData[FieldKeys.ADJ_REMOVE_ID_CARD_2] = idCard;
+                _fieldData[FieldKeys.ADJ_REMOVE_GENDER_2] = gender; _fieldData[FieldKeys.ADJ_REMOVE_RELATION_2] = relation;
+                _fieldData[FieldKeys.ADJ_REMOVE_HEALTH_2] = health; _fieldData[FieldKeys.ADJ_REMOVE_WORKPLACE_2] = workplace;
+                _fieldData[FieldKeys.ADJ_REMOVE_REASON_2] = reason; _fieldData[FieldKeys.ADJ_REMOVE_INCOME_2] = income;
+                break;
+            case 3:
+                _fieldData[FieldKeys.ADJ_REMOVE_NAME_3] = name; _fieldData[FieldKeys.ADJ_REMOVE_ID_CARD_3] = idCard;
+                _fieldData[FieldKeys.ADJ_REMOVE_GENDER_3] = gender; _fieldData[FieldKeys.ADJ_REMOVE_RELATION_3] = relation;
+                _fieldData[FieldKeys.ADJ_REMOVE_HEALTH_3] = health; _fieldData[FieldKeys.ADJ_REMOVE_WORKPLACE_3] = workplace;
+                _fieldData[FieldKeys.ADJ_REMOVE_REASON_3] = reason; _fieldData[FieldKeys.ADJ_REMOVE_INCOME_3] = income;
+                break;
+        }
+    }
+
+    /// <summary>增减员槽位短原因（格子仅 6 字）：优先逐人登记原因名，死亡类流程按变更类型兜底，其余留空。</summary>
+    private static string ResolveAdjustShortReason(MemberAdjustEntry entry)
+    {
+        var reason = entry.ReasonName?.Trim() ?? "";
+        if (reason.Length == 0)
+        {
+            reason = entry.ChangeType switch
+            {
+                DictionaryConstants.ChangeType.HOUSEHOLD_DEATH => "原户主死亡",
+                DictionaryConstants.ChangeType.MEMBER_DEATH => "人员死亡",
+                _ => ""
+            };
+        }
+        return reason.Length > 6 ? reason[..6] : reason;
+    }
+
+    /// <summary>性别展示值：身份证号推导优先，无有效证件号时回退登记值。</summary>
+    private static string ResolveGender(string? idCard, string? fallback)
+    {
+        var gender = AddressResolver.ExtractGenderFromIdCard(idCard);
+        return gender == "-" ? (fallback ?? "") : gender;
     }
     private async Task<string> GetCivilAssistantNameAsync()
     {
@@ -1781,6 +2040,69 @@ if (membersResult.HasValue)
             return "";
         }
     }
+
+    /// <summary>
+    /// 户籍区域三段（县/镇/村）：公示“所在社区”、土地证明“所在区/镇/村”必须取户籍侧。
+    /// 优先用 Hukou*Id 经 IRegionService 取名；缺失时从 HukouAddress 文本兜底；绝不回退现住 Community。
+    /// 与桌面端 ArchiveProductionViewModel.ResolveHukouRegionPartsAsync 同口径（共享源唯一实现）。
+    /// </summary>
+    private async Task<(string District, string Town, string Village)> ResolveHukouRegionPartsAsync(
+        ApplicationEntity app)
+    {
+        var district = string.Empty;
+        var town = string.Empty;
+        var village = string.Empty;
+
+        try
+        {
+            var regionService = _serviceProvider.GetRequiredService<IRegionService>();
+
+            if (app.HukouCountyId is > 0)
+            {
+                var r = await regionService.GetCountyByIdAsync(app.HukouCountyId.Value);
+                if (r.HasValue) district = r.Value.CountyName;
+                else if (r.IsFailure) _logger.Warn($"户籍区域-县名查询失败（ApplicationId={app.Id}, CountyId={app.HukouCountyId}, {r.Message}）");
+            }
+            if (app.HukouTownId is > 0)
+            {
+                var r = await regionService.GetTownByIdAsync(app.HukouTownId.Value);
+                if (r.HasValue) town = r.Value.TownName;
+                else if (r.IsFailure) _logger.Warn($"户籍区域-镇名查询失败（ApplicationId={app.Id}, TownId={app.HukouTownId}, {r.Message}）");
+            }
+            if (app.HukouVillageId is > 0)
+            {
+                var r = await regionService.GetVillageByIdAsync(app.HukouVillageId.Value);
+                if (r.HasValue) village = r.Value.VillageName;
+                else if (r.IsFailure) _logger.Warn($"户籍区域-村名查询失败（ApplicationId={app.Id}, VillageId={app.HukouVillageId}, {r.Message}）");
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn($"户籍区域名解析异常（ApplicationId={app.Id}）: {ex.Message}");
+        }
+
+        // ID 缺失/查询失败时，用 HukouAddress 文本补齐缺的那一段；三段都拿不到才返回空。
+        var address = app.HukouAddress?.Trim() ?? string.Empty;
+        if (address.Length > 0)
+        {
+            if (string.IsNullOrWhiteSpace(district))
+                district = MatchOrEmpty(address, @"([\u4e00-\u9fa5]{2,10}(?:县|区|旗))");
+            if (string.IsNullOrWhiteSpace(town))
+                town = MatchOrEmpty(address, @"([\u4e00-\u9fa5]{2,10}(?:镇|乡|街道))");
+            if (string.IsNullOrWhiteSpace(village))
+                village = MatchOrEmpty(address,
+                    @"([\u4e00-\u9fa5]{2,15}(?:村民委员会|村委会|社区居委会|社区))");
+        }
+
+        return (district, town, village);
+    }
+
+    private static string MatchOrEmpty(string input, string pattern)
+    {
+        var match = Regex.Match(input, pattern);
+        return match.Success ? match.Groups[1].Value : string.Empty;
+    }
+
     private async Task<string> BuildReviewChangeDetailAsync(ApplicationEntity app, ReviewChangeRecord review, CancellationToken ct = default)
     {
         var reason = string.IsNullOrWhiteSpace(review.ChangeReason) ? "定期复核" : review.ChangeReason;
@@ -2509,7 +2831,9 @@ if (membersResult.HasValue)
         }
         var businessDate = ArchiveAnchorHelper.ResolveBusinessAnchorDate(
             applicationDate, surveyDate, (appCycle.Year, appCycle.Month), surveyCycle);
-        var tl = _timelineService.GetTimelineForApplicationDate(businessDate, TimelineType.BusinessProcess);
+        // 停旧建新复核归档（original_application_id > 0）按所在 B 线周期当月工单算（不改按会议日顺延）；
+        // 普通申请仍走 GetTimelineForApplicationDate，与表单批次顺延校验同源。
+        var tl = _timelineService.GetArchiveTimeline(businessDate, app.OriginalApplicationId > 0);
         return (businessDate, tl);
     }
 

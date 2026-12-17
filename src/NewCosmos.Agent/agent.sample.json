@@ -6,6 +6,14 @@
   "jobPollSeconds": 3,
   "printJobsDirectory": "%TEMP%\\NewCosmos\\PrintJobs",
   "previewKeepCount": 10,
+  "photoCorner": {
+    "corner": "TopRight",
+    "widthMm": 28,
+    "heightMm": 30,
+    "marginXMm": 8,
+    "marginYMm": 35,
+    "fitMode": "cover"
+  },
   "machineName": "",
   "autoUpdate": true,
   "updateManifestUrl": "",

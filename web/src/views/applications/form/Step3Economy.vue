@@ -65,6 +65,7 @@ let previewController: AbortController | null = null
 function buildIncomePreviewRequest() {
   return {
     id: props.form.id || null,
+    alimonyFamilySize: props.form.alimonyFamilySize,
     basic: props.form.basic,
     members: props.form.members,
     supporters: props.form.supporters,

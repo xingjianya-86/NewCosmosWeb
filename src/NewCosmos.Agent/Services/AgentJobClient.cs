@@ -94,6 +94,23 @@ public sealed partial class HttpAgentClient
         await EnsureSuccessAsync(response, ct).ConfigureAwait(false);
     }
 
+    public async Task HeartbeatAsync(
+        string serverBaseUrl,
+        string deviceKey,
+        long jobId,
+        CancellationToken ct = default)
+    {
+        EnsureDeviceKey(deviceKey);
+
+        using var message = new HttpRequestMessage(
+            HttpMethod.Post,
+            CombineUrl(serverBaseUrl, $"{JobsPath}/{jobId}/heartbeat"));
+        message.Headers.Add("X-NC-Device-Key", deviceKey);
+
+        using var response = await _http.SendAsync(message, ct).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, ct).ConfigureAwait(false);
+    }
+
     public async Task FailAsync(
         string serverBaseUrl,
         string deviceKey,

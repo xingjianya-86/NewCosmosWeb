@@ -456,7 +456,6 @@ onMounted(() => {
     <NcPageHeader
       title="大学生管理"
       description="18-23周岁家庭成员的大学生档案关联与毕业管理"
-      kicker="低收入人口救助帮扶 · 大学生管理"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="router.push('/social-assistance')">
@@ -1144,13 +1143,13 @@ onMounted(() => {
 }
 
 .chip--info {
-  border-color: rgba(46, 71, 56, 0.25);
+  border-color: rgba(16, 185, 129, 0.25);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine-dark);
 }
 
 .chip--studying {
-  border-color: rgba(46, 71, 56, 0.35);
+  border-color: rgba(16, 185, 129, 0.35);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine-dark);
 }
@@ -1162,7 +1161,7 @@ onMounted(() => {
 }
 
 .chip--noteligible {
-  border-color: rgba(171, 50, 39, 0.35);
+  border-color: rgba(37, 99, 235, 0.35);
   background-color: var(--nc-seal-soft);
   color: var(--nc-seal-dark);
 }

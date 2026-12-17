@@ -1,5 +1,6 @@
 using System.Drawing;
 using NewCosmos.Constants;
+using NewCosmos.Models.Options;
 
 namespace NewCosmos.Agent.Services;
 
@@ -13,24 +14,30 @@ namespace NewCosmos.Agent.Services;
 internal static class PhotoLayoutMapping
 {
     private const float PointsToHundredthsInch = 100f / 72f;
+    private const float HundredthsInchPerMm = 100f / 25.4f;
 
     /// <summary>
     /// 规范化版式：未知/空值按类别回落（身份证 → 证件原寸，其余 → 整页），
     /// 返回值使用 <see cref="PhotoLayoutConstants"/> 中的标准大写代码。
+    /// 特殊位置只允许本人照片/证件照；其他类别即使队列里误传也回退默认，避免错位出图。
     /// </summary>
     public static string ResolveLayout(string? layout, string? category)
     {
-        var value = layout?.Trim();
-        if (!string.IsNullOrEmpty(value))
+        var normalizedCategory = category?.Trim();
+        if (PhotoLayoutConstants.TryNormalizeLayout(layout, out var normalized)
+            && !string.IsNullOrEmpty(normalized))
         {
-            foreach (var item in PhotoLayoutConstants.All)
+            if (PhotoLayoutConstants.IsCorner(normalized)
+                && !string.Equals(normalizedCategory, PhotoCategoryConstants.PERSON_PHOTO,
+                    StringComparison.OrdinalIgnoreCase))
             {
-                if (string.Equals(item.Code, value, StringComparison.OrdinalIgnoreCase))
-                    return item.Code;
+                return PhotoLayoutConstants.DefaultForCategory(normalizedCategory?.ToUpperInvariant());
             }
+
+            return normalized;
         }
 
-        return PhotoLayoutConstants.DefaultForCategory(category?.Trim().ToUpperInvariant());
+        return PhotoLayoutConstants.DefaultForCategory(normalizedCategory?.ToUpperInvariant());
     }
 
     /// <summary>
@@ -56,6 +63,26 @@ internal static class PhotoLayoutMapping
                 printableArea.Height / 2f),
             _ => printableArea
         };
+    }
+
+    /// <summary>
+    /// 计算「特殊位置」照片框（纸张坐标，1/100 英寸）：按配置角标、毫米尺寸与距边距离，
+    /// 相对纸张边缘定位（右/下角由纸张尺寸反推）。调用方需先把 Graphics 原点换算到纸张边缘。
+    /// </summary>
+    public static RectangleF GetCornerBox(PhotoCornerOptions options, RectangleF paperBounds)
+    {
+        if (options == null || paperBounds.Width <= 0 || paperBounds.Height <= 0)
+            return RectangleF.Empty;
+
+        var pageWidthMm = paperBounds.Width / HundredthsInchPerMm;
+        var pageHeightMm = paperBounds.Height / HundredthsInchPerMm;
+        var (leftMm, topMm) = options.GetOffsetMm(pageWidthMm, pageHeightMm);
+
+        return new RectangleF(
+            paperBounds.X + leftMm * HundredthsInchPerMm,
+            paperBounds.Y + topMm * HundredthsInchPerMm,
+            options.WidthMm * HundredthsInchPerMm,
+            options.HeightMm * HundredthsInchPerMm);
     }
 
     /// <summary>版式显示名（日志/提示用，避免在各处重复 switch）。</summary>

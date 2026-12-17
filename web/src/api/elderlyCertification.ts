@@ -132,15 +132,15 @@ export function getEvidenceContentUrl(evidenceId: number | string): string {
 
 /* ── 2.3 批量导入（Excel + ZIP） ───────────────────────────────── */
 
-/** multipart：excel + zip + campaignId；不手动设置 Content-Type。 */
+/** multipart：excel + zip（可多选）+ campaignId；不手动设置 Content-Type。 */
 export function previewCertificationImport(
   campaignId: number | string,
   excel: File,
-  zip: File,
+  zips: File[] | File,
 ): Promise<CertificationImportPreview> {
   const form = new FormData()
   form.append('excel', excel)
-  form.append('zip', zip)
+  for (const zip of Array.isArray(zips) ? zips : [zips]) form.append('zip', zip)
   form.append('campaignId', String(campaignId))
   return apiHttp
     .post<CertificationImportPreview>('/elderly/certifications/import/preview', form, {
@@ -163,6 +163,28 @@ export function applyCertificationImport(
       '/elderly/certifications/import/apply',
       request,
       { timeout: 600_000 },
+    )
+    .then((response) => response.data)
+}
+
+/* ── 认证报告单（每人 PDF / 全量 ZIP） ─────────────────────────── */
+
+export function downloadCertificationPersonReport(taskId: number | string): Promise<Blob> {
+  return apiHttp
+    .get<Blob>(
+      `/elderly/certifications/tasks/${encodeURIComponent(String(taskId))}/report.pdf`,
+      { responseType: 'blob', timeout: 300_000 },
+    )
+    .then((response) => response.data)
+}
+
+export function downloadCertificationPersonReportsZip(
+  campaignId: number | string,
+): Promise<Blob> {
+  return apiHttp
+    .get<Blob>(
+      `/elderly/certifications/campaigns/${encodeURIComponent(String(campaignId))}/reports/PERSON.zip`,
+      { responseType: 'blob', timeout: 600_000 },
     )
     .then((response) => response.data)
 }

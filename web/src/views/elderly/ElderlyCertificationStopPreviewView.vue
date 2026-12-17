@@ -353,7 +353,6 @@ onMounted(async () => {
     <NcPageHeader
       title="年度认证停发预览"
       description="只读筛选建议停发人员 · 标记暂缓/排除 · 逐人停发仍走现有停发办理页"
-      kicker="高龄津贴 · 年度认证"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="goBack">返回认证名单</el-button>

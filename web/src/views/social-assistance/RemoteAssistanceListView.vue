@@ -209,7 +209,6 @@ onMounted(() => {
   <div class="nc-page remote-assistance-page">
     <NcPageHeader
       title="异地协助"
-      kicker="Remote Assistance"
       description="入户调查与邻里走访，本地留存，不纳入月报统计。"
     >
       <template #actions>

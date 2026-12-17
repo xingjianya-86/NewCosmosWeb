@@ -1,3 +1,4 @@
+using System.Text.Json;
 using NewCosmos.Constants;
 using NewCosmos.Helpers;
 using NewCosmos.Models.Enums;
@@ -166,7 +167,7 @@ public abstract class ReprintProviderBase(
         object?[] parameters;
         if (!string.IsNullOrWhiteSpace(fixedTemplateName))
         {
-            sql = @"SELECT id, name, doc_type, file_type, sort_order, categories
+            sql = @"SELECT id, name, doc_type, file_type, sort_order, categories, config_json
                     FROM nc_biz_templates
                     WHERE name = $1
                     ORDER BY sort_order ASC, name ASC";
@@ -174,7 +175,7 @@ public abstract class ReprintProviderBase(
         }
         else if (scope is { Length: > 0 })
         {
-            sql = @"SELECT id, name, doc_type, file_type, sort_order, categories
+            sql = @"SELECT id, name, doc_type, file_type, sort_order, categories, config_json
                     FROM nc_biz_templates
                     WHERE categories && string_to_array($1, ',')
                     ORDER BY sort_order ASC, name ASC";
@@ -182,7 +183,7 @@ public abstract class ReprintProviderBase(
         }
         else
         {
-            sql = @"SELECT id, name, doc_type, file_type, sort_order, categories
+            sql = @"SELECT id, name, doc_type, file_type, sort_order, categories, config_json
                     FROM nc_biz_templates
                     ORDER BY sort_order ASC, name ASC";
             parameters = [];
@@ -215,6 +216,7 @@ public abstract class ReprintProviderBase(
                     row.DocType ?? string.Empty,
                     NormalizeFileType(row.FileType),
                     categories,
+                    ResolveConfiguredCopies(row.ConfigJson, classification),
                     applicable,
                     applicable);
             })
@@ -234,7 +236,8 @@ public abstract class ReprintProviderBase(
     /// 这里不再二次判断分类/事实，避免两端口径漂移。
     /// </summary>
     protected Result<List<ReprintTemplateOption>> ToApplicableTemplateOptions(
-        IEnumerable<NewCosmos.Server.Services.PrintTemplateMetaRow> rows)
+        IEnumerable<NewCosmos.Server.Services.PrintTemplateMetaRow> rows,
+        string? classification)
     {
         var options = rows
             .Select(row => new ReprintTemplateOption(
@@ -243,6 +246,7 @@ public abstract class ReprintProviderBase(
                 row.DocType ?? string.Empty,
                 NormalizeFileType(row.FileType),
                 row.Categories ?? [],
+                ResolveConfiguredCopies(row.ConfigJson, classification),
                 IsApplicable: true,
                 IsDefaultSelected: true))
             .ToList();
@@ -253,6 +257,10 @@ public abstract class ReprintProviderBase(
     /// <summary>关键词转 SQL LIKE 模式；空关键词返回 null。</summary>
     protected static string? ToLikePattern(string? keyword)
         => string.IsNullOrWhiteSpace(keyword) ? null : $"%{keyword.Trim()}%";
+
+    /// <summary>模板默认份数（config_json 的 copiesByClassification → copies → 1），口径统一在 TemplateConfigProbe。</summary>
+    private static int ResolveConfiguredCopies(string? configJson, string? classification)
+        => NewCosmos.Helpers.TemplateConfigProbe.ResolveCopies(configJson, classification);
 
     protected static string NormalizeFileType(string? fileType)
     {
@@ -275,5 +283,6 @@ public abstract class ReprintProviderBase(
         public string? FileType { get; set; }
         public int SortOrder { get; set; }
         public string[]? Categories { get; set; }
+        public string? ConfigJson { get; set; }
     }
 }

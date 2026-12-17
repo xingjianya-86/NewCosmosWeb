@@ -270,4 +270,26 @@ public sealed record MonthlyMeetingAttendanceResponse(
     string CreatedBy,
     DateTime CreatedAt);
 
+/// <summary>救助月报表单打印/预览/保存任务请求（PC Agent 批量模板任务）。</summary>
+public sealed record MonthlyReportPrintJobRequest(
+    string? Mode,
+    int? Year,
+    int? Month,
+    string? Town,
+    IReadOnlyList<string>? FormKeys,
+    int? Copies,
+    bool? IsDuplex);
+
+/// <summary>无数据被跳过的表单。</summary>
+public sealed record MonthlyReportSkippedFormDto(string FormKey, string Reason);
+
+/// <summary>月报表单任务创建结果。</summary>
+public sealed record MonthlyReportPrintJobResponse(
+    long Id,
+    string JobNo,
+    string Status,
+    string JobKind,
+    int PartCount,
+    IReadOnlyList<MonthlyReportSkippedFormDto> SkippedForms);
+
 #endregion

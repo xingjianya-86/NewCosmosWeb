@@ -123,7 +123,6 @@ onMounted(() => {
     <NcPageHeader
       title="高龄津贴复核"
       description="身份 + 年龄重评 · 停旧增新 · 停止/新增/调整三表。当前仅提供复核记录只读查询。"
-      kicker="普惠高龄 · 类别复核"
     >
       <template #actions>
         <el-button :icon="Refresh" :loading="loading" @click="load()">刷新</el-button>

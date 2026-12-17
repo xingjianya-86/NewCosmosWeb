@@ -1419,6 +1419,8 @@ WHERE categories IS NOT NULL
             }
 
             var seenPlaceholders = new HashSet<string>(StringComparer.Ordinal);
+            // 同一未知基础键（HEAD_XXX_1..N）只报一次，避免 10 行表刷出 10 条同类警告。
+            var reportedUnknownKeys = new HashSet<string>(StringComparer.Ordinal);
             var index = 0;
             foreach (var field in fields.EnumerateArray())
             {
@@ -1436,9 +1438,15 @@ WHERE categories IS NOT NULL
                 {
                     warnings.Add($"fields 第 {index} 项缺少 fieldKey");
                 }
-                else if (!FieldKeyWhitelist.Value.Contains(fieldKey))
+                else if (!TemplateRowFieldKeys.IsKnownFieldKey(fieldKey, FieldKeyWhitelist.Value))
                 {
-                    warnings.Add($"字段 {fieldKey} 不在 FieldKeys 白名单");
+                    var label = TemplateRowFieldKeys.TryGetIndexedBase(fieldKey, out var baseKey)
+                        ? baseKey
+                        : fieldKey;
+                    if (reportedUnknownKeys.Add(label))
+                    {
+                        warnings.Add($"字段 {label} 不在 FieldKeys / TemplateRowFieldKeys 白名单");
+                    }
                 }
 
                 if (string.IsNullOrWhiteSpace(placeholder))

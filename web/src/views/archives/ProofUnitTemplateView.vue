@@ -255,7 +255,6 @@ onMounted(() => {
     <NcPageHeader
       title="单位模板维护"
       description="管理证明材料模板与格式配置"
-      kicker="救助档案 · 证明模板"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="goBack">返回档案查询</el-button>

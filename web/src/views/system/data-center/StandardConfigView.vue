@@ -350,7 +350,6 @@ onMounted(() => {
     <NcPageHeader
       title="标准配置管理"
       description="管理低保、特困、补贴等政策标准配置"
-      kicker="系统 · 数据中心"
     >
       <template #actions>
         <el-button :icon="Refresh" :loading="syncing" @click="handleSyncSchema">
@@ -684,8 +683,8 @@ onMounted(() => {
   gap: 4px;
   padding: 14px 16px;
   border: 1px solid var(--nc-line);
-  border-radius: var(--nc-radius-sm);
-  background: linear-gradient(160deg, var(--nc-paper-2), var(--nc-paper-3));
+  border-radius: var(--nc-radius-md);
+  background: var(--nc-paper-2);
   box-shadow: var(--nc-shadow-xs);
 }
 

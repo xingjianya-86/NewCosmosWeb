@@ -201,7 +201,7 @@ function locationText(item: AssetTaskListItem): string {
 
 .head-badge {
   padding: 0 4px;
-  border: 1px solid rgba(171, 50, 39, 0.42);
+  border: 1px solid rgba(37, 99, 235, 0.42);
   border-radius: var(--nc-radius-xs);
   background-color: var(--nc-seal-wash);
   color: var(--nc-seal-dark);

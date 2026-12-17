@@ -12,6 +12,7 @@ import {
   type PrintJobMode,
 } from '@/api/archivePrint'
 import type { PrinterBinding } from '@/types/api'
+import { waitForPrintPreview } from '@/composables/usePrintPreview'
 
 const props = withDefaults(
   defineProps<{
@@ -53,7 +54,7 @@ const printersError = ref('')
 const templateId = ref<number | null>(null)
 const printerId = ref<number | null>(null)
 const copies = ref(1)
-const isDuplex = ref(false)
+const isDuplex = ref(true)
 const submittingMode = ref<PrintJobMode | ''>('')
 const lastJob = ref<CreatedPrintJob | null>(null)
 const lastError = ref('')
@@ -189,7 +190,15 @@ async function submit(mode: PrintJobMode): Promise<void> {
     })
     lastJob.value = job
     emit('printed', job)
-    ElMessage.success('已推送本机 Agent')
+    if (mode === 'preview') {
+      ElMessage.success('已提交预览任务，完成后将弹出预览')
+      void waitForPrintPreview(job.id, {
+        title: `${props.personName || '追缴'} · 打印预览`,
+        jobNo: job.jobNo,
+      })
+    } else {
+      ElMessage.success('已推送本机 Agent')
+    }
   } catch (error) {
     lastJob.value = null
     lastError.value = getErrorMessage(
@@ -349,7 +358,7 @@ function statusLabel(status: string): string {
 
       <p v-if="selectedPrinter" class="print-summary">
         打印将推送到 <strong>{{ selectedPrinter.deviceName }}</strong> 的
-        <strong>{{ selectedPrinter.printerName }}</strong>；预览与保存由本机 Agent 打开/落盘。
+        <strong>{{ selectedPrinter.printerName }}</strong>；预览将回传到当前浏览器，保存由本机 Agent 落盘。
       </p>
 
       <el-alert
@@ -363,7 +372,9 @@ function statusLabel(status: string): string {
 
       <div v-if="lastJob" class="print-result print-result--success">
         <div class="print-result__head">
-          <el-tag type="success" effect="dark">已推送本机 Agent</el-tag>
+          <el-tag type="success" effect="dark">
+            {{ lastJob.mode === 'preview' ? '已提交预览任务' : '已推送本机 Agent' }}
+          </el-tag>
           <span class="mono">{{ lastJob.jobNo || `#${lastJob.id}` }}</span>
           <el-button
             class="print-result__refresh"
@@ -471,7 +482,7 @@ function statusLabel(status: string): string {
 }
 
 .form-hint.is-error {
-  color: var(--nc-seal);
+  color: var(--nc-danger);
 }
 
 .print-options {
@@ -512,11 +523,11 @@ function statusLabel(status: string): string {
 }
 
 .print-result--error {
-  border-color: rgba(171, 50, 39, 0.35);
+  border-color: rgba(220, 38, 38, 0.35);
 }
 
 .print-result--success {
-  border-color: rgba(46, 71, 56, 0.3);
+  border-color: rgba(16, 185, 129, 0.3);
   background: var(--nc-pine-soft);
 }
 

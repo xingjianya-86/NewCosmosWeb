@@ -55,6 +55,7 @@ export interface ElderlyApplicationDetail {
   isCategoryManual: boolean
   identityFlag: string
   identitySource: string
+  identityEffectiveMonth: string
   issueAmount: number
   issueStartMonth: string
   bankName: string
@@ -175,6 +176,7 @@ export interface ElderlyEvaluateResult {
   issueAmount: number
   identityFlag: string
   identitySource: string
+  identityEffectiveMonth: string
   payback: {
     startMonth: string
     endMonth: string
@@ -221,6 +223,7 @@ export interface ElderlyApplicationEntity {
   categoryName: string
   identityFlag: string
   identitySource: string
+  identityEffectiveMonth: string
   isCategoryManual: boolean
   paybackStartMonth: string
   paybackEndMonth: string
@@ -301,6 +304,8 @@ export interface ElderlyApplicationFormRequest {
   isCategoryManual: boolean
   paybackStartMonth: string
   paybackEndMonth: string
+  /** 身份生效月（yyyy-MM，特殊情况人工指定；留空用服务端评估值） */
+  identityEffectiveMonth: string
   paybackReason: string
   isSpecialCase: boolean
   specialReason: string

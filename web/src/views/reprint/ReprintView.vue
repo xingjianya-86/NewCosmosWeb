@@ -18,6 +18,7 @@ import {
 } from '@/api/archivePrint'
 import { ApiError, getErrorMessage } from '@/api/http'
 import { listPrinters } from '@/api/printers'
+import { openPrintPreview } from '@/composables/usePrintPreview'
 import {
   createReprintBatch,
   createReprintJob,
@@ -56,9 +57,11 @@ type TabKey = 'person' | 'batch'
 type BatchMode = 'archive' | 'template'
 
 interface SubmissionJob {
+  id?: number
   jobNo: string
   status: string
   templateName: string
+  errorMessage: string
 }
 
 interface Submission {
@@ -67,6 +70,7 @@ interface Submission {
   templateNames: string[]
   submittedAt: Date
   note: string
+  previewRequested?: boolean
 }
 
 interface BatchSubmissionSnapshot {
@@ -77,6 +81,7 @@ interface BatchSubmissionSnapshot {
   templateIds: number[]
   copies: number
   isDuplex: boolean
+  templateOptions?: { templateId: number; isDuplex: boolean }[]
   printerBindingId?: number
   printerName?: string
 }
@@ -283,10 +288,29 @@ const templates = ref<ReprintTemplate[]>([])
 const templatesLoading = ref(false)
 const templatesError = ref('')
 const selectedTemplateIds = ref<number[]>([])
+/** 逐模板双面开关（模板 id → 是否双面）。 */
+const templateDuplex = ref<Record<number, boolean>>({})
+
+function setAllTemplateDuplex(value: boolean): void {
+  const next: Record<number, boolean> = { ...templateDuplex.value }
+  for (const template of templates.value) next[template.id] = value
+  templateDuplex.value = next
+}
+
+const allTemplatesDuplex = computed({
+  get: () =>
+    templates.value.length === 0 ||
+    templates.value.every((template) => templateDuplex.value[template.id] ?? true),
+  set: (value: boolean) => setAllTemplateDuplex(value),
+})
 
 const selectedTemplates = computed(() =>
   templates.value.filter((template) => selectedTemplateIds.value.includes(template.id)),
 )
+
+function templateFinalCopies(template: ReprintTemplate): number {
+  return Math.min(99, Math.max(1, (template.copies || 1) * Math.max(1, copies.value || 1)))
+}
 const applicableTemplates = computed(() => templates.value.filter((template) => template.isApplicable))
 const allTemplatesSelected = computed(
   () =>
@@ -300,6 +324,16 @@ function selectAllTemplates(): void {
 
 function clearTemplates(): void {
   selectedTemplateIds.value = []
+}
+
+function toggleReprintTemplate(templateId: number, checked: boolean): void {
+  if (checked) {
+    if (!selectedTemplateIds.value.includes(templateId)) {
+      selectedTemplateIds.value = [...selectedTemplateIds.value, templateId]
+    }
+  } else {
+    selectedTemplateIds.value = selectedTemplateIds.value.filter((id) => id !== templateId)
+  }
 }
 
 const history = ref<ReprintHistoryItem[]>([])
@@ -323,6 +357,7 @@ function stopJobPolling(): void {
 function clearTemplatesAndHistory(): void {
   templates.value = []
   selectedTemplateIds.value = []
+  templateDuplex.value = {}
   templatesError.value = ''
   history.value = []
   historyError.value = ''
@@ -479,10 +514,14 @@ async function loadRecordTemplates(record: ReprintRecord, domain: string): Promi
   templatesError.value = ''
   templates.value = []
   selectedTemplateIds.value = []
+  templateDuplex.value = {}
   try {
     const list = await listReprintTemplates(domain, record.id)
     if (ticket !== templateTicket) return
     templates.value = list
+    const nextDuplex: Record<number, boolean> = {}
+    for (const template of list) nextDuplex[template.id] = templateDuplex.value[template.id] ?? true
+    templateDuplex.value = nextDuplex
     selectedTemplateIds.value = list
       .filter((template) => template.isSelected && template.isApplicable)
       .map((template) => template.id)
@@ -531,7 +570,6 @@ function refreshSelectedPerson(): void {
 /* ───────────────────────── 打印设置 / 任务提交 ───────────────────────── */
 
 const copies = ref(1)
-const isDuplex = ref(false)
 const submittingMode = ref<ReprintJobMode | ''>('')
 const originalLoading = ref(false)
 const submission = ref<Submission | null>(null)
@@ -549,16 +587,42 @@ const submissionStatus = computed(() => {
   return 'Pending'
 })
 
+const submissionProgress = computed(() => {
+  const jobs = submission.value?.jobs ?? []
+  return {
+    total: jobs.length,
+    completed: jobs.filter((job) => isCompletedStatus(job.status)).length,
+    failed: jobs.filter((job) => isFailedStatus(job.status)).length,
+  }
+})
+
 const submissionStatusLabel = computed(() => {
   const status = submissionStatus.value
-  if (status === 'PartialFailed') return '部分失败'
+  if (status === 'PartialFailed') {
+    const { total, completed, failed } = submissionProgress.value
+    // 只有一个任务且失败时就是「失败」，不是「部分失败」。
+    if (completed === 0) return total <= 1 ? '失败' : `失败（${failed}/${total} 项未成功）`
+    return `部分失败（成功 ${completed} / 失败 ${failed}）`
+  }
   return jobStatusLabel(status)
 })
 
 const submissionStatusTone = computed<'online' | 'offline' | 'idle' | 'default'>(() => {
   const status = submissionStatus.value
-  if (status === 'PartialFailed') return 'idle'
+  if (status === 'PartialFailed') {
+    // 全部任务都失败按失败（红色）展示；有成功项才是部分失败（黄色）。
+    return submissionProgress.value.completed > 0 ? 'idle' : 'offline'
+  }
   return jobStatusTone(status)
+})
+
+/** 失败任务的真实原因（服务端 ErrorMessage，去重后逐条展示）；Agent 在线与否不能从失败状态推断。 */
+const submissionErrorMessages = computed(() => {
+  const jobs = submission.value?.jobs ?? []
+  const messages = jobs
+    .filter((job) => isFailedStatus(job.status) && (job.errorMessage ?? '').trim())
+    .map((job) => (job.errorMessage ?? '').trim())
+  return [...new Set(messages)]
 })
 
 let jobPollTimer: number | undefined
@@ -578,10 +642,19 @@ async function refreshSubmission(): Promise<void> {
   try {
     const page = await listPrintJobs({ pageIndex: 1, pageSize: 50 })
     if (submission.value !== current) return
-    const statusMap = new Map(page.items.map((item) => [item.jobNo, item.status]))
+    const jobMap = new Map(
+      page.items.map((item) => [
+        item.jobNo,
+        { id: item.id, status: item.status, errorMessage: item.errorMessage },
+      ]),
+    )
     const allTerminal = current.jobs.every((job) => {
-      const status = statusMap.get(job.jobNo)
-      if (status) job.status = status
+      const found = jobMap.get(job.jobNo)
+      if (found) {
+        job.id = found.id
+        job.status = found.status || job.status
+        job.errorMessage = found.errorMessage || job.errorMessage
+      }
       return isTerminalStatus(job.status)
     })
     if (allTerminal) {
@@ -590,6 +663,18 @@ async function refreshSubmission(): Promise<void> {
         const record = selectedRecord.value
         const domain = selectedBranchDomain.value
         if (record && domain) void loadRecordHistory(record, domain)
+      } else if (!current.previewRequested) {
+        const completed = current.jobs.find(
+          (job) => job.id && (job.status === 'Completed' || job.status === 'Succeeded'),
+        )
+        if (completed?.id) {
+          current.previewRequested = true
+          void openPrintPreview(completed.id, {
+            title: '历史补打预览',
+            jobNo: completed.jobNo,
+            fileName: `补打预览_${completed.jobNo}.pdf`,
+          })
+        }
       }
       return
     }
@@ -628,7 +713,11 @@ async function submitJob(mode: ReprintJobMode): Promise<void> {
       source: 'template',
       templateIds: [...selectedTemplateIds.value],
       copies: Math.max(1, copies.value),
-      isDuplex: isDuplex.value,
+      isDuplex: allTemplatesDuplex.value,
+      templateOptions: selectedTemplates.value.map((template) => ({
+        templateId: template.id,
+        isDuplex: templateDuplex.value[template.id] ?? true,
+      })),
       printerBindingId: printer?.id,
       printerName: printer?.printerName,
     })
@@ -638,8 +727,9 @@ async function submitJob(mode: ReprintJobMode): Promise<void> {
             jobNo: job.jobNo,
             status: job.status || created.status,
             templateName: job.templateName,
+            errorMessage: job.errorMessage || '',
           }))
-        : [{ jobNo: created.jobNo, status: created.status, templateName: '' }]
+        : [{ jobNo: created.jobNo, status: created.status, templateName: '', errorMessage: '' }]
 
     submission.value = {
       mode,
@@ -649,7 +739,11 @@ async function submitJob(mode: ReprintJobMode): Promise<void> {
       note: '',
     }
     startJobPolling()
-    ElMessage.success(`已提交${modeLabel(mode)}任务：${jobs.map((job) => job.jobNo).join('、')}`)
+    ElMessage.success(
+      mode === 'preview'
+        ? `已提交预览任务：${jobs.map((job) => job.jobNo).join('、')}，完成后将弹出预览`
+        : `已提交${modeLabel(mode)}任务：${jobs.map((job) => job.jobNo).join('、')}`,
+    )
   } catch (error) {
     ElMessage.error(handleError(error, `${modeLabel(mode)}任务提交失败`))
   } finally {
@@ -986,7 +1080,12 @@ async function startBatch(): Promise<void> {
       templateIds,
       mode: 'print',
       copies: 1,
-      isDuplex: isDuplex.value,
+      isDuplex: allTemplatesDuplex.value,
+      templateOptions: (templateIds.length > 0 ? templateIds : templates.value.map((template) => template.id))
+        .map((templateId) => ({
+          templateId,
+          isDuplex: templateDuplex.value[templateId] ?? true,
+        })),
       keyword: batchIsDynamic.value ? undefined : batchKeyword.value.trim() || undefined,
     })
     batchResult.value = created
@@ -1010,7 +1109,12 @@ async function startBatch(): Promise<void> {
       month: batchMonth.value,
       templateIds: [...templateIds],
       copies: 1,
-      isDuplex: isDuplex.value,
+      isDuplex: allTemplatesDuplex.value,
+      templateOptions: (templateIds.length > 0 ? templateIds : templates.value.map((template) => template.id))
+        .map((templateId) => ({
+          templateId,
+          isDuplex: templateDuplex.value[templateId] ?? true,
+        })),
       printerBindingId: printer.id,
       printerName: printer.printerName,
     }
@@ -1047,6 +1151,7 @@ async function retryBatchItem(item: ReprintBatchItem): Promise<void> {
       templateIds: snapshot.templateIds,
       copies: snapshot.copies,
       isDuplex: snapshot.isDuplex,
+      templateOptions: snapshot.templateOptions,
       printerBindingId: snapshot.printerBindingId,
       printerName: snapshot.printerName,
     })
@@ -1411,24 +1516,43 @@ onBeforeUnmount(() => {
 
               <el-empty v-else-if="templates.length === 0" :image-size="64" description="该记录暂无可用输出模板" />
 
-              <el-checkbox-group v-else v-model="selectedTemplateIds" class="template-list">
-                <el-checkbox
+              <div v-else class="template-list">
+                <div
                   v-for="template in templates"
                   :key="template.id"
-                  :value="template.id"
-                  :disabled="!template.isApplicable"
                   class="template-row"
+                  :class="{ 'is-selected': selectedTemplateIds.includes(template.id) }"
                 >
-                  <span class="template-content">
-                    <span class="template-name">{{ template.name }}</span>
-                    <span class="template-tags">
-                      <span v-if="template.fileType" class="record-chip">{{ template.fileType }}</span>
-                      <span v-if="template.docType" class="record-chip">{{ template.docType }}</span>
-                      <span v-if="!template.isApplicable" class="record-chip record-chip--muted">不适用</span>
+                  <el-checkbox
+                    :model-value="selectedTemplateIds.includes(template.id)"
+                    :disabled="!template.isApplicable"
+                    class="template-check"
+                    @update:model-value="(checked) => toggleReprintTemplate(template.id, Boolean(checked))"
+                  >
+                    <span class="template-content">
+                      <span class="template-name">{{ template.name }}</span>
+                      <span class="template-tags">
+                        <span v-if="template.fileType" class="record-chip">{{ template.fileType }}</span>
+                        <span v-if="template.docType" class="record-chip">{{ template.docType }}</span>
+                        <span v-if="!template.isApplicable" class="record-chip record-chip--muted">不适用</span>
+                      </span>
                     </span>
-                  </span>
-                </el-checkbox>
-              </el-checkbox-group>
+                  </el-checkbox>
+
+                  <div class="template-print-options">
+                    <span class="template-copies">
+                      默认 {{ template.copies || 1 }} 份 · 本次 {{ templateFinalCopies(template) }} 份
+                    </span>
+                    <span class="template-duplex-label">双面</span>
+                    <el-switch
+                      :model-value="templateDuplex[template.id] ?? true"
+                      size="small"
+                      :disabled="!template.isApplicable"
+                      @update:model-value="(value) => (templateDuplex[template.id] = Boolean(value))"
+                    />
+                  </div>
+                </div>
+              </div>
 
               <p class="tiny-note">
                 已选 {{ selectedTemplateIds.length }} / {{ templates.length }} 个模板
@@ -1461,8 +1585,11 @@ onBeforeUnmount(() => {
                 </label>
 
                 <label class="field field--inline">
-                  <span>双面打印</span>
-                  <el-switch v-model="isDuplex" />
+                  <span>全部双面</span>
+                  <el-switch
+                    :model-value="allTemplatesDuplex"
+                    @update:model-value="(value) => setAllTemplateDuplex(Boolean(value))"
+                  />
                 </label>
               </div>
 
@@ -1605,6 +1732,17 @@ onBeforeUnmount(() => {
                     :label="jobStatusLabel(job.status)"
                   />
                 </div>
+              </div>
+
+              <div v-if="submissionErrorMessages.length" class="status-errors">
+                <el-alert
+                  v-for="(message, index) in submissionErrorMessages"
+                  :key="index"
+                  type="error"
+                  :closable="false"
+                  show-icon
+                  :title="message"
+                />
               </div>
 
               <el-alert
@@ -1778,8 +1916,11 @@ onBeforeUnmount(() => {
             </label>
 
             <label class="field field--inline">
-              <span>双面打印</span>
-              <el-switch v-model="isDuplex" />
+              <span>全部双面</span>
+              <el-switch
+                :model-value="allTemplatesDuplex"
+                @update:model-value="(value) => setAllTemplateDuplex(Boolean(value))"
+              />
             </label>
 
             <el-button
@@ -2091,7 +2232,7 @@ onBeforeUnmount(() => {
 }
 
 .list-row.is-selected {
-  border-color: rgba(171, 50, 39, 0.42);
+  border-color: rgba(37, 99, 235, 0.42);
   background-color: var(--nc-seal-wash);
 }
 
@@ -2177,7 +2318,7 @@ onBeforeUnmount(() => {
 }
 
 .record-chip--status {
-  border-color: rgba(46, 71, 56, 0.24);
+  border-color: rgba(16, 185, 129, 0.24);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine-dark);
 }
@@ -2214,7 +2355,7 @@ onBeforeUnmount(() => {
   place-items: center;
   width: 38px;
   height: 38px;
-  border: 1px solid rgba(171, 50, 39, 0.3);
+  border: 1px solid rgba(37, 99, 235, 0.3);
   background-color: var(--nc-seal-wash);
   color: var(--nc-seal);
 }
@@ -2260,6 +2401,10 @@ onBeforeUnmount(() => {
 }
 
 .template-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   width: 100%;
   height: auto;
   min-height: 40px;
@@ -2272,9 +2417,33 @@ onBeforeUnmount(() => {
   border-color: var(--nc-line);
 }
 
+.template-row.is-selected {
+  border-color: var(--nc-seal-soft);
+  background-color: var(--nc-seal-soft);
+}
+
+.template-check {
+  flex: 1;
+  min-width: 0;
+}
+
 .template-row :deep(.el-checkbox__label) {
   min-width: 0;
   white-space: normal;
+}
+
+.template-print-options {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.template-copies,
+.template-duplex-label {
+  color: var(--nc-muted);
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .template-content {
@@ -2430,7 +2599,7 @@ onBeforeUnmount(() => {
 
 .mode-badge {
   padding: 2px 8px;
-  border: 1px solid rgba(171, 50, 39, 0.32);
+  border: 1px solid rgba(37, 99, 235, 0.32);
   background-color: var(--nc-seal-wash);
   color: var(--nc-seal-dark);
   font-size: var(--nc-text-xs);
@@ -2509,6 +2678,27 @@ onBeforeUnmount(() => {
 .status-job strong {
   font-family: var(--nc-font-mono);
   font-size: var(--nc-text-xs);
+}
+
+.status-errors {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.status-errors :deep(.el-alert) {
+  align-items: flex-start;
+  padding: 8px 10px;
+}
+
+.status-errors :deep(.el-alert__content) {
+  min-width: 0;
+}
+
+.status-errors :deep(.el-alert__title) {
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.55;
 }
 
 .agent-note {
@@ -2662,7 +2852,7 @@ onBeforeUnmount(() => {
 }
 
 .batch-error {
-  color: var(--nc-seal-dark);
+  color: var(--nc-danger-dark);
   font-size: var(--nc-text-xs);
   line-height: 1.5;
   word-break: break-word;

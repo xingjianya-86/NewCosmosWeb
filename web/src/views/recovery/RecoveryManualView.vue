@@ -494,7 +494,6 @@ onMounted(() => {
     <NcPageHeader
       :title="pageTitle"
       description="手动补录追缴人员信息及追缴周期明细"
-      kicker="后补追缴 · 手工录入"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="goBack">返回后补追缴</el-button>

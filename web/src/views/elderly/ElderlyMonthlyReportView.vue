@@ -12,6 +12,7 @@ import type {
 } from '@/types/elderly'
 import NcCard from '@/components/NcCard.vue'
 import NcPageHeader from '@/components/NcPageHeader.vue'
+import { waitForPrintPreview } from '@/composables/usePrintPreview'
 
 /* ───────────────────────── 基础状态 ───────────────────────── */
 
@@ -31,6 +32,7 @@ const loadError = ref('')
 
 const selectedKeys = ref<string[]>([])
 const copies = ref(1)
+const isDuplex = ref(true)
 
 const forms = computed(() => report.value?.forms ?? [])
 const hasSelection = computed(() => selectedKeys.value.length > 0)
@@ -104,14 +106,14 @@ const MODE_LABELS: Record<ElderlyReportJobMode, string> = {
 }
 
 const MODE_DESCRIPTIONS: Record<ElderlyReportJobMode, string> = {
-  preview: '已推送到 PC 端预览',
+  preview: '预览由本机 Agent 生成并回传到当前浏览器展示',
   print: '已推送到 PC 端打印',
   save: '保存到本机输出目录并打开',
   'open-folder': '已请求本机打开输出目录',
 }
 
 const MODE_SUCCESS_MESSAGES: Record<ElderlyReportJobMode, string> = {
-  preview: '已推送到 PC 端预览',
+  preview: '已提交预览任务，完成后将弹出预览',
   print: '已推送打印任务',
   save: '已保存到本机输出目录并打开',
   'open-folder': '已请求本机打开输出目录',
@@ -186,7 +188,7 @@ async function submitJob(
       formKeys: keys,
       mode,
       copies: mode === 'print' ? normalizedCopies() : undefined,
-      isDuplex: false,
+      isDuplex: mode === 'print' ? isDuplex.value : undefined,
     })
     lastJob.value = {
       job,
@@ -195,6 +197,12 @@ async function submitJob(
       submittedAt: new Date(),
     }
     ElMessage.success(MODE_SUCCESS_MESSAGES[mode])
+    if (mode === 'preview') {
+      void waitForPrintPreview(job.id, {
+        title: '高龄津贴月报表预览',
+        jobNo: job.jobNo,
+      })
+    }
   } catch (error) {
     ElMessage.error(getErrorMessage(error, MODE_ERROR_FALLBACKS[mode]))
   } finally {
@@ -232,7 +240,6 @@ function handleOpenFolder(): void {
     <NcPageHeader
       title="高龄津贴月报表"
       description="按月统计高龄津贴新增与停发数据"
-      kicker="普惠高龄 · 月报表"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="router.push('/elderly')">返回工作台</el-button>
@@ -358,6 +365,11 @@ function handleOpenFolder(): void {
             <span class="copies-hint">1-99</span>
           </div>
 
+          <div class="copies-row">
+            <span class="copies-label">双面打印</span>
+            <el-switch v-model="isDuplex" />
+          </div>
+
           <div class="action-stack">
             <el-button
               type="primary"
@@ -410,11 +422,11 @@ function handleOpenFolder(): void {
         </NcCard>
       </div>
 
-      <!-- 右栏：Web 不能内嵌本机 PDF，改为任务状态面板 -->
+      <!-- 右栏：任务状态面板（预览 PDF 由全局弹窗回传到当前浏览器展示） -->
       <div class="report-right">
         <NcCard
           title="预览 / 任务状态"
-          subtitle="Web 端不内嵌本机 PDF；预览、打印与保存均由 PC Agent 执行"
+          subtitle="预览由本机 Agent 生成并回传到当前浏览器查看；打印与保存由 PC Agent 执行"
           padding="lg"
         >
           <el-skeleton v-if="loading && !lastJob" :rows="6" animated />
@@ -765,8 +777,8 @@ function handleOpenFolder(): void {
 }
 
 .job-status.is-failed {
-  background-color: var(--nc-seal-soft);
-  color: var(--nc-seal-dark);
+  background-color: var(--nc-danger-soft);
+  color: var(--nc-danger-dark);
 }
 
 .job-meta {

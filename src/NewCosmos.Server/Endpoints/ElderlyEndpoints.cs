@@ -360,7 +360,7 @@ public static class ElderlyEndpoints
         }
 
         var result = await CreateWriteService(context).EvaluateSpecialPaybackAsync(
-            request.IdCard, request.StartMonth, request.EndMonth, ct);
+            request.IdCard, request.StartMonth, request.EndMonth, request.IdentityEffectiveMonth, ct);
 
         return result.IsFailure
             ? MapElderlyResult(context, result)

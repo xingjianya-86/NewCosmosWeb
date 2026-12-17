@@ -40,3 +40,9 @@ public class PhotoOwner
         ? IdCardMasked
         : $"{PersonName}（{IdCardMasked}）";
 }
+
+/// <summary>
+/// 插入照片归属人解析结果：<see cref="IsInArchive"/> = false 表示该身份证不在业务档案中，
+/// 仍允许按身份证归档（application_id 留空、姓名留空）。
+/// </summary>
+public sealed record PhotoOwnerLookup(PhotoOwner Owner, bool IsInArchive);

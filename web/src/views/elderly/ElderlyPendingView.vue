@@ -85,7 +85,6 @@ onMounted(() => {
     <NcPageHeader
       title="高龄津贴下月待办"
       description="已完结档案中年满 80 周岁的待办老人名单，请及时办理新增登记或停旧增新。"
-      kicker="普惠高龄 · 下月待办"
     >
       <template #actions>
         <el-button :icon="Refresh" :loading="loading" @click="load()">刷新</el-button>

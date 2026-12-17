@@ -274,7 +274,6 @@ onMounted(() => {
     <NcPageHeader
       title="信息变更审批"
       description="认证过程中发现电话、地址、社保卡、代办人变化时先落变更单；审批通过后才写入高龄申请档案并保留旧值。"
-      kicker="高龄津贴 · 年度认证"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="goBack">返回认证</el-button>

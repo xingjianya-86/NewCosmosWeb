@@ -111,3 +111,28 @@
   cursor: default;
   animation: none;
 }
+
+/* ============================================================================
+ * 现代圆角主题覆盖（2026-12-14，与 PC / 手机端统一）
+ * login.css 在 splash.css 之后加载，此处只改设计令牌，不动序列动画结构。
+ * ========================================================================== */
+:root {
+  --dsu-bg: #f5f6f8;
+  --dsu-bg-2: #eef0f4;
+  --dsu-ink: #111827;
+  --dsu-ink-soft: #374151;
+  --dsu-muted: #6b7280;
+  --dsu-hair: rgba(17, 24, 39, 0.16);
+  --dsu-hair-soft: rgba(17, 24, 39, 0.07);
+  --dsu-accent: #2563eb;
+  --dsu-glitch-a: #dc2626;
+  --dsu-glitch-b: #3b82f6;
+  --dsu-box-bg: #111827;
+  --dsu-box-ink: #ffffff;
+  --dsu-din:
+    'Noto Sans SC', 'Source Han Sans SC', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', 'Segoe UI', Arial, sans-serif;
+  --dsu-zh:
+    'Noto Sans SC', 'Source Han Sans SC', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', 'Segoe UI', Arial, sans-serif;
+}

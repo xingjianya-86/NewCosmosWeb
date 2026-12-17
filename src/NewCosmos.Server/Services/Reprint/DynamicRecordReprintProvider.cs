@@ -26,6 +26,7 @@ using ApplicationEntity = NewCosmos.Models.Entities.Application;
 public sealed class DynamicRecordReprintProvider(
     IApplicationService applications,
     ArchivePrintDataService printData,
+    ArchiveProductionDataService production,
     IDynamicManagementRecordService dynamicRecords,
     IDatabaseService database,
     IBusinessTimelineService timeline,
@@ -170,8 +171,49 @@ public sealed class DynamicRecordReprintProvider(
                 appResult.Message ?? "动态管理档案不存在");
         }
 
-        // 动态管理域固定单模板（与旧版方案 B 一致，不再按名称模糊匹配全库）。
-        return await BuildTemplatesAsync(appResult.Value.ClassificationResult, FixedTemplateName, ct);
+        // 固定主模板（模板_社会救助对象动态管理记录，挂「变更档案」分类）。
+        var fixedResult = await BuildTemplatesAsync(appResult.Value.ClassificationResult, FixedTemplateName, ct);
+        if (fixedResult.IsFailure)
+        {
+            return fixedResult;
+        }
+
+        var fixedTemplates = fixedResult.Value;
+        var options = fixedTemplates is { Count: > 0 }
+            ? new List<ReprintTemplateOption>(fixedTemplates)
+            : new List<ReprintTemplateOption>();
+        var seenTemplateIds = options.Select(option => option.TemplateId).ToHashSet();
+
+        // 追加与 PC 同口径的「变动文书」模板（增员减员调整表/渐退审批表/变更告知书/定期复核审批表等）：
+        // 候选分类 DocumentOperationCategories + 变动事实门 + 字段事实门 + 排序，只返回当前档案适用的模板。
+        var docsResult = await production.GetApplicableDocumentOperationRowsAsync(
+            normalizeResult.Value,
+            appResult.Value.ClassificationResult,
+            userId,
+            ct);
+        if (docsResult.IsFailure)
+        {
+            // 追加清单失败不阻断主模板补打（降级为固定模板单项）。
+            Logger.Warn(
+                $"动态管理档案变动文书模板加载失败，仅保留主模板: ApplicationId={normalizeResult.Value}, " +
+                $"Code={docsResult.ErrorCode}, {docsResult.Message}");
+            return Result.Success(options);
+        }
+
+        var docOptionsResult = ToApplicableTemplateOptions(
+            docsResult.Value ?? [], appResult.Value.ClassificationResult);
+        if (docOptionsResult.IsSuccess && docOptionsResult.Value is not null)
+        {
+            foreach (var option in docOptionsResult.Value)
+            {
+                if (seenTemplateIds.Add(option.TemplateId))
+                {
+                    options.Add(option);
+                }
+            }
+        }
+
+        return Result.Success(options);
     }
 
     public override async Task<Result<ReprintPrintData>> BuildPrintDataAsync(

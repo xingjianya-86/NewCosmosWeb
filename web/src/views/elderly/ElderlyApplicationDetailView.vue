@@ -116,7 +116,7 @@ onMounted(() => {
 
 <template>
   <div class="nc-page elderly-detail-page">
-    <NcPageHeader :title="pageTitle" :description="pageDescription" kicker="普惠高龄 · 登记档案">
+    <NcPageHeader :title="pageTitle" :description="pageDescription">
       <template #actions>
         <el-button :icon="ArrowLeft" @click="backToList">返回列表</el-button>
         <el-button :icon="Refresh" :loading="loading" @click="load()">刷新</el-button>
@@ -247,6 +247,10 @@ onMounted(() => {
           <div>
             <dt>身份比对来源</dt>
             <dd>{{ text(detail.identitySource) }}</dd>
+          </div>
+          <div>
+            <dt>身份生效月</dt>
+            <dd>{{ text(detail.identityEffectiveMonth) }}</dd>
           </div>
         </dl>
       </NcCard>

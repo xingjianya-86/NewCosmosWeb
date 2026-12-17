@@ -185,6 +185,7 @@ function normalizeTemplate(value: unknown): ReprintTemplate | null {
     name: toText(raw.name).trim() || `模板 #${id}`,
     fileType: toText(raw.fileType),
     docType: toText(raw.docType),
+    copies: Math.max(1, Math.round(toNumber(raw.copies, 1))),
     isSelected: toBoolean(raw.isSelected, false),
     isApplicable: toBoolean(raw.isApplicable, true),
   }
@@ -210,6 +211,7 @@ function normalizeJobItem(value: unknown, index = 0): ReprintJobItem {
     name: toText(raw.name),
     status: toText(raw.status ?? raw.statusName) || 'Pending',
     templateName: toText(raw.templateName ?? raw.name),
+    errorMessage: toText(raw.errorMessage ?? raw.error),
   }
 }
 
@@ -221,7 +223,16 @@ function normalizeJobCreated(data: unknown): ReprintJobCreated {
     jobs.length > 0
       ? jobs
       : jobNo
-        ? [{ jobNo, businessId: '', name: '', status: toText(raw.status) || 'Pending', templateName: '' }]
+        ? [
+            {
+              jobNo,
+              businessId: '',
+              name: '',
+              status: toText(raw.status) || 'Pending',
+              templateName: '',
+              errorMessage: toText(raw.errorMessage ?? raw.error),
+            },
+          ]
         : []
   return {
     jobNo,
@@ -418,6 +429,7 @@ export async function createReprintJob(
       templateIds: input.templateIds,
       copies: Math.max(1, Math.min(99, Math.round(input.copies))),
       isDuplex: input.isDuplex,
+      templateOptions: input.templateOptions,
       printerBindingId: input.printerBindingId,
       printerName: input.printerName,
     })
@@ -458,6 +470,7 @@ export async function createReprintBatch(
       mode: input.mode,
       copies: Math.max(1, Math.min(99, Math.round(input.copies))),
       isDuplex: input.isDuplex,
+      templateOptions: input.templateOptions,
       keyword: input.keyword?.trim() || undefined,
     })
     .then((response) => response.data)

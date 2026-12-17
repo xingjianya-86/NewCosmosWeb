@@ -66,6 +66,10 @@ public class DynamicManagementRecordService : BaseService, IDynamicManagementRec
     {
         try
         {
+            // 字典缓存惰性预热：Web 服务端启动不预热字典，冷缓存下 GetValue 会回退英文 key
+            // （Son/Daughter/Healthy/Employed 等）；与共享 ArchiveFieldBuilder 同口径先保鲜。
+            await _dictCacheService.EnsureFreshAsync(ct);
+
             // 1. 档案主表（金额年值权威口径全部取自此处，禁止重算）
             var appResult = await _applicationService.GetByIdAsync(applicationId, ct);
             if (appResult.IsFailure)
@@ -363,13 +367,23 @@ public class DynamicManagementRecordService : BaseService, IDynamicManagementRec
         }
     }
 
-    /// <summary>字典显示：命中字典用显示值，未命中回退原始值。</summary>
+    /// <summary>字典显示：命中字典用显示值；未命中走 DictValueMapper 兜底，防英文 key 泄漏进文书。</summary>
     private string DictDisplay(string category, string? code)
     {
         if (string.IsNullOrWhiteSpace(code)) return string.Empty;
 
         var display = _dictCacheService.GetValue(category, code);
-        return string.IsNullOrEmpty(display) ? code : display;
+        if (!string.IsNullOrEmpty(display) && !string.Equals(display, code, StringComparison.Ordinal))
+            return display;
+
+        var mapped = category switch
+        {
+            DictionaryTypeCodes.FamilyRelationships => DictValueMapper.ToFormRelationship(code),
+            DictionaryTypeCodes.HealthStatuses => DictValueMapper.ToFormHealthStatus(code),
+            DictionaryTypeCodes.EmploymentStatuses => DictValueMapper.ToFormEmploymentStatus(code),
+            _ => code
+        };
+        return string.IsNullOrEmpty(mapped) ? code : mapped;
     }
 
     private static string FormatMoney(decimal value)

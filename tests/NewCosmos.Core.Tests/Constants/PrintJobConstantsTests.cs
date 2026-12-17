@@ -48,10 +48,10 @@ public class PrintJobConstantsTests
         var job = new PrintJob
         {
             JobKind = PrintJobConstants.JobKindLocalOp,
-            TemplateName = "zerotier.join"
+            TemplateName = "font.install"
         };
 
-        Assert.Equal("本机操作·zerotier.join", job.DisplayTitle);
+        Assert.Equal("本机操作·font.install", job.DisplayTitle);
         Assert.Equal("本机操作", job.JobKindName);
     }
 

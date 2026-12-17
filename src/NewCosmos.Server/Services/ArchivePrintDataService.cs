@@ -929,6 +929,27 @@ public sealed class ArchivePrintQueueService(IDatabaseService database, ILoggerS
         return Result.Success();
     }
 
+    /// <summary>
+    /// 批量长任务租约续期：Agent 每完成一个 part 调用，刷新本机 Processing 任务的 claimed_at，
+    /// 避免超过 <see cref="ProcessingTimeoutMinutes"/> 被回收重排导致重复出纸。
+    /// </summary>
+    public async Task<Result> HeartbeatAsync(long id, string agentMachine, CancellationToken ct = default)
+    {
+        const string sql = @"UPDATE nc_biz_print_jobs
+                SET claimed_at = NOW()
+                WHERE id = $1 AND status = $3 AND agent_machine = $2 AND deleted_at IS NULL";
+        var result = await database.ExecuteNonQueryAsync(
+            sql, ct, id, agentMachine, PrintJobConstants.StatusProcessing);
+        if (result.IsFailure)
+        {
+            return Result.Failure(result.ErrorCode!, result.Message!);
+        }
+
+        return result.Value > 0
+            ? Result.Success()
+            : Result.Failure(ErrorCodes.VALIDATION_FAILED, "任务不在当前设备的打印中状态，无法续期");
+    }
+
     public async Task<Result> FailAsync(long id, string errorMessage, CancellationToken ct = default)
     {
         const string sql = @"UPDATE nc_biz_print_jobs
@@ -1099,13 +1120,32 @@ public sealed class ArchivePrintQueueService(IDatabaseService database, ILoggerS
         return Result.Success(result.Value);
     }
 
+    /// <summary>按设备 ID 读取心跳上报的能力码（会议记录段落删除等版本门控用）。</summary>
+    public async Task<Result<PrintAgentDeviceCapabilityRow?>> GetDeviceCapabilityAsync(
+        long deviceId,
+        CancellationToken ct = default)
+    {
+        var result = await database.QuerySingleAsync<PrintAgentDeviceCapabilityRow?>(
+            @"SELECT id, capabilities_json::text AS capabilities_json
+              FROM nc_sys_print_devices
+              WHERE id = $1 AND is_active",
+            ct, deviceId);
+
+        if (result.IsFailure)
+        {
+            return Result.Failure<PrintAgentDeviceCapabilityRow?>(result.ErrorCode!, result.Message!);
+        }
+
+        return Result.Success(result.Value);
+    }
+
     /// <summary>模板元数据（不读 file_data，供列表/入队校验）。</summary>
     public async Task<Result<PrintTemplateMetaRow?>> GetTemplateMetaAsync(
         long templateId,
         CancellationToken ct = default)
     {
         var result = await database.QuerySingleAsync<PrintTemplateMetaRow?>(
-            @"SELECT id, name, doc_type, file_type, sort_order
+            @"SELECT id, name, doc_type, file_type, sort_order, config_json
               FROM nc_biz_templates
               WHERE id = $1",
             ct, templateId);
@@ -1191,6 +1231,13 @@ public sealed class PrintAgentDeviceRow
     public long Id { get; set; }
     public string MachineName { get; set; } = string.Empty;
     public Guid DeviceKey { get; set; }
+}
+
+/// <summary>设备能力行（心跳上报的 capabilities_json）。</summary>
+public sealed class PrintAgentDeviceCapabilityRow
+{
+    public long Id { get; set; }
+    public string CapabilitiesJson { get; set; } = "[]";
 }
 
 /// <summary>模板元数据行（不含 file_data）。</summary>

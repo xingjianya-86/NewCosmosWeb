@@ -59,6 +59,7 @@ public sealed record ElderlyApplicationDetailDto(
     bool IsCategoryManual,
     string IdentityFlag,
     string IdentitySource,
+    string IdentityEffectiveMonth,
     decimal IssueAmount,
     string IssueStartMonth,
     string BankName,
@@ -203,6 +204,12 @@ public sealed class ElderlyApplicationFormRequest
 
     /// <summary>补发止算月（yyyy-MM，特殊情况人工指定）</summary>
     public string PaybackEndMonth { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 身份生效月（yyyy-MM，特殊情况人工指定）：该月起按命中身份高补贴档，之前补发按普通档；
+    /// 留空 = 用服务端评估值（导入库取首次发放月 / 申请库取首次审批次月）
+    /// </summary>
+    public string IdentityEffectiveMonth { get; set; } = string.Empty;
     public string PaybackReason { get; set; } = string.Empty;
     public string SpecialReason { get; set; } = string.Empty;
     public bool IsSpecialCase { get; set; }
@@ -233,11 +240,12 @@ public sealed class ElderlyApplicationFormResponse
 /// <summary>新建高龄登记返回：主键 + 申请编号。</summary>
 public sealed record ElderlyApplicationCreatedDto(long Id, string ApplicationNo);
 
-/// <summary>特殊情况补发试算请求（人工指定起止月）。</summary>
+/// <summary>特殊情况补发试算请求（人工指定起止月 + 可选身份生效月）。</summary>
 public sealed record ElderlySpecialEvaluationRequest(
     string? IdCard,
     string? StartMonth,
-    string? EndMonth);
+    string? EndMonth,
+    string? IdentityEffectiveMonth = null);
 
 /// <summary>身份证 OCR 识别结果：姓名/证号/性别/出生日期/住址 + 原始字段表。</summary>
 public sealed record ElderlyOcrResponse(

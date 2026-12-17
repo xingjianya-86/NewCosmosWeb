@@ -47,7 +47,7 @@ export interface LocalOpCreated {
 
 /**
  * 向指定 Agent 设备下发本机操作指令（LocalOp，复用打印任务队列通道）。
- * op 为指令名（如 zerotier.join），args 为可选参数对象。
+ * op 为指令名（如 font.check），args 为可选参数对象。
  * 结果查询复用 GET /print/jobs（status / errorMessage）。
  */
 export function createLocalOp(

@@ -7,6 +7,7 @@ import {
   ArrowRight,
   Calendar,
   DataAnalysis,
+  Files,
   MagicStick,
   Refresh,
   Timer,
@@ -399,7 +400,6 @@ onBeforeUnmount(() => {
     <NcPageHeader
       title="彩票助手"
       description="双色球 · 大乐透 · 历史数据 · 智能预测"
-      kicker="彩票工具"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="router.push('/')">返回工作台</el-button>
@@ -421,14 +421,14 @@ onBeforeUnmount(() => {
         label="最新开奖期号"
         :value="latestDrawNumber"
         tone="seal"
-        compact
+        :icon="Trophy"
         :class="{ 'is-loading': loading }"
       />
       <NcStat
         label="历史数据（期）"
         :value="formatCount(drawCount)"
         tone="ink"
-        compact
+        :icon="Files"
         :class="{ 'is-loading': loading }"
       />
     </div>
@@ -514,7 +514,7 @@ onBeforeUnmount(() => {
     </NcCard>
 
     <section class="feature-section" aria-label="彩票功能入口">
-      <h2 class="section-title"><span class="seal-dash" aria-hidden="true" />功能入口</h2>
+      <h2 class="section-title">功能入口</h2>
 
       <div class="feature-grid">
         <article
@@ -785,11 +785,11 @@ onBeforeUnmount(() => {
   gap: 10px;
   margin: 4px 0 12px;
   color: var(--nc-ink);
-  font-family: var(--nc-font-serif);
-  font-size: 19px;
+  font-family: var(--nc-font-sans);
+  font-size: 18px;
   font-weight: 700;
   line-height: 1.4;
-  letter-spacing: 0.02em;
+  letter-spacing: 0;
 }
 
 .seal-dash {
@@ -807,14 +807,15 @@ onBeforeUnmount(() => {
 
 .feature-card {
   display: flex;
-  flex-direction: column;
-  gap: 12px;
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
   min-width: 0;
   padding: 18px 20px;
   border: 1px solid var(--nc-line);
-  border-radius: 2px;
-  background-color: #f8f3e9;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  border-radius: var(--nc-radius-md);
+  background-color: var(--nc-paper-2);
+  box-shadow: var(--nc-shadow-xs);
   cursor: pointer;
   transition:
     border-color var(--nc-transition),
@@ -824,7 +825,7 @@ onBeforeUnmount(() => {
 
 .feature-card:hover {
   border-color: var(--nc-line-strong);
-  box-shadow: 0 6px 16px rgba(23, 19, 16, 0.12);
+  box-shadow: var(--nc-shadow);
   transform: translateY(-1px);
 }
 
@@ -852,7 +853,7 @@ onBeforeUnmount(() => {
   width: 42px;
   height: 42px;
   border-radius: 12px;
-  background-color: #ebf5ff;
+  background-color: var(--nc-seal-soft);
   color: var(--nc-seal);
 }
 
@@ -865,11 +866,11 @@ onBeforeUnmount(() => {
 
 .feature-title {
   color: var(--nc-ink);
-  font-family: var(--nc-font-serif);
+  font-family: var(--nc-font-sans);
   font-size: 16px;
   font-weight: 700;
   line-height: 1.4;
-  letter-spacing: 0.02em;
+  letter-spacing: 0;
 }
 
 .feature-desc {
@@ -880,16 +881,18 @@ onBeforeUnmount(() => {
 
 .feature-foot {
   display: flex;
+  flex: none;
   align-items: center;
-  justify-content: flex-end;
   gap: 5px;
+  margin-left: auto;
   color: var(--nc-seal);
   font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .training-card {
-  border-color: rgba(171, 50, 39, 0.34);
+  border-color: rgba(37, 99, 235, 0.34);
 }
 
 .training-status {
@@ -914,27 +917,27 @@ onBeforeUnmount(() => {
 }
 
 .status-badge.is-running {
-  border-color: rgba(171, 50, 39, 0.4);
+  border-color: rgba(37, 99, 235, 0.4);
   background-color: var(--nc-seal-soft);
   color: var(--nc-seal-dark);
 }
 
 .status-badge.is-queued {
-  border-color: rgba(150, 104, 28, 0.35);
+  border-color: rgba(245, 158, 11, 0.35);
   background-color: var(--nc-amber-soft);
   color: var(--nc-amber-dark);
 }
 
 .status-badge.is-succeeded {
-  border-color: rgba(46, 71, 56, 0.35);
+  border-color: rgba(16, 185, 129, 0.35);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine);
 }
 
 .status-badge.is-failed {
-  border-color: rgba(171, 50, 39, 0.4);
-  background-color: #fbe9e7;
-  color: var(--nc-seal-dark);
+  border-color: rgba(220, 38, 38, 0.4);
+  background-color: var(--nc-danger-soft);
+  color: var(--nc-danger-dark);
 }
 
 .training-progress-text,
@@ -960,7 +963,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--nc-line-faint);
   border-radius: var(--nc-radius-sm);
   background-color: #211c17;
-  color: #e9e1d1;
+  color: var(--nc-paper-4);
   font-family: var(--nc-font-mono);
   font-size: var(--nc-text-sm);
   line-height: 1.7;
@@ -1047,7 +1050,7 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (max-width: 420px) {
+@media (max-width: 340px) {
   .latest-head {
     flex-direction: column;
   }

@@ -434,7 +434,6 @@ onMounted(() => {
     <NcPageHeader
       title="用户与权限管理"
       description="管理系统用户、角色与权限分配"
-      kicker="系统 · 用户权限"
     >
       <template #actions>
         <el-button v-if="activeTab === 'users'" :icon="Monitor" @click="goOnlineSessions">

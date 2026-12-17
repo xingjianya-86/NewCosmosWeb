@@ -151,7 +151,6 @@ onMounted(() => {
     <NcPageHeader
       title="在线会话"
       description="强制下线约 60 秒内生效"
-      kicker="系统 · 用户管理"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="goBack">返回用户管理</el-button>

@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using NewCosmos.Constants;
 using NewCosmos.Models.Entities;
 using NewCosmos.Models.Results;
@@ -15,6 +16,7 @@ namespace NewCosmos.Server.Services;
 public sealed class ElderlyCertificationReportQueryService(
     IDatabaseService database,
     ElderlyCertificationQueryService queryService,
+    ElderlyCertificationPersonReportService personReports,
     ILoggerService logger)
 {
     private static readonly string[] UnverifiedStatuses =
@@ -119,8 +121,12 @@ public sealed class ElderlyCertificationReportQueryService(
         parameters.Add(ElderlyCertificationReportService.ReportRowLimit);
 
         var sql = $@"
-            SELECT tw.town_name AS town_name,
-                   COALESCE(NULLIF(t.hukou_village, ''), v.village_name) AS village_name,
+            SELECT COALESCE(NULLIF(tw.town_name, ''),
+                            CASE WHEN position('|' in COALESCE(t.hukou_address, '')) > 0
+                                 THEN NULLIF(split_part(t.hukou_address, '|', 4), '') END) AS town_name,
+                   COALESCE(v.village_name, NULLIF(t.hukou_village, ''),
+                            CASE WHEN position('|' in COALESCE(t.hukou_address, '')) > 0
+                                 THEN NULLIF(split_part(t.hukou_address, '|', 5), '') END) AS village_name,
                    t.id_card, t.name, t.gender, t.birth_date, t.age_snapshot,
                    t.category, t.issue_amount, t.hukou_address, t.family_address, t.phone,
                    t.verify_method, t.verified_at, t.cert_status, t.evidence_status,
@@ -129,7 +135,7 @@ public sealed class ElderlyCertificationReportQueryService(
             LEFT JOIN nc_regions_towns tw ON tw.id = t.hukou_town_id
             LEFT JOIN nc_regions_villages v ON v.id = t.hukou_village_id
             WHERE {string.Join(" AND ", conditions)}
-            ORDER BY tw.town_name NULLS LAST, village_name NULLS LAST, t.name, t.id_card
+            ORDER BY 1 NULLS LAST, 2 NULLS LAST, t.name, t.id_card
             LIMIT ${limitIndex}";
 
         var query = await database.QueryAsync<ElderlyCertificationRosterSourceRow>(
@@ -180,8 +186,12 @@ public sealed class ElderlyCertificationReportQueryService(
         parameters.Add(ElderlyCertificationReportService.ReportRowLimit);
 
         var sql = $@"
-            SELECT COALESCE(tw.town_name, '') AS town_name,
-                   COALESCE(NULLIF(t.hukou_village, ''), v.village_name, '') AS village_name,
+            SELECT COALESCE(NULLIF(tw.town_name, ''),
+                            CASE WHEN position('|' in COALESCE(t.hukou_address, '')) > 0
+                                 THEN NULLIF(split_part(t.hukou_address, '|', 4), '') END, '') AS town_name,
+                   COALESCE(v.village_name, NULLIF(t.hukou_village, ''),
+                            CASE WHEN position('|' in COALESCE(t.hukou_address, '')) > 0
+                                 THEN NULLIF(split_part(t.hukou_address, '|', 5), '') END, '') AS village_name,
                    COUNT(*)::int AS total,
                    COUNT(*) FILTER (WHERE t.cert_status = $2)::int AS verified,
                    COUNT(*) FILTER (WHERE t.cert_status = $3)::int AS exempt,
@@ -197,8 +207,8 @@ public sealed class ElderlyCertificationReportQueryService(
             LEFT JOIN nc_regions_towns tw ON tw.id = t.hukou_town_id
             LEFT JOIN nc_regions_villages v ON v.id = t.hukou_village_id
             WHERE {string.Join(" AND ", conditions)}
-            GROUP BY town_name, village_name
-            ORDER BY town_name, village_name
+            GROUP BY 1, 2
+            ORDER BY 1, 2
             LIMIT ${limitIndex}";
 
         var query = await database.QueryAsync<ElderlyCertificationSummarySourceRow>(
@@ -247,9 +257,14 @@ public sealed class ElderlyCertificationReportQueryService(
         parameters.Add(ElderlyCertificationReportService.ReportRowLimit);
 
         var sql = $@"
-            SELECT tw.town_name AS town_name,
-                   COALESCE(NULLIF(t.hukou_village, ''), v.village_name) AS village_name,
+            SELECT COALESCE(NULLIF(tw.town_name, ''),
+                            CASE WHEN position('|' in COALESCE(t.hukou_address, '')) > 0
+                                 THEN NULLIF(split_part(t.hukou_address, '|', 4), '') END) AS town_name,
+                   COALESCE(v.village_name, NULLIF(t.hukou_village, ''),
+                            CASE WHEN position('|' in COALESCE(t.hukou_address, '')) > 0
+                                 THEN NULLIF(split_part(t.hukou_address, '|', 5), '') END) AS village_name,
                    t.id_card, t.name, t.gender, t.birth_date, t.age_snapshot, t.phone,
+                   t.hukou_address AS hukou_address,
                    t.cert_status, t.evidence_status, t.due_stop_date, t.death_date,
                    t.stop_decision, t.follow_up_date,
                    COALESCE(NULLIF(t.stop_note, ''), t.result_note) AS stop_note,
@@ -258,7 +273,7 @@ public sealed class ElderlyCertificationReportQueryService(
             LEFT JOIN nc_regions_towns tw ON tw.id = t.hukou_town_id
             LEFT JOIN nc_regions_villages v ON v.id = t.hukou_village_id
             WHERE {string.Join(" AND ", conditions)}
-            ORDER BY tw.town_name NULLS LAST, village_name NULLS LAST, t.name, t.id_card
+            ORDER BY 1 NULLS LAST, 2 NULLS LAST, t.name, t.id_card
             LIMIT ${limitIndex}";
 
         var query = await database.QueryAsync<ElderlyCertificationUnverifiedSourceRow>(
@@ -277,6 +292,151 @@ public sealed class ElderlyCertificationReportQueryService(
             title,
             ElderlyCertificationReportService.UnverifiedColumns,
             rows));
+    }
+
+    /// <summary>单人认证报告单 PDF（含手持身份证照片）。</summary>
+    public async Task<Result<ElderlyCertificationReportFileDto>> ExportPersonPdfAsync(
+        int userId,
+        long taskId,
+        CancellationToken ct = default)
+    {
+        var scoped = await queryService.GetScopedTaskAsync(userId, taskId, ct);
+        if (scoped.IsFailure)
+        {
+            return Result.Failure<ElderlyCertificationReportFileDto>(
+                scoped.ErrorCode!, scoped.Message!);
+        }
+
+        var pdf = await personReports.RenderPdfAsync(taskId, ct);
+        if (pdf.IsFailure)
+        {
+            return Result.Failure<ElderlyCertificationReportFileDto>(
+                pdf.ErrorCode!, pdf.Message!);
+        }
+
+        var task = scoped.Value;
+        var fileName = $"{SafePart(task.Name)}_认证报告单_{DateTime.Now:yyyyMMddHHmmss}.pdf";
+        return Result.Success(new ElderlyCertificationReportFileDto(pdf.Value, fileName));
+    }
+
+    /// <summary>
+    /// 全量导出：花名册 Excel + 每人一份报告单 PDF，打包为 ZIP。
+    /// 报告单按批次内可见任务顺序生成，村/姓名进入文件名。
+    /// </summary>
+    public async Task<Result<ElderlyCertificationReportFileDto>> ExportPersonReportsZipAsync(
+        int userId,
+        long campaignId,
+        CancellationToken ct = default)
+    {
+        var visible = await queryService.GetVisibleCampaignAsync(userId, campaignId, ct);
+        if (visible.IsFailure)
+        {
+            return Result.Failure<ElderlyCertificationReportFileDto>(
+                visible.ErrorCode!, visible.Message!);
+        }
+
+        var campaign = visible.Value;
+
+        var parameters = new List<object?> { campaign.Id };
+        var scope = await queryService.BuildTaskScopeAsync(userId, "t", 2, ct);
+        var conditions = new List<string> { "t.campaign_id = $1", "t.deleted_at IS NULL" };
+        AppendScope(conditions, parameters, scope);
+
+        var limitIndex = parameters.Count + 1;
+        parameters.Add(ElderlyCertificationReportService.ReportRowLimit);
+
+        var sql = $@"
+            SELECT t.id,
+                   t.name,
+                   t.id_card,
+                   COALESCE(NULLIF(t.hukou_village, ''), v.village_name, '') AS village_name
+            FROM nc_biz_elderly_cert_tasks t
+            LEFT JOIN nc_regions_villages v ON v.id = t.hukou_village_id
+            WHERE {string.Join(" AND ", conditions)}
+            ORDER BY village_name, t.name, t.id_card
+            LIMIT ${limitIndex}";
+
+        var query = await database.QueryAsync<PersonReportZipRow>(sql, ct, parameters.ToArray());
+        if (query.IsFailure)
+        {
+            return Result.Failure<ElderlyCertificationReportFileDto>(
+                query.ErrorCode!, query.Message!);
+        }
+
+        var tasks = query.Value ?? new List<PersonReportZipRow>();
+        if (tasks.Count == 0)
+        {
+            return Result.Failure<ElderlyCertificationReportFileDto>(
+                ErrorCodes.NOT_FOUND, "本批次没有可导出的认证人员");
+        }
+
+        try
+        {
+            // 花名册沿用现有 ROSTER 列定义与 Excel 导出器。
+            var rosterTitle = $"{campaign.DisplayName} {ElderlyCertificationReportFormKeys.GetName(ElderlyCertificationReportFormKeys.Roster)}";
+            var roster = await BuildRosterAsync(userId, campaign, rosterTitle, ct);
+            byte[]? rosterBytes = null;
+            if (roster.IsSuccess)
+            {
+                var excel = ElderlyCertificationExcelExporter.Export(roster.Value);
+                if (excel.IsSuccess) rosterBytes = excel.Value;
+            }
+
+            using var buffer = new MemoryStream();
+            using (var archive = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                if (rosterBytes != null)
+                {
+                    var entry = archive.CreateEntry("认证花名册.xlsx", CompressionLevel.Fastest);
+                    await using var entryStream = entry.Open();
+                    await entryStream.WriteAsync(rosterBytes, ct);
+                }
+
+                var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var item in tasks)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var pdf = await personReports.RenderPdfAsync(item.Id, ct);
+                    if (pdf.IsFailure) continue;
+
+                    var village = SafePart(string.IsNullOrWhiteSpace(item.VillageName) ? "未分组" : item.VillageName);
+                    var name = SafePart(item.Name);
+                    var tail = item.IdCard is { Length: >= 4 } ? item.IdCard[^4..] : item.Id.ToString();
+                    var baseName = $"{campaign.Year}年度_{village}_{name}_{tail}";
+                    var fileName = $"报告单/{baseName}.pdf";
+                    var suffix = 1;
+                    while (!usedNames.Add(fileName))
+                    {
+                        fileName = $"报告单/{baseName}_{suffix++}.pdf";
+                    }
+
+                    var entry = archive.CreateEntry(fileName, CompressionLevel.Fastest);
+                    await using var entryStream = entry.Open();
+                    await entryStream.WriteAsync(pdf.Value, ct);
+                }
+            }
+
+            var zipName = $"{SafePart(campaign.CampaignNo)}_认证报告单_{DateTime.Now:yyyyMMddHHmmss}.zip";
+            return Result.Success(new ElderlyCertificationReportFileDto(buffer.ToArray(), zipName));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, $"导出高龄认证报告单 ZIP 失败: CampaignId={campaignId}");
+            return Result.Failure<ElderlyCertificationReportFileDto>(
+                ErrorCodes.UNKNOWN_ERROR, $"导出报告单失败：{ex.Message}");
+        }
+    }
+
+    private sealed class PersonReportZipRow
+    {
+        public long Id { get; set; }
+        public string? Name { get; set; }
+        public string? IdCard { get; set; }
+        public string? VillageName { get; set; }
     }
 
     private static void AppendScope(

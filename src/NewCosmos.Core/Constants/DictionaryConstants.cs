@@ -258,9 +258,8 @@ public static class DictionaryConstants
 
     /// <summary>
     /// 停保理由（<c>nc_biz_applications.stop_reason</c> 与变更记录 <c>change_reason</c>，**自由文本**）。
-    /// <para>故意用文本而非 key：月报停保汇总理由列、特困取消备案表
-    /// <c>DestituteStopReason.ResolveKeyFromText</c>（含「迁出 / 户籍」→ <c>MovedOut</c>）、
-    /// 渐退审批表退出分支 D 全都按自由文本消费。</para>
+    /// <para>故意用文本而非 key：月报停保汇总理由列、特困取消备案表停发原因（2026-12-17 起直接输出详细文本，
+    /// 不再经 key 归一回填 ☑/□ 勾选）、渐退审批表退出分支 D 全都按自由文本消费。</para>
     /// </summary>
     public static class StopReason
     {

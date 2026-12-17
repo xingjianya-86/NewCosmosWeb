@@ -437,7 +437,7 @@ onMounted(() => {
 
 <template>
   <div class="nc-page special-approval-page">
-    <NcPageHeader :title="pageTitle" :description="pageDescription" kicker="特殊困难 · 一事一议">
+    <NcPageHeader :title="pageTitle" :description="pageDescription">
       <template #actions>
         <el-button :icon="ArrowLeft" @click="goBack">返回</el-button>
         <el-button :icon="Refresh" :loading="loading" @click="load()">刷新</el-button>
@@ -846,7 +846,7 @@ onMounted(() => {
   padding: 12px 20px;
   border-top: 1px solid var(--nc-line);
   background-color: #fff;
-  box-shadow: 0 -2px 6px rgba(23, 19, 16, 0.08);
+  box-shadow: 0 -2px 6px rgba(17, 24, 39, 0.08);
 }
 
 .form-actions__inner {

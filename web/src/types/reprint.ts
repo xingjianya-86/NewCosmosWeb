@@ -76,6 +76,8 @@ export interface ReprintTemplate {
   docType: string
   /** 后端预选状态。 */
   isSelected: boolean
+  /** 模板默认份数。 */
+  copies: number
   /** 不适用于当前记录时禁用勾选。 */
   isApplicable: boolean
 }
@@ -100,6 +102,8 @@ export interface CreateReprintJobInput {
   templateIds: number[]
   copies: number
   isDuplex: boolean
+  /** 逐模板双面；未传的模板回退 isDuplex。 */
+  templateOptions?: { templateId: number; isDuplex: boolean }[]
   printerBindingId?: number
   printerName?: string
 }
@@ -110,6 +114,8 @@ export interface ReprintJobItem {
   name: string
   status: string
   templateName: string
+  /** 失败原因（仅失败任务有值；创建响应通常为空，轮询列表接口返回）。 */
+  errorMessage?: string
 }
 
 export interface ReprintJobCreated {
@@ -126,6 +132,8 @@ export interface CreateReprintBatchInput {
   mode: ReprintBatchMode
   copies: number
   isDuplex: boolean
+  /** 逐模板双面；未传的模板回退 isDuplex。 */
+  templateOptions?: { templateId: number; isDuplex: boolean }[]
   /**
    * 关键词（契约外可选）：后端支持时用于收窄批量范围；不支持时忽略。
    * 未传时按域 + 年月执行整批。

@@ -7,59 +7,8 @@ using NewCosmos.Services.Core;
 namespace NewCosmos.Agent.Services;
 
 /// <summary>
-/// 本机操作参数（payload.fields.args 解析结果）。
-/// 服务端只保证 args 是 ≤4000 字符的 JSON 文本，业务字段由前端按 op 传入：
-/// <c>{ networkId?, moonId?, cliPath?, tokenPath? }</c>。
-/// </summary>
-internal sealed class LocalOpArgs
-{
-    public string? NetworkId { get; init; }
-
-    public string? MoonId { get; init; }
-
-    /// <summary>ZeroTier CLI 搜索路径覆盖（分号分隔多路径；空则用内置默认）。</summary>
-    public string? CliPath { get; init; }
-
-    /// <summary>ZeroTier 管理令牌路径覆盖（空则用内置默认）。</summary>
-    public string? TokenPath { get; init; }
-
-    public static LocalOpArgs Parse(IReadOnlyDictionary<string, string> fields)
-    {
-        if (!fields.TryGetValue("args", out var raw) || string.IsNullOrWhiteSpace(raw))
-        {
-            return new LocalOpArgs();
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(raw);
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                return new LocalOpArgs();
-            }
-
-            return new LocalOpArgs
-            {
-                NetworkId = ReadString(document.RootElement, "networkId"),
-                MoonId = ReadString(document.RootElement, "moonId"),
-                CliPath = ReadString(document.RootElement, "cliPath"),
-                TokenPath = ReadString(document.RootElement, "tokenPath"),
-            };
-        }
-        catch (JsonException ex)
-        {
-            throw new BusinessException("LOCAL_OP_ARGS_INVALID", "本机操作参数不是合法 JSON", ex);
-        }
-    }
-
-    private static string? ReadString(JsonElement element, string name)
-        => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : null;
-}
-
-/// <summary>
-/// 本机操作执行器（LocalOp）：按 <c>payload.fields.op</c> 分发到公文字体 / ZeroTier 具体动作。
+/// 本机操作执行器（LocalOp）：按 <c>payload.fields.op</c> 分发到公文字体具体动作
+/// （ZeroTier 客户端管理已独立为 ZTManager）。
 /// <para>
 /// 通道层（入队 → 认领 → payload 下发）由服务端 <c>LocalOpEndpoints</c> 承担，本类只负责执行与回传：
 /// </para>
@@ -70,8 +19,7 @@ internal sealed class LocalOpArgs
 /// （错误摘要 ≤500 由 <c>JobWorker.SummarizeError</c> 处理）。</item>
 /// </list>
 /// <para>
-/// 日志脱敏：只记任务号与 op，不记 args 原文（args 可能含本机路径/令牌路径），
-/// 不记 ZeroTier 令牌内容。
+/// 日志脱敏：只记任务号与 op，不记 args 原文。
 /// </para>
 /// </summary>
 internal static class LocalOpExecutor
@@ -104,7 +52,6 @@ internal static class LocalOpExecutor
         // 日志脱敏：只记任务号与 op，不记 args 原文。
         logger.Info($"[LocalOp] 执行本机操作: No={jobNo}, Op={op}");
 
-        var args = LocalOpArgs.Parse(fields);
         ct.ThrowIfCancellationRequested();
 
         switch (op)
@@ -150,57 +97,6 @@ internal static class LocalOpExecutor
                 {
                     ["installed"] = installed,
                     ["total"] = check.Total,
-                });
-            }
-
-            case LocalOpConstants.OpZeroTierStatus:
-            {
-                var status = await LocalOpZeroTierOps.GetStatusAsync(args, logger, ct).ConfigureAwait(false);
-                logger.Info(
-                    $"[LocalOp] ZeroTier 状态检测完成: No={jobNo}, Installed={status.Installed}, " +
-                    $"Online={status.Online}, Networks={status.Networks.Count}, TokenDenied={status.TokenAccessDenied}");
-                return BuildResult(op, new Dictionary<string, object?>(StringComparer.Ordinal)
-                {
-                    ["installed"] = status.Installed,
-                    ["nodeId"] = status.NodeId,
-                    ["version"] = status.Version,
-                    ["online"] = status.Online,
-                    ["tokenAccessDenied"] = status.TokenAccessDenied,
-                    ["networks"] = status.Networks,
-                });
-            }
-
-            case LocalOpConstants.OpZeroTierInstall:
-            {
-                await LocalOpZeroTierOps.InstallAsync(args, logger, ct).ConfigureAwait(false);
-                return BuildResult(op, new Dictionary<string, object?>(StringComparer.Ordinal)
-                {
-                    ["installed"] = true,
-                });
-            }
-
-            case LocalOpConstants.OpZeroTierJoin:
-            {
-                var networkId = LocalOpZeroTierOps.RequireNetworkId(args.NetworkId, "网络ID");
-                var moonId = string.IsNullOrWhiteSpace(args.MoonId)
-                    ? null
-                    : LocalOpZeroTierOps.RequireNetworkId(args.MoonId, "Moon ID");
-                await LocalOpZeroTierOps.JoinAsync(networkId, moonId, args, logger, ct).ConfigureAwait(false);
-                return BuildResult(op, new Dictionary<string, object?>(StringComparer.Ordinal)
-                {
-                    ["nwid"] = networkId,
-                    ["joined"] = true,
-                });
-            }
-
-            case LocalOpConstants.OpZeroTierLeave:
-            {
-                var networkId = LocalOpZeroTierOps.RequireNetworkId(args.NetworkId, "网络ID");
-                await LocalOpZeroTierOps.LeaveAsync(networkId, args, logger, ct).ConfigureAwait(false);
-                return BuildResult(op, new Dictionary<string, object?>(StringComparer.Ordinal)
-                {
-                    ["nwid"] = networkId,
-                    ["left"] = true,
                 });
             }
 
@@ -259,7 +155,7 @@ internal static class LocalOpExecutor
 /// <summary>
 /// 本机操作能力探测（心跳 <c>capabilities</c> 上报用）。
 /// <para>
-/// 真实探测：font = 随包公文字体目录存在 + 用户字体目录可写；zerotier = zerotier-cli 存在。
+/// 真实探测：font = 随包公文字体目录存在 + 用户字体目录可写。
 /// 探测结果缓存 5 分钟 —— 心跳默认 30 秒一次，不能每轮都做目录/文件 IO 重活。
 /// 探测异常不上报该能力（宁可少报，也不能把不可用能力报出去）。
 /// </para>
@@ -296,18 +192,6 @@ internal static class LocalOpCapabilityProbe
             catch (Exception ex)
             {
                 logger.Warn($"[LocalOp] font 能力探测失败，本次不上报: {ex.Message}");
-            }
-
-            try
-            {
-                if (LocalOpZeroTierOps.FindCli(null) is not null)
-                {
-                    capabilities.Add("zerotier");
-                }
-            }
-            catch (Exception ex)
-            {
-                logger.Warn($"[LocalOp] zerotier 能力探测失败，本次不上报: {ex.Message}");
             }
 
             _cached = capabilities;

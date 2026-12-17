@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using NewCosmos.Agent.Services.Update;
+using NewCosmos.Models.Options;
 
 namespace NewCosmos.Agent.Configuration;
 
@@ -38,6 +39,12 @@ public sealed class AgentSettings
 
     /// <summary>预览 PDF 保留最近 N 个（默认 10），更早的尽力删除。</summary>
     public int PreviewKeepCount { get; set; } = 10;
+
+    /// <summary>
+    /// 照片「特殊位置」打印配置（仅本人照片/证件照版式）：纸张角落、毫米尺寸、距边距离。
+    /// agent.json 缺省时用默认右上角 25×35mm、距边 10mm，无需手工补配置。
+    /// </summary>
+    public PhotoCornerOptions PhotoCorner { get; set; } = new();
 
     /// <summary>
     /// 批量模板任务/保存类任务的输出根目录，默认 %USERPROFILE%\Documents\NewCosmos。
@@ -104,6 +111,9 @@ public sealed class AgentSettings
         HeartbeatSeconds = Math.Clamp(HeartbeatSeconds <= 0 ? 30 : HeartbeatSeconds, 5, 3600);
         JobPollSeconds = Math.Clamp(JobPollSeconds <= 0 ? 3 : JobPollSeconds, 2, 300);
         PreviewKeepCount = Math.Clamp(PreviewKeepCount <= 0 ? 10 : PreviewKeepCount, 1, 100);
+
+        PhotoCorner ??= new PhotoCornerOptions();
+        PhotoCorner.Normalize();
 
         // 自动更新：0/负数回退默认 6 小时；上限 7 天，防止配置错误导致长期不检查。
         UpdateCheckIntervalHours = Math.Clamp(UpdateCheckIntervalHours <= 0 ? 6 : UpdateCheckIntervalHours, 1, 168);

@@ -60,7 +60,7 @@ public sealed partial class JobTaskExecutor
 
         return mode switch
         {
-            BatchModePreview => await PreviewBatchAsync(jobNo, parts, sources, ct).ConfigureAwait(false),
+            BatchModePreview => await PreviewBatchAsync(job.Id, jobNo, parts, sources, ct).ConfigureAwait(false),
             BatchModePrint => await PrintBatchAsync(
                 job.Id, jobNo, parts, sources, printerName, copies, isDuplex, ct).ConfigureAwait(false),
             BatchModeSave => await SaveBatchAsync(job.Id, jobNo, batch, parts, sources, ct).ConfigureAwait(false),
@@ -106,6 +106,7 @@ public sealed partial class JobTaskExecutor
 
     /// <summary>预览：逐 part 渲染 PDF → 真合并为一个 PDF → 系统阅读器打开（保留最近 N 个）。</summary>
     private async Task<string?> PreviewBatchAsync(
+        long jobId,
         string jobNo,
         IReadOnlyList<AgentBatchPart> parts,
         IReadOnlyDictionary<long, BatchTemplateSource> sources,
@@ -121,6 +122,8 @@ public sealed partial class JobTaskExecutor
             var partPdfs = new List<byte[]>(parts.Count);
             for (var index = 0; index < parts.Count; index++)
             {
+                await TryHeartbeatAsync(jobId, index, parts.Count, ct).ConfigureAwait(false);
+
                 var part = parts[index];
                 var source = ResolvePartTemplate(sources, part);
 
@@ -138,7 +141,8 @@ public sealed partial class JobTaskExecutor
                         tableStartMarker: null,
                         tableEndMarker: null,
                         pdfPath: partPath,
-                        ct: ct)
+                        ct: ct,
+                        removeParagraphPlaceholders: part.RemoveParagraphPlaceholders)
                     .ConfigureAwait(false);
 
                 partPdfs.Add(await File.ReadAllBytesAsync(partPath, ct).ConfigureAwait(false));
@@ -160,15 +164,38 @@ public sealed partial class JobTaskExecutor
 
         _logger.Info(
             $"[JobTask] 批量预览 PDF 已生成: No={jobNo}, Parts={parts.Count}, Bytes={new FileInfo(mergedPath).Length}");
-        _files.OpenWithShell(mergedPath);
-        _logger.Info($"[JobTask] 已调用系统默认阅读器打开批量预览: No={jobNo}");
 
-        // 与单模板预览一致：不立即删除（用户可能还开着），只保留最近 N 个。
+        // Web 预览：回传合并后的预览 PDF（status=Preview，不进补打历史）。
+        var previewRecord = await TryReadRecordAsync(
+                null,
+                BuildRecordFileName(null, jobNo, "pdf"),
+                "pdf",
+                string.Empty,
+                mergedPath,
+                ct,
+                isPreview: true)
+            .ConfigureAwait(false);
+        try
+        {
+            await UploadPreviewRecordAsync(jobId, previewRecord, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            _files.TryDelete(mergedPath);
+            throw;
+        }
+
+        // 预览已回传到请求端浏览器展示，本机临时 PDF 不再保留（与单模板预览一致）。
+        _files.TryDelete(mergedPath);
         _files.TrimPreviewFiles(_previewKeepCount);
         return null;
     }
 
-    /// <summary>打印：逐 part 渲染源文档 + PDF，再交 Office COM 打印（份数/双面由任务参数决定）。</summary>
+    /// <summary>
+    /// 打印：逐 part 渲染源文档 + PDF，再交 Office COM 打印（份数/双面由任务参数决定）。
+    /// 单个 part 失败不中断后续份数：继续打印其余 part，最后汇总失败份数与原因回写；
+    /// 全部成功返回 null/降级警告。
+    /// </summary>
     private async Task<string?> PrintBatchAsync(
         long jobId,
         string jobNo,
@@ -181,21 +208,24 @@ public sealed partial class JobTaskExecutor
     {
         _files.EnsureRoot();
 
-        var tempPaths = new List<string>(parts.Count * 2);
         string? combinedWarning = null;
+        var succeeded = 0;
+        var failures = new List<PartFailure>();
 
-        try
+        for (var index = 0; index < parts.Count; index++)
         {
-            for (var index = 0; index < parts.Count; index++)
-            {
-                var part = parts[index];
-                var source = ResolvePartTemplate(sources, part);
+            await TryHeartbeatAsync(jobId, index, parts.Count, ct).ConfigureAwait(false);
 
-                var partNo = $"{jobNo}_p{index + 1}";
-                var partSource = _files.GetRenderedSourcePath(partNo, source.FileType);
-                var partPdf = _files.GetPdfPath(partNo);
-                tempPaths.Add(partSource);
-                tempPaths.Add(partPdf);
+            var part = parts[index];
+            var partNo = $"{jobNo}_p{index + 1}";
+            string? partSource = null;
+            string? partPdf = null;
+
+            try
+            {
+                var source = ResolvePartTemplate(sources, part);
+                partSource = _files.GetRenderedSourcePath(partNo, source.FileType);
+                partPdf = _files.GetPdfPath(partNo);
 
                 await _renderer
                     .RenderSourceAsync(
@@ -208,7 +238,8 @@ public sealed partial class JobTaskExecutor
                         tableStartMarker: null,
                         tableEndMarker: null,
                         outputPath: partSource,
-                        ct: ct)
+                        ct: ct,
+                        removeParagraphPlaceholders: part.RemoveParagraphPlaceholders)
                     .ConfigureAwait(false);
 
                 await _renderer
@@ -231,30 +262,49 @@ public sealed partial class JobTaskExecutor
                 // 打印份数优先取服务端算好的 part.Copies（模板配置份数 × 任务份数），
                 // 0/未下发的旧任务沿用任务份数。
                 var partCopies = Math.Clamp(part.Copies > 0 ? part.Copies : copies, 1, 99);
+                // 逐模板双面：part.IsDuplex 缺省（旧任务/照片）时回退任务级设置。
+                var partDuplex = part.IsDuplex ?? isDuplex;
 
                 var warning = await _printer
-                    .PrintAsync(partPdf, partSource, source.FileType, printerName, partCopies, isDuplex, ct)
+                    .PrintAsync(partPdf, partSource, source.FileType, printerName, partCopies, partDuplex, ct)
                     .ConfigureAwait(false);
 
                 combinedWarning = CombineWarnings(combinedWarning, warning);
 
-                // 仅本 part 打印成功才回传；失败任务走 catch，不上传本 part。
+                // 仅本 part 打印成功才回传；失败 part 不上传。
                 await UploadRecordAsync(jobId, record, ct).ConfigureAwait(false);
-
-                // 每页打印完立即清理，避免含个人信息的文书在 %TEMP% 堆积。
+                succeeded++;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                failures.Add(new PartFailure(index + 1, part?.FileName, ex.Message));
+                _logger.Warn(
+                    $"[JobTask] 第 {index + 1}/{parts.Count} 份打印失败，继续后续份数: " +
+                    $"No={jobNo}, Template={part?.TemplateId.ToString() ?? "-"}, " +
+                    $"Error={HttpAgentClient.Truncate(ex.Message, 300)}");
+            }
+            finally
+            {
+                // 每份（无论成功失败）立即清理渲染产物，避免含个人信息的文书在 %TEMP% 堆积。
                 _files.TryDelete(partSource, partPdf);
             }
+        }
 
-            _logger.Info(
-                $"[JobTask] 批量打印完成并已清理渲染产物: No={jobNo}, Parts={parts.Count}, " +
-                $"Copies={copies}, Duplex={isDuplex}");
-            return combinedWarning;
-        }
-        catch
+        if (failures.Count > 0)
         {
-            _files.TryDelete(tempPaths.ToArray());
-            throw;
+            _logger.Warn(
+                $"[JobTask] 批量打印结束但存在失败份数: No={jobNo}, Succeeded={succeeded}, Failed={failures.Count}");
+            throw BuildPartsFailureException("批量打印", parts.Count, succeeded, failures);
         }
+
+        _logger.Info(
+            $"[JobTask] 批量打印完成并已清理渲染产物: No={jobNo}, Parts={parts.Count}, " +
+            $"Copies={copies}, Duplex={isDuplex}");
+        return combinedWarning;
     }
 
     /// <summary>
@@ -274,6 +324,8 @@ public sealed partial class JobTaskExecutor
 
         for (var index = 0; index < parts.Count; index++)
         {
+            await TryHeartbeatAsync(jobId, index, parts.Count, ct).ConfigureAwait(false);
+
             var part = parts[index];
             var source = ResolvePartTemplate(sources, part);
 
@@ -300,7 +352,8 @@ public sealed partial class JobTaskExecutor
                         tableStartMarker: null,
                         tableEndMarker: null,
                         outputPath: sourcePath,
-                        ct: ct)
+                        ct: ct,
+                        removeParagraphPlaceholders: part.RemoveParagraphPlaceholders)
                     .ConfigureAwait(false);
 
                 await _renderer
@@ -331,6 +384,33 @@ public sealed partial class JobTaskExecutor
         _files.OpenWithShell(folder);
         _logger.Info($"[JobTask] 已打开批量保存输出目录: No={jobNo}");
         return null;
+    }
+
+    /// <summary>
+    /// 批量任务租约续期：每个 part 开始前调用一次，失败只记 Warn 不中断任务
+    /// （如老服务端没有 heartbeat 端点时保持向后兼容）。
+    /// </summary>
+    private async Task TryHeartbeatAsync(long jobId, int partIndex, int partCount, CancellationToken ct)
+    {
+        if (_jobClient is null || string.IsNullOrWhiteSpace(_serverBaseUrl) || string.IsNullOrWhiteSpace(_deviceKey))
+        {
+            return;
+        }
+
+        try
+        {
+            await _jobClient.HeartbeatAsync(_serverBaseUrl!, _deviceKey!, jobId, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn(
+                $"[JobTask] 批量任务续期失败（继续执行）: JobId={jobId}, Part={partIndex + 1}/{partCount}, " +
+                $"Error={HttpAgentClient.Truncate(ex.Message, 200)}");
+        }
     }
 
     /// <summary>按 part.TemplateId 找模板；只有单模板负载时容错回退（契约要求 part 必带 templateId）。</summary>

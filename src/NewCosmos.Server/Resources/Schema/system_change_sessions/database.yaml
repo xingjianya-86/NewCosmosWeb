@@ -1,0 +1,86 @@
+# 变更流程入口会话与快照库
+#
+# 生命周期：
+#   1) GET 表单 mode=family-correction / edit-family-info 时调用 EnsureOpen：
+#      无 Open 会话则固化入口时旧档快照（version=1）；已有且旧档未变则复用。
+#   2) 普通保存成功（原地更新旧档）后 RefreshAfterSave：刷新快照为保存后的最新状态，
+#      source_version=最新 updated_at，version+1，保留审计留痕。
+#   3) 结构变化转入成员变更成功（Committed）或取消（Cancelled）时关闭会话；
+#      request_id 记录触发的变更记录 ID 便于审计追溯。
+database: 变更流程会话库
+version: 1.0
+description: 家庭信息修正/编辑家庭信息入口快照与变更会话（同一档案同一模式仅一个 Open）
+
+tables:
+  - name: nc_sys_change_sessions
+    comment: "[系统] 变更流程入口会话 - 入口快照/乐观版本/状态与提交幂等键"
+    columns:
+      - name: id
+        type: bigserial
+        nullable: false
+        primaryKey: true
+        comment: 会话ID
+      - name: source_application_id
+        type: bigint
+        nullable: false
+        comment: 旧档ID（nc_biz_applications.id）
+      - name: mode
+        type: character varying(50)
+        nullable: false
+        comment: 入口模式：FamilyCorrection / EditFamilyInfo / MemberChange / Review
+      - name: status
+        type: character varying(20)
+        nullable: false
+        defaultValue: Open
+        comment: 会话状态：Open / Committed / Cancelled / Expired
+      - name: working_application_id
+        type: bigint
+        nullable: true
+        comment: 关联工作草稿ID（可空）
+      - name: source_version
+        type: timestamp with time zone
+        nullable: true
+        comment: 会话对应的旧档 updated_at 版本
+      - name: snapshot
+        type: jsonb
+        nullable: false
+        defaultValue: "'{}'::jsonb"
+        comment: 入口/保存后旧档业务快照（分类/金额/家庭人数/收入分项/updated_at）
+      - name: version
+        type: integer
+        nullable: false
+        defaultValue: 1
+        comment: 快照版本号，每次刷新或保存 +1
+      - name: request_id
+        type: character varying(100)
+        nullable: true
+        comment: 关闭会话时的幂等键/变更记录ID
+      - name: created_by
+        type: character varying(100)
+        nullable: true
+        comment: 创建人
+      - name: updated_by
+        type: character varying(100)
+        nullable: true
+        comment: 最近更新人
+      - name: created_at
+        type: timestamp with time zone
+        nullable: false
+        defaultValue: NOW()
+        comment: 创建时间
+      - name: updated_at
+        type: timestamp with time zone
+        nullable: false
+        defaultValue: NOW()
+        comment: 最近更新时间
+      - name: expires_at
+        type: timestamp with time zone
+        nullable: true
+        comment: 过期时间（可空）
+    indexes:
+      - name: uq_change_sessions_open
+        columns: [source_application_id, mode]
+        unique: true
+        where: "status = 'Open'"
+      - name: idx_change_sessions_source
+        columns: [source_application_id, mode, created_at]

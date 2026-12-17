@@ -230,13 +230,24 @@ public sealed class ElderlyCertImportApplyRequest
 
     /// <summary>为空表示应用全部可应用行；否则只应用指定 Excel 行号。</summary>
     public IReadOnlyList<int>? RowNumbers { get; set; }
+
+    /// <summary>行号 → 选中的照片文件名；未指定的行使用默认推荐候选。</summary>
+    public Dictionary<int, string>? PhotoSelections { get; set; }
 }
+
+public sealed record ElderlyCertPhotoCandidateDto(
+    string FileName,
+    string EntryName,
+    int SourceRowNo,
+    DateOnly? SubmittedAt,
+    bool IsRecommended);
 
 public sealed record ElderlyCertImportRowDto(
     int RowNo,
     string IdCard,
     string Name,
     string Village,
+    string Location,
     string CertStatus,
     string CertStatusText,
     string VerifyMethod,
@@ -248,7 +259,16 @@ public sealed record ElderlyCertImportRowDto(
     string MatchStatus,
     string MatchStatusText,
     string ErrorMessage,
-    long? TaskId);
+    long? TaskId,
+    int? MergedIntoRowNo,
+    string NameCheck,
+    string IdCardCheck,
+    string PhotoCheck,
+    string CheckStatus,
+    string CheckStatusText,
+    string CheckNote,
+    string SelectedPhotoFileName,
+    IReadOnlyList<ElderlyCertPhotoCandidateDto> PhotoCandidates);
 
 public sealed record ElderlyCertUnmatchedEntryDto(
     string EntryName,
@@ -271,6 +291,10 @@ public sealed record ElderlyCertImportPreviewResponse(
     int EvidenceMatched,
     int EvidenceMissing,
     int EvidenceUnmatched,
+    bool HasResultColumn,
+    int CheckPassRows,
+    int CheckWarnRows,
+    int CheckFailRows,
     string Summary,
     IReadOnlyList<ElderlyCertImportRowDto> Rows,
     IReadOnlyList<ElderlyCertUnmatchedEntryDto> UnmatchedEntries,

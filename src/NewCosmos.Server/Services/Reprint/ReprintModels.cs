@@ -123,6 +123,7 @@ public sealed record ReprintTemplateOption(
     string DocType,
     string FileType,
     IReadOnlyList<string> Categories,
+    int Copies,
     bool IsApplicable,
     bool IsDefaultSelected);
 
@@ -136,4 +137,5 @@ public sealed record ReprintPrintData(
     string Category,
     string? Status,
     Dictionary<string, string> Fields,
-    List<Dictionary<string, string>> TableRows);
+    List<Dictionary<string, string>> TableRows,
+    List<Dictionary<string, string>>? SupporterTableData = null);

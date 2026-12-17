@@ -606,7 +606,9 @@ public static class ChangeManagementQueryService
                         e.ChangeType, DictionaryConstants.ChangeType.HOUSEHOLD_DEATH, StringComparison.Ordinal))),
                 grace,
                 headInfo,
-                memberDtos));
+                memberDtos,
+                string.Equals(application.SourceType, ChainTypeConstants.IMPORTED_ARCHIVE, StringComparison.OrdinalIgnoreCase)
+                    && application.DataCompletedAt is null));
         }
         catch (Exception ex)
         {

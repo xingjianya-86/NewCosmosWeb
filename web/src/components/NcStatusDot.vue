@@ -65,7 +65,7 @@ withDefaults(
 
 .nc-status--idle .nc-status__dot {
   background-color: var(--nc-amber-light);
-  box-shadow: 0 0 0 3px rgba(150, 104, 28, 0.14);
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.14);
 }
 
 .nc-status--default {

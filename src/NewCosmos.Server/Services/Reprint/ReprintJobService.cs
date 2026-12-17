@@ -1,4 +1,5 @@
 using NewCosmos.Constants;
+using NewCosmos.Helpers;
 using NewCosmos.Models.Entities;
 using NewCosmos.Models.Results;
 using NewCosmos.Server.Contracts;
@@ -35,6 +36,7 @@ public sealed class ReprintJobService(
         string mode,
         int copies,
         bool isDuplex,
+        IReadOnlyDictionary<long, bool>? templateDuplex,
         long? printerBindingId,
         string? printerName,
         string batchNo,
@@ -71,7 +73,9 @@ public sealed class ReprintJobService(
                 dataResult.Message ?? "打印数据装配失败");
         }
 
-        var partsResult = await BuildPartsAsync(ids, dataResult.Value, null, user, ct);
+        var jobCopies = Math.Clamp(copies <= 0 ? 1 : copies, 1, 99);
+        var partsResult = await BuildPartsAsync(
+            ids, dataResult.Value, null, isDuplex, templateDuplex, jobCopies, user, ct);
         if (partsResult.IsFailure || partsResult.Value is null)
         {
             return Result.Failure<ReprintJobCreated>(
@@ -81,7 +85,7 @@ public sealed class ReprintJobService(
 
         var enqueueResult = await EnqueueAsync(
             provider.DomainKey, record, dataResult.Value, partsResult.Value,
-            normalizedMode, copies, isDuplex, targetResult.Value, batchNo, user, ct);
+            normalizedMode, jobCopies, isDuplex, targetResult.Value, batchNo, user, ct);
 
         if (enqueueResult.IsFailure || enqueueResult.Value is null)
         {
@@ -106,6 +110,7 @@ public sealed class ReprintJobService(
         string mode,
         int copies,
         bool isDuplex,
+        IReadOnlyDictionary<long, bool>? templateDuplex,
         long? printerBindingId,
         string? printerName,
         UserDto user,
@@ -135,6 +140,7 @@ public sealed class ReprintJobService(
         }
 
         var batchNo = NewBatchNo();
+        var jobCopies = Math.Clamp(copies <= 0 ? 1 : copies, 1, 99);
         var jobs = new List<ReprintBatchJobItem>();
         var errors = new List<string>();
         var templateCache = new Dictionary<long, PrintTemplateMetaRow>();
@@ -174,7 +180,8 @@ public sealed class ReprintJobService(
                 }
             }
 
-            var partsResult = await BuildPartsAsync(recordTemplateIds, dataResult.Value, templateCache, user, ct);
+            var partsResult = await BuildPartsAsync(
+                recordTemplateIds, dataResult.Value, templateCache, isDuplex, templateDuplex, jobCopies, user, ct);
             if (partsResult.IsFailure || partsResult.Value is null)
             {
                 errors.Add($"{record.Name}: {partsResult.Message ?? "模板加载失败"}");
@@ -183,7 +190,7 @@ public sealed class ReprintJobService(
 
             var enqueueResult = await EnqueueAsync(
                 provider.DomainKey, record, dataResult.Value, partsResult.Value,
-                normalizedMode, copies, isDuplex, targetResult.Value, batchNo, user, ct);
+                normalizedMode, jobCopies, isDuplex, targetResult.Value, batchNo, user, ct);
 
             if (enqueueResult.IsFailure || enqueueResult.Value is null)
             {
@@ -322,6 +329,9 @@ public sealed class ReprintJobService(
         IReadOnlyList<long> templateIds,
         ReprintPrintData data,
         Dictionary<long, PrintTemplateMetaRow>? templateCache,
+        bool defaultDuplex,
+        IReadOnlyDictionary<long, bool>? templateDuplex,
+        int jobCopies,
         UserDto user,
         CancellationToken ct)
     {
@@ -398,15 +408,32 @@ public sealed class ReprintJobService(
                     .ToList();
             }
 
+            // 模板配置份数（copiesByClassification → copies → 1）× 任务份数，与档案输出同口径；
+            // Agent 批量渲染器按 part.Copies 逐模板打印。
+            var partCopies = Math.Clamp(
+                TemplateConfigProbe.ResolveCopies(meta.ConfigJson, data.Classification) * jobCopies, 1, 99);
             var (_, extension) = ResolveFileType(meta.FileType);
-            parts.Add(new PrintBatchPart
+            var isDuplex = templateDuplex?.GetValueOrDefault(meta.Id, defaultDuplex) ?? defaultDuplex;
+
+            // CopiesBySupporter 模板（赡养费承诺书等）按人展开成逐 part：
+            // 批量渲染器一个 part 只出一份文书，不会自己按人迭代；与档案输出/PrintJobEndpoints 同口径。
+            var expandedParts = SupporterPartExpander.Expand(
+                meta.ConfigJson, fields, data.SupporterTableData);
+            foreach (var expanded in expandedParts)
             {
-                TemplateId = meta.Id,
-                TemplateName = meta.Name,
-                FileName = BuildFileName(meta.Name, extension),
-                Fields = fields,
-                TableRows = tableRows
-            });
+                parts.Add(new PrintBatchPart
+                {
+                    TemplateId = meta.Id,
+                    TemplateName = meta.Name,
+                    FileName = expanded.NameSuffix is null
+                        ? BuildFileName(meta.Name, extension)
+                        : BuildFileName($"{meta.Name}_{expanded.NameSuffix}", extension),
+                    Copies = partCopies,
+                    IsDuplex = isDuplex,
+                    Fields = expanded.Fields,
+                    TableRows = expanded.NameSuffix is null ? tableRows : []
+                });
+            }
         }
 
         return Result.Success(parts);

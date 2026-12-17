@@ -346,7 +346,6 @@ onMounted(() => {
     <NcPageHeader
       title="数据字典管理"
       description="维护系统数据字典分类与字典项"
-      kicker="系统 · 数据中心"
     >
       <template #actions>
         <el-button :icon="Refresh" :loading="syncing" @click="handleSyncSchema">

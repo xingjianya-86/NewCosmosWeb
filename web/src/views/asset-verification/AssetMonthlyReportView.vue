@@ -13,6 +13,7 @@ import type {
   MonthlyReportStatus,
 } from '@/api/assetMonthlyReport'
 import { listPrinters } from '@/api/printers'
+import { waitForPrintPreview } from '@/composables/usePrintPreview'
 import type { PrinterBinding } from '@/types/api'
 import NcCard from '@/components/NcCard.vue'
 import NcPageHeader from '@/components/NcPageHeader.vue'
@@ -47,7 +48,7 @@ const printersError = ref('')
 const outputStatus = ref<MonthlyReportStatus | 'all'>('0')
 const outputAction = ref<'preview' | 'print' | null>(null)
 const copies = ref(1)
-const isDuplex = ref(false)
+const isDuplex = ref(true)
 let requestTicket = 0
 
 interface OutputStatusOption {
@@ -417,11 +418,15 @@ async function handleOutput(mode: 'preview' | 'print'): Promise<void> {
       copies: copies.value,
       isDuplex: isDuplex.value,
     })
-    ElMessage.success(
-      mode === 'preview'
-        ? `已推送到 PC 端预览（${result.jobNo}）`
-        : `已推送打印任务（${result.jobNo}）`,
-    )
+    if (mode === 'preview') {
+      ElMessage.success(`已推送预览任务（${result.jobNo}），完成后将弹出预览`)
+      void waitForPrintPreview(result.id, {
+        title: `核查${reportTypeLabel.value}表预览`,
+        jobNo: result.jobNo,
+      })
+    } else {
+      ElMessage.success(`已推送打印任务（${result.jobNo}）`)
+    }
   } catch (error) {
     ElMessage.error(
       getErrorMessage(error, mode === 'preview' ? '推送预览失败' : '推送打印失败'),
@@ -450,7 +455,6 @@ onMounted(() => {
     <NcPageHeader
       :title="pageTitle"
       description="核对名册 · 数据导出"
-      kicker="救助业务 / 经济状况核对"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="router.push('/asset-verification')">

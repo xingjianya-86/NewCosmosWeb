@@ -115,6 +115,14 @@ public sealed class PhotoPrintService(
                     ? PhotoCategoryConstants.OTHER_CERT
                     : row.PhotoCategory!;
 
+                var effectiveLayout = layout ?? PhotoLayoutConstants.DefaultForCategory(category);
+                if (PhotoLayoutConstants.IsCorner(effectiveLayout)
+                    && !string.Equals(category, PhotoCategoryConstants.PERSON_PHOTO, StringComparison.Ordinal))
+                {
+                    failures.Add($"{label}：特殊位置仅适用于本人照片/证件照");
+                    continue;
+                }
+
                 var request = new PrintJobRequest
                 {
                     BusinessType = PrintBusinessTypes.ArchivePhoto,
@@ -127,7 +135,7 @@ public sealed class PhotoPrintService(
                     IsDuplex = false,
                     JobKind = PrintJobConstants.JobKindPhoto,
                     PhotoData = data.Value,
-                    PhotoLayout = layout ?? PhotoLayoutConstants.DefaultForCategory(category),
+                    PhotoLayout = effectiveLayout,
                     PhotoCategory = category,
                     RequestedBy = userId,
                     RequestedByName = requestedByName,

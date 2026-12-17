@@ -4,8 +4,10 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   ArrowLeft,
+  Calendar,
   Camera,
   Document,
+  FolderOpened,
   Printer,
   Refresh,
   Search,
@@ -15,6 +17,7 @@ import {
 import { ApiError, getErrorMessage } from '@/api/http'
 import { listPrinters } from '@/api/printers'
 import { listPrintJobs } from '@/api/archivePrint'
+import { openPrintPreview } from '@/composables/usePrintPreview'
 import {
   createArchiveProofJob,
   getArchiveCurrent,
@@ -424,7 +427,7 @@ const printers = ref<PrinterBinding[]>([])
 const selectedPrinterId = ref<number | null>(null)
 const printerError = ref('')
 const copies = ref(1)
-const isDuplex = ref(false)
+const isDuplex = ref(true)
 
 const selectedPrinter = computed(
   () =>
@@ -573,7 +576,9 @@ async function submitJob(mode: ArchiveProofJobMode): Promise<void> {
       isDuplex: isDuplex.value,
       submittedAt: new Date(),
     }
-    ElMessage.success('已推送本机 Agent')
+    ElMessage.success(
+      mode === 'preview' ? '已提交预览任务，完成后将弹出预览' : '已推送本机 Agent',
+    )
     startPolling()
     if (mode !== 'preview') void loadHistory()
   } catch (error) {
@@ -627,7 +632,16 @@ async function refreshJobStatus(silent: boolean): Promise<void> {
       }
       if (isArchiveJobTerminal(found.status)) {
         stopPolling()
-        if (record.mode !== 'preview') void loadHistory()
+        if (record.mode === 'preview') {
+          if (found.status === 'Completed' || found.status === 'Succeeded') {
+            void openPrintPreview(found.id || record.job.id, {
+              title: `证明预览 · ${record.templateName || '证明文书'}`,
+              jobNo: found.jobNo || record.job.jobNo,
+            })
+          }
+        } else {
+          void loadHistory()
+        }
       }
     }
     pollTicks += 1
@@ -708,7 +722,6 @@ onBeforeUnmount(stopPolling)
     <NcPageHeader
       title="救助档案管理"
       description="低收入人口历史档案检索查阅"
-      kicker="社会救助 · 档案查阅"
     >
       <template #actions>
         <el-button :icon="ArrowLeft" @click="goWorkbench">返回工作台</el-button>
@@ -722,15 +735,15 @@ onBeforeUnmount(stopPolling)
         <NcStat
           label="归档总数（件）"
           :value="totalArchivesText"
-          tone="ink"
-          compact
+          tone="seal"
+          :icon="FolderOpened"
           :hint="statsError ? '统计加载失败' : ''"
         />
         <NcStat
           label="当月归档（件）"
           :value="monthlyArchivesText"
-          tone="seal"
-          compact
+          tone="pine"
+          :icon="Calendar"
           :hint="statsError ? '统计加载失败' : ''"
         />
       </div>
@@ -1463,7 +1476,7 @@ onBeforeUnmount(stopPolling)
   max-width: 130px;
   padding: 2px 8px;
   overflow: hidden;
-  border: 1px solid rgba(171, 50, 39, 0.4);
+  border: 1px solid rgba(37, 99, 235, 0.4);
   border-radius: var(--nc-radius-xs);
   background-color: var(--nc-seal-wash);
   font-size: var(--nc-text-xs);
