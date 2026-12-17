@@ -12,6 +12,7 @@ import type {
 } from '@/types/elderly'
 import NcCard from '@/components/NcCard.vue'
 import NcPageHeader from '@/components/NcPageHeader.vue'
+import { waitForPrintPreview } from '@/composables/usePrintPreview'
 
 /* ───────────────────────── 基础状态 ───────────────────────── */
 
@@ -105,14 +106,14 @@ const MODE_LABELS: Record<ElderlyReportJobMode, string> = {
 }
 
 const MODE_DESCRIPTIONS: Record<ElderlyReportJobMode, string> = {
-  preview: '已推送到 PC 端预览',
+  preview: '预览由本机 Agent 生成并回传到当前浏览器展示',
   print: '已推送到 PC 端打印',
   save: '保存到本机输出目录并打开',
   'open-folder': '已请求本机打开输出目录',
 }
 
 const MODE_SUCCESS_MESSAGES: Record<ElderlyReportJobMode, string> = {
-  preview: '已推送到 PC 端预览',
+  preview: '已提交预览任务，完成后将弹出预览',
   print: '已推送打印任务',
   save: '已保存到本机输出目录并打开',
   'open-folder': '已请求本机打开输出目录',
@@ -196,6 +197,12 @@ async function submitJob(
       submittedAt: new Date(),
     }
     ElMessage.success(MODE_SUCCESS_MESSAGES[mode])
+    if (mode === 'preview') {
+      void waitForPrintPreview(job.id, {
+        title: '高龄津贴月报表预览',
+        jobNo: job.jobNo,
+      })
+    }
   } catch (error) {
     ElMessage.error(getErrorMessage(error, MODE_ERROR_FALLBACKS[mode]))
   } finally {
@@ -415,11 +422,11 @@ function handleOpenFolder(): void {
         </NcCard>
       </div>
 
-      <!-- 右栏：Web 不能内嵌本机 PDF，改为任务状态面板 -->
+      <!-- 右栏：任务状态面板（预览 PDF 由全局弹窗回传到当前浏览器展示） -->
       <div class="report-right">
         <NcCard
           title="预览 / 任务状态"
-          subtitle="Web 端不内嵌本机 PDF；预览、打印与保存均由 PC Agent 执行"
+          subtitle="预览由本机 Agent 生成并回传到当前浏览器查看；打印与保存由 PC Agent 执行"
           padding="lg"
         >
           <el-skeleton v-if="loading && !lastJob" :rows="6" animated />

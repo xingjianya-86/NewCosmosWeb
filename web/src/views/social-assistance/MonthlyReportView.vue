@@ -1,10 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowLeft, Download, Printer, Refresh, View } from '@element-plus/icons-vue'
+import { ArrowLeft, Download, FolderOpened, Printer, Refresh, View } from '@element-plus/icons-vue'
+import { describePrintJobError, listPrintJobs } from '@/api/archivePrint'
+import type { PrintJobListItem } from '@/api/archivePrint'
 import { getErrorMessage } from '@/api/http'
+import { listPrinters } from '@/api/printers'
+import { openPrintPreview } from '@/composables/usePrintPreview'
+import type { PrinterBinding } from '@/types/api'
 import {
+  createMonthlyReportPrintJob,
   deleteMonthlyReport,
   exportMonthlyReport,
   generateMonthlyReport,
@@ -15,6 +21,10 @@ import {
   getMonthlyReportSummary,
   listMonthlyReportHistory,
   saveMonthlyReportMeeting,
+} from '@/api/monthlyReport'
+import type {
+  MonthlyReportPrintJobResult,
+  MonthlyReportPrintMode,
 } from '@/api/monthlyReport'
 import type {
   MonthlyClassifiedAddRow,
@@ -767,6 +777,7 @@ async function handleFilterChange(): Promise<void> {
   previewError.value = ''
   previewGeneratedAt.value = null
   resetDataCaches()
+  clearOutputState()
   await Promise.all([loadSummary(), loadMeeting()])
 }
 
@@ -930,9 +941,9 @@ function handleAttendanceClosed(): void {
  * 旧版流程：勾选「会议记录」时先询问是否重新录入出席/缺席；
  * 返回 false 表示流程中止（弹窗已打开或用户关闭了询问框）。
  */
-async function ensureAttendanceChoice(): Promise<boolean> {
+async function ensureAttendanceChoice(defs: FormDefinition[] = selectedForms.value): Promise<boolean> {
   if (skipAttendancePrompt.value) return true
-  if (!selectedForms.value.some((form) => form.kind === 'meeting')) return true
+  if (!defs.some((form) => form.kind === 'meeting')) return true
 
   try {
     await ElMessageBox.confirm(
@@ -984,8 +995,298 @@ async function handleSaveMeeting(): Promise<void> {
 const generating = ref(false)
 const exporting = ref<'Excel' | 'Csv' | ''>('')
 const exportingCsv = ref(false)
+
+/* ───────────────────────── PC 端表单输出（Office 模板 + Agent） ───────────────────────── */
+
+type OutputMode = MonthlyReportPrintMode
+
+interface LastOutputState {
+  job: MonthlyReportPrintJobResult
+  mode: OutputMode
+  skippedForms: { formKey: string; reason: string }[]
+  submittedAt: Date
+}
+
 const copies = ref(1)
-const pcDialogVisible = ref(false)
+const isDuplex = ref(true)
+const printers = ref<PrinterBinding[]>([])
+const printersLoading = ref(false)
+const printersError = ref('')
+const outputAction = ref<OutputMode | null>(null)
+const lastOutput = ref<LastOutputState | null>(null)
+const lastJobDetail = ref<PrintJobListItem | null>(null)
+const outputStatusLoading = ref(false)
+
+const OUTPUT_TERMINAL_STATUSES = ['Completed', 'Failed']
+const OUTPUT_POLL_INTERVAL_MS = 3000
+const OUTPUT_POLL_MAX_MS = 20 * 60 * 1000
+let outputPollTimer: number | null = null
+let outputPollStartedAt = 0
+let outputNotifiedJobId = 0
+
+/** 固定默认打印机：优先 isDefault，其次第一台（与服务端 ResolveTargetAsync 顺序一致）。 */
+const defaultPrinter = computed(
+  () => printers.value.find((printer) => printer.isDefault) ?? printers.value[0] ?? null,
+)
+
+const printerText = computed(() => {
+  if (printersLoading.value) {
+    return '正在读取默认打印机…'
+  }
+
+  const printer = defaultPrinter.value
+  if (!printer) {
+    return '当前账号未绑定打印机'
+  }
+
+  return `${printer.deviceName} · ${printer.printerName} · ${printer.online ? '在线' : '离线'}`
+})
+
+/** 输出类任务（含打开目录）都需要默认绑定且 Agent 在线，否则任务无人认领。 */
+const canSubmitOutput = computed(
+  () => defaultPrinter.value?.online === true && outputAction.value === null,
+)
+
+const outputStatus = computed(
+  () => lastJobDetail.value?.status ?? lastOutput.value?.job.status ?? '',
+)
+
+const outputStatusText = computed(() => {
+  switch (outputStatus.value) {
+    case 'Pending':
+    case 'BatchPending':
+      return '待打印'
+    case 'Processing':
+      return '处理中'
+    case 'Completed':
+      return '已完成'
+    case 'Failed':
+      return '失败'
+    default:
+      return outputStatus.value || '待打印'
+  }
+})
+
+const outputStatusTagType = computed<'success' | 'warning' | 'danger' | 'info'>(() => {
+  switch (outputStatus.value) {
+    case 'Completed':
+      return 'success'
+    case 'Failed':
+      return 'danger'
+    case 'Processing':
+      return 'warning'
+    default:
+      return 'info'
+  }
+})
+
+const outputJobError = computed(() => {
+  const detail = lastJobDetail.value
+  if (!detail) return { text: '', isError: false }
+  const display = describePrintJobError(detail)
+  // Completed 任务的 error_message 是 Agent 的降级/警告文案，不按错误标红。
+  return { text: display.text, isError: display.isError && detail.status !== 'Completed' }
+})
+
+const outputSkippedText = computed(() =>
+  (lastOutput.value?.skippedForms ?? [])
+    .map((item) => `${item.formKey}（${item.reason}）`)
+    .join('；'),
+)
+
+function outputModeLabel(mode: OutputMode): string {
+  switch (mode) {
+    case 'preview':
+      return '预览 PDF'
+    case 'print':
+      return '打印'
+    case 'save':
+      return '保存到 PC'
+    case 'open-folder':
+      return '打开输出目录'
+    default:
+      return mode
+  }
+}
+
+async function loadPrinterBindings(): Promise<void> {
+  const hadError = printersError.value
+  printersLoading.value = true
+  printersError.value = ''
+  try {
+    printers.value = await listPrinters()
+  } catch (error) {
+    // 刷新失败保留上次已知列表（若已有），首次失败置空并提示
+    if (!printers.value.length) {
+      printersError.value = getErrorMessage(error, '打印机绑定加载失败')
+    } else if (!hadError) {
+      printersError.value = getErrorMessage(error, '打印机绑定刷新失败')
+    }
+  } finally {
+    printersLoading.value = false
+  }
+}
+
+function stopOutputPolling(): void {
+  if (outputPollTimer !== null) {
+    window.clearInterval(outputPollTimer)
+    outputPollTimer = null
+  }
+}
+
+function clearOutputState(): void {
+  stopOutputPolling()
+  lastOutput.value = null
+  lastJobDetail.value = null
+  outputNotifiedJobId = 0
+}
+
+function startOutputPolling(): void {
+  stopOutputPolling()
+  outputPollStartedAt = Date.now()
+  outputPollTimer = window.setInterval(() => {
+    if (Date.now() - outputPollStartedAt > OUTPUT_POLL_MAX_MS) {
+      stopOutputPolling()
+      return
+    }
+    void refreshOutputStatus(true)
+  }, OUTPUT_POLL_INTERVAL_MS)
+  void refreshOutputStatus(true)
+}
+
+/**
+ * 刷新最近一次任务的队列状态（GET /api/print/jobs）。
+ * silent=true 用于轮询，仅在状态首次变为终态时弹提示；手动刷新失败才报错。
+ */
+async function refreshOutputStatus(silent = false): Promise<void> {
+  const job = lastOutput.value?.job
+  if (!job) return
+  if (!silent) outputStatusLoading.value = true
+  try {
+    const page = await listPrintJobs({ pageIndex: 1, pageSize: 20 })
+    const match = page.items.find((item) => item.id === job.id)
+    if (!match) return
+
+    lastJobDetail.value = match
+    if (OUTPUT_TERMINAL_STATUSES.includes(match.status)) {
+      stopOutputPolling()
+      if (outputNotifiedJobId !== match.id) {
+        outputNotifiedJobId = match.id
+        if (match.status === 'Completed') {
+          const note = describePrintJobError(match).text
+          ElMessage.success(
+            note
+              ? `${outputModeLabel(lastOutput.value!.mode)}任务已完成（${job.jobNo}）：${note}`
+              : `${outputModeLabel(lastOutput.value!.mode)}任务已完成（${job.jobNo}）`,
+          )
+          if (lastOutput.value?.mode === 'preview') {
+            void openPrintPreview(match.id || job.id, {
+              title: '社会救助月报表预览',
+              jobNo: match.jobNo || job.jobNo,
+            })
+          }
+        } else {
+          ElMessage.error(
+            `${outputModeLabel(lastOutput.value!.mode)}任务失败（${job.jobNo}）：${describePrintJobError(match).text || 'Agent 未提供失败原因'}`,
+          )
+        }
+      }
+    }
+  } catch (error) {
+    if (!silent) {
+      ElMessage.error(getErrorMessage(error, '任务状态刷新失败'))
+    }
+  } finally {
+    if (!silent) outputStatusLoading.value = false
+  }
+}
+
+async function runOutput(mode: OutputMode, defs: FormDefinition[]): Promise<void> {
+  const printer = defaultPrinter.value
+  if (!printer) {
+    ElMessage.warning('当前账号未绑定打印机，请先在打印机绑定页生成绑定码并在本机 Agent 完成绑定')
+    return
+  }
+  if (!printer.online) {
+    ElMessage.warning('默认打印机离线，请先启动本机 PC Agent 并刷新打印机状态')
+    return
+  }
+
+  outputAction.value = mode
+  try {
+    const result = await createMonthlyReportPrintJob({
+      mode,
+      year: selectedYear.value,
+      month: selectedMonth.value,
+      town: townParam.value,
+      formKeys: mode === 'open-folder' ? [] : defs.map((def) => def.key),
+      copies: copies.value,
+      isDuplex: isDuplex.value,
+    })
+
+    stopOutputPolling()
+    outputNotifiedJobId = 0
+    lastJobDetail.value = null
+    lastOutput.value = {
+      job: result,
+      mode,
+      skippedForms: result.skippedForms ?? [],
+      submittedAt: new Date(),
+    }
+
+    const successText: Record<OutputMode, string> = {
+      preview: `已推送预览任务（${result.jobNo}），完成后将弹出预览`,
+      print: `已推送打印任务（${result.jobNo}），共 ${result.partCount} 页`,
+      save: `已推送保存任务（${result.jobNo}），共 ${result.partCount} 个文件将保存到 PC 端输出目录`,
+      'open-folder': `已推送打开输出目录任务（${result.jobNo}）`,
+    }
+    ElMessage.success(successText[mode])
+
+    if (result.skippedForms?.length) {
+      ElMessage.info(
+        `以下表单本周期无数据，已跳过：${result.skippedForms.map((item) => item.formKey).join('、')}`,
+      )
+    }
+
+    startOutputPolling()
+  } catch (error) {
+    const fallback: Record<OutputMode, string> = {
+      preview: '推送预览任务失败',
+      print: '推送打印任务失败',
+      save: '推送保存任务失败',
+      'open-folder': '推送打开输出目录任务失败',
+    }
+    ElMessage.error(getErrorMessage(error, fallback[mode]))
+  } finally {
+    outputAction.value = null
+  }
+}
+
+/**
+ * 页面输出入口：校验勾选/打印机 → 含会议记录时先确认出席/缺席 → 提交 PC Agent 任务。
+ * all=true 仅用于「保存全部到 PC」（不依赖勾选）。
+ */
+async function handleOutput(mode: OutputMode, all = false): Promise<void> {
+  if (outputAction.value !== null) return
+  const defs = mode === 'open-folder' ? [] : all ? [...formDefinitions] : [...selectedForms.value]
+
+  if (mode !== 'open-folder' && defs.length === 0) {
+    ElMessage.warning(
+      mode === 'save' ? '请先勾选要保存的报表表单' : mode === 'print' ? '请先勾选要打印的报表表单' : '请先勾选要预览的报表表单',
+    )
+    return
+  }
+
+  const proceed = await ensureAttendanceChoice(defs)
+  if (!proceed) {
+    if (attendanceVisible.value) {
+      pendingAfterAttendance.value = () => handleOutput(mode, all)
+    }
+    return
+  }
+
+  await runOutput(mode, defs)
+}
 
 async function handleGenerate(overwrite: boolean): Promise<void> {
   if (overwrite) {
@@ -1067,10 +1368,6 @@ async function handleExport(format: MonthlyReportExportFormat): Promise<void> {
   } finally {
     exporting.value = ''
   }
-}
-
-function openPcPrintDialog(): void {
-  pcDialogVisible.value = true
 }
 
 /* ───────────────────────── 选中表单数据导出（CSV） ───────────────────────── */
@@ -1327,7 +1624,11 @@ const currentGenerated = computed(() => {
 
 onMounted(async () => {
   await loadOptions()
-  await Promise.all([loadSummary(), loadMeeting(), loadHistory()])
+  await Promise.all([loadSummary(), loadMeeting(), loadHistory(), loadPrinterBindings()])
+})
+
+onUnmounted(() => {
+  stopOutputPolling()
 })
 </script>
 
@@ -1513,22 +1814,148 @@ onMounted(async () => {
             Web 端未接入，请在 PC 端旧版生成。
           </p>
 
-          <div class="copy-row">
-            <span class="field-label">打印份数（PC 端）</span>
-            <el-input-number v-model="copies" :min="1" :max="99" size="small" controls-position="right" />
-          </div>
+          <div class="output-panel">
+            <div class="output-panel__head">
+              <span class="field-label">报表表单输出（Office 模板 · PC Agent）</span>
+              <span
+                class="printer-text"
+                :class="{
+                  'is-offline': defaultPrinter && !defaultPrinter.online,
+                  'is-missing': !defaultPrinter,
+                }"
+              >
+                默认打印机：{{ printerText }}
+              </span>
+              <el-button
+                link
+                type="primary"
+                size="small"
+                :loading="printersLoading"
+                @click="loadPrinterBindings()"
+              >
+                刷新
+              </el-button>
+            </div>
+            <p v-if="printersError" class="printer-error">{{ printersError }}</p>
 
-          <div class="form-actions">
-            <el-button
-              type="primary"
-              :icon="View"
-              :loading="previewLoading"
-              :disabled="!hasSelection"
-              @click="handlePreview"
-            >
-              预览选中表单
-            </el-button>
-            <el-button :icon="Printer" @click="openPcPrintDialog">前往 PC 端打印</el-button>
+            <div class="output-options">
+              <span class="field-label">打印份数</span>
+              <el-input-number
+                v-model="copies"
+                :min="1"
+                :max="99"
+                size="small"
+                controls-position="right"
+              />
+              <el-checkbox v-model="isDuplex">双面打印</el-checkbox>
+            </div>
+
+            <div class="form-actions">
+              <el-button
+                type="primary"
+                :icon="View"
+                :loading="previewLoading"
+                :disabled="!hasSelection"
+                @click="handlePreview"
+              >
+                页面预览
+              </el-button>
+              <el-button
+                type="primary"
+                :icon="Printer"
+                :loading="outputAction === 'preview'"
+                :disabled="!canSubmitOutput || !hasSelection"
+                @click="handleOutput('preview')"
+              >
+                预览 PDF（PC 端）
+              </el-button>
+            </div>
+
+            <div class="form-actions form-actions--split">
+              <el-button
+                type="primary"
+                plain
+                :icon="Printer"
+                :loading="outputAction === 'print'"
+                :disabled="!canSubmitOutput || !hasSelection"
+                @click="handleOutput('print')"
+              >
+                打印
+              </el-button>
+              <el-button
+                :loading="outputAction === 'save'"
+                :disabled="!canSubmitOutput || !hasSelection"
+                @click="handleOutput('save')"
+              >
+                保存选中到 PC
+              </el-button>
+            </div>
+
+            <div class="form-actions form-actions--split">
+              <el-button
+                :loading="outputAction === 'save'"
+                :disabled="!canSubmitOutput"
+                @click="handleOutput('save', true)"
+              >
+                保存全部到 PC
+              </el-button>
+              <el-button
+                :icon="FolderOpened"
+                :loading="outputAction === 'open-folder'"
+                :disabled="!canSubmitOutput"
+                @click="handleOutput('open-folder')"
+              >
+                打开输出目录
+              </el-button>
+            </div>
+
+            <div v-if="lastOutput" class="job-card">
+              <div class="job-card__head">
+                <span class="job-mode">{{ outputModeLabel(lastOutput.mode) }}</span>
+                <el-tag size="small" :type="outputStatusTagType">{{ outputStatusText }}</el-tag>
+                <el-button
+                  link
+                  type="primary"
+                  size="small"
+                  :loading="outputStatusLoading"
+                  @click="refreshOutputStatus()"
+                >
+                  刷新状态
+                </el-button>
+              </div>
+              <dl class="job-meta">
+                <div>
+                  <dt>任务号</dt>
+                  <dd class="job-no">{{ lastOutput.job.jobNo }}</dd>
+                </div>
+                <div>
+                  <dt>输出页数</dt>
+                  <dd>{{ lastOutput.job.partCount }} 页</dd>
+                </div>
+                <div>
+                  <dt>提交时间</dt>
+                  <dd>{{ formatDateTime(lastOutput.submittedAt.toISOString()) }}</dd>
+                </div>
+              </dl>
+              <p v-if="lastOutput.skippedForms.length" class="job-skipped">
+                无数据跳过：{{ outputSkippedText }}
+              </p>
+              <p
+                v-if="outputJobError.text"
+                class="job-message"
+                :class="{ 'is-warning': !outputJobError.isError }"
+              >
+                {{ outputJobError.text }}
+              </p>
+              <p v-if="defaultPrinter && defaultPrinter.online" class="job-hint">
+                预览会在 PC 端打开合并 PDF；打印/保存由 PC Agent 执行，请保持 Agent 在线。
+              </p>
+            </div>
+
+            <p class="field-hint">
+              预览生成合并 PDF 并在 PC 端打开；打印、保存由当前账号默认绑定的 PC Agent 执行（份数、双面仅对打印生效）；
+              含会议记录时需 PC 端 Agent 已升级到支持成员段落处理的新版本。
+            </p>
           </div>
 
           <div class="form-actions form-actions--split">
@@ -1922,44 +2349,6 @@ onMounted(async () => {
       </template>
     </el-dialog>
 
-    <!-- PC 端打印说明（Web 无 Office/PC Agent 管线，不伪造打印） -->
-    <el-dialog v-model="pcDialogVisible" title="前往 PC 端打印" width="620px" append-to-body>
-      <div class="pc-dialog">
-        <p>
-          Web 端未接入 Office 模板渲染与 PC Agent 打印管线，无法像旧版桌面端那样直接生成 PDF
-          并打印报表表单，因此这里不提供“打印”按钮的模拟结果。
-        </p>
-        <ul>
-          <li>月报汇总可直接在本页导出 Excel / CSV（调用 Core ExportAsync）。</li>
-          <li>
-            需要《新增救助明细》《停保汇总表》《保障金增发/减发表》《分类施保》《自然减员》
-            《退出对象纠治》《临时救助新增》《会议记录》等表单的 xlsx/docx 源文件或纸质打印件时，
-            请在 PC 端旧版「救助月报表」按相同年月 / 乡镇生成并打印。
-          </li>
-          <li>打印份数：<strong>{{ copies }}</strong> 份（仅 PC 端生效）。</li>
-        </ul>
-        <div class="pc-actions">
-          <el-button
-            type="primary"
-            :loading="exporting === 'Excel'"
-            :disabled="exporting !== ''"
-            @click="handleExport('Excel')"
-          >
-            导出汇总 Excel
-          </el-button>
-          <el-button
-            :loading="exporting === 'Csv'"
-            :disabled="exporting !== ''"
-            @click="handleExport('Csv')"
-          >
-            导出汇总 CSV
-          </el-button>
-        </div>
-      </div>
-      <template #footer>
-        <el-button @click="pcDialogVisible = false">关闭</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
@@ -2253,12 +2642,141 @@ onMounted(async () => {
   line-height: 1.65;
 }
 
-.copy-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+.output-panel {
   margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--nc-line-faint);
+  border-radius: var(--nc-radius-sm);
+  background-color: var(--nc-paper-3);
+}
+
+.output-panel__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.output-panel__head .field-label {
+  margin-right: auto;
+}
+
+.printer-text {
+  color: var(--nc-ink-2);
+  font-size: var(--nc-text-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.printer-text.is-offline,
+.printer-text.is-missing {
+  color: var(--nc-seal);
+}
+
+.printer-error {
+  margin-top: 4px;
+  color: var(--nc-seal);
+  font-size: var(--nc-text-xs);
+}
+
+.output-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 10px;
+}
+
+.output-options .field-label {
+  color: var(--nc-ink-2);
+  font-size: var(--nc-text-sm);
+}
+
+.output-panel .form-actions {
+  margin-top: 10px;
+}
+
+.output-panel .field-hint {
+  margin-top: 10px;
+}
+
+.job-card {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--nc-line-faint);
+  border-left: 3px solid var(--nc-seal);
+  border-radius: var(--nc-radius-sm);
+  background-color: var(--nc-paper-soft);
+}
+
+.job-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.job-card__head .el-button {
+  margin-left: auto;
+}
+
+.job-mode {
+  color: var(--nc-ink);
+  font-family: var(--nc-font-serif);
+  font-size: var(--nc-text-base);
+  font-weight: 700;
+}
+
+.job-meta {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 12px;
+  margin: 8px 0 0;
+}
+
+.job-meta div {
+  min-width: 0;
+}
+
+.job-meta dt {
+  color: var(--nc-muted);
+  font-size: var(--nc-text-xs);
+}
+
+.job-meta dd {
+  margin: 2px 0 0;
+  color: var(--nc-ink-2);
+  font-size: var(--nc-text-sm);
+  overflow-wrap: anywhere;
+}
+
+.job-no {
+  font-family: var(--nc-font-mono);
+}
+
+.job-skipped,
+.job-message,
+.job-hint {
+  margin-top: 6px;
+  font-size: var(--nc-text-xs);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.job-skipped {
+  color: var(--nc-ink-2);
+}
+
+.job-message {
+  color: var(--nc-seal);
+}
+
+.job-message.is-warning {
+  color: var(--nc-ink-2);
+}
+
+.job-hint {
+  color: var(--nc-muted);
 }
 
 .form-actions {
@@ -2693,32 +3211,6 @@ onMounted(async () => {
   text-align: center;
 }
 
-.pc-dialog {
-  color: var(--nc-ink-2);
-  font-size: var(--nc-text-sm);
-  line-height: 1.75;
-}
-
-.pc-dialog ul {
-  margin: 8px 0;
-  padding-left: 20px;
-}
-
-.pc-dialog li {
-  margin-bottom: 4px;
-}
-
-.pc-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 10px;
-}
-
-.pc-actions :deep(.el-button) {
-  margin-left: 0;
-}
-
 @media (max-width: 1200px) {
   .report-layout {
     grid-template-columns: minmax(0, 390px) minmax(0, 1fr);
@@ -2750,6 +3242,10 @@ onMounted(async () => {
 
   .form-actions,
   .form-actions--split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .job-meta {
     grid-template-columns: minmax(0, 1fr);
   }
 

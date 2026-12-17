@@ -12,9 +12,10 @@
  * - POST   /api/social-assistance/monthly-report/meeting
  * - GET    /api/social-assistance/monthly-report/meeting-attendance?year=&month=&town=
  * - GET    /api/social-assistance/monthly-report/export?year=&month=&format=Excel|Csv
+ * - POST   /api/social-assistance/monthly-report/print-jobs  表单预览/打印/保存（PC Agent 批量任务）
  *
- * 打印/Office 模板渲染不在 Server（无 COM / PC Agent 管线），
- * 页面只做数据结构化预览 + 汇总报表下载，不伪造打印结果。
+ * 表单的 Office 模板渲染与打印由 PC Agent 完成，Server 只做参数校验、数据装配与任务入队；
+ * 页面仍保留数据结构化预览与汇总报表下载。
  */
 
 import type {
@@ -247,4 +248,42 @@ export async function exportMonthlyReport(
 
   saveBlob(blob, fileName)
   return { fileName }
+}
+
+/** 表单输出模式：预览 PDF / 打印 / 保存源文件+PDF 到 PC 输出目录 / 打开输出目录。 */
+export type MonthlyReportPrintMode = 'preview' | 'print' | 'save' | 'open-folder'
+
+export interface MonthlyReportPrintJobRequest {
+  mode: MonthlyReportPrintMode
+  year: number
+  month: number
+  /** 空 / '全部' 表示不限乡镇。 */
+  town?: string
+  /** open-folder 可为空；其余模式至少一个。 */
+  formKeys: string[]
+  copies?: number
+  isDuplex?: boolean
+}
+
+export interface MonthlyReportSkippedForm {
+  formKey: string
+  reason: string
+}
+
+export interface MonthlyReportPrintJobResult {
+  id: number
+  jobNo: string
+  status: string
+  jobKind: string
+  partCount: number
+  skippedForms: MonthlyReportSkippedForm[]
+}
+
+/** 创建月报表单批量任务（固定使用当前账号默认绑定打印机）。 */
+export function createMonthlyReportPrintJob(
+  request: MonthlyReportPrintJobRequest,
+): Promise<MonthlyReportPrintJobResult> {
+  return apiHttp
+    .post<MonthlyReportPrintJobResult>(`${REPORT_BASE}/print-jobs`, request)
+    .then((response) => response.data)
 }

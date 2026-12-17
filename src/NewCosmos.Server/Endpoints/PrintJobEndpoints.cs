@@ -5,6 +5,7 @@ using NewCosmos.Models.Results;
 using NewCosmos.Server.Contracts;
 using NewCosmos.Server.Infrastructure;
 using NewCosmos.Server.Services;
+using NewCosmos.Server.Services.Reprint;
 using NewCosmos.Services.Core;
 using NewCosmos.Services.Domain.Recovery;
 using NewCosmos.Services.Domain.TempRelief;
@@ -30,11 +31,16 @@ public static class PrintJobEndpoints
     [
         PermissionCodes.PRINT_FAMILYAPPLICATION,
         PermissionCodes.PRINT_ASSETVERIFICATION,
+        PermissionCodes.PRINT_ASSETVERIFICATIONMONTHLYREPORT,
         PermissionCodes.PRINT_RECOVERY,
         PermissionCodes.PRINT_LOWINCOMEPROOF,
+        PermissionCodes.PRINT_TEMPRELIEF,
+        PermissionCodes.PRINT_ELDERLYBENEFITS,
+        PermissionCodes.PRINT_ECONOMICREVIEW,
         PermissionCodes.TEMP_VIEW,
         PermissionCodes.ELDERLY_VIEW,
-        PermissionCodes.DUTY_VIEW
+        PermissionCodes.DUTY_VIEW,
+        PermissionCodes.REPORT_VIEW
     ];
 
     public static IEndpointRouteBuilder MapPrintJobEndpoints(this IEndpointRouteBuilder app)
@@ -45,11 +51,14 @@ public static class PrintJobEndpoints
         app.MapGet("/api/print/jobs", ListJobsAsync);
         app.MapPost("/api/print/jobs/{id}/retry", RetryJobAsync);
         app.MapDelete("/api/print/jobs/{id}", DeleteJobAsync);
+        // 预览 PDF 推送到请求端浏览器：Agent 回传 status=Preview 后，由当前任务归属人读取。
+        app.MapGet("/api/print/jobs/{id:long}/preview", GetPreviewAsync);
 
         // PC Agent（X-NC-Device-Key 设备密钥）
         app.MapPost("/api/agent/jobs/claim", ClaimJobsAsync);
         app.MapGet("/api/agent/jobs/{id}/payload", GetJobPayloadAsync);
         app.MapPost("/api/agent/jobs/{id}/complete", CompleteJobAsync);
+        app.MapPost("/api/agent/jobs/{id}/heartbeat", HeartbeatJobAsync);
         app.MapPost("/api/agent/jobs/{id}/fail", FailJobAsync);
 
         return app;
@@ -624,6 +633,54 @@ public static class PrintJobEndpoints
     }
 
     /// <summary>
+    /// GET /api/print/jobs/{id}/preview → application/pdf
+    /// 预览任务由 Agent 回传 status=Preview 的 PDF 后，在发起请求的浏览器内展示；
+    /// 仅任务归属人可读（且与任务列表同口径：需任一打印/查看权限）。
+    /// </summary>
+    private static async Task<IResult> GetPreviewAsync(
+        long id,
+        HttpContext context,
+        ArchivePrintQueueService queue,
+        ReprintPrintRecordService printRecords,
+        INewPermissionService permissions,
+        CancellationToken ct)
+    {
+        if (context.GetUserId() is not { } userId)
+        {
+            return Unauthorized(context);
+        }
+
+        var jobResult = await queue.GetByIdAsync(id, ct);
+        if (jobResult.IsFailure || jobResult.Value is null)
+        {
+            return NotFound(context, jobResult.Message ?? "打印任务不存在");
+        }
+
+        var job = jobResult.Value;
+        if (job.RequestedBy is int owner && owner != userId)
+        {
+            return Forbidden(context, "无权查看该任务的预览");
+        }
+
+        var denied = await RequireAnyPermissionAsync(
+            context, permissions, userId, AnyPrintPermissions, ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        var previewResult = await printRecords.GetPreviewPdfAsync(job, ct);
+        if (previewResult.IsFailure)
+        {
+            return previewResult.ErrorCode is ErrorCodes.NOT_FOUND
+                ? NotFound(context, previewResult.Message ?? "预览文件尚未生成或已清理")
+                : MapResult(context, previewResult);
+        }
+
+        return Results.File(previewResult.Value!, "application/pdf", $"preview-{id}.pdf");
+    }
+
+    /// <summary>
     /// 「无定向僵尸任务」判定：认领协议按 <c>target_device_id</c> 过滤，target 为空的任务
     /// 没有任何 Agent 会领取（手机链路/推送 target 解析失败会落 NULL），Pending 超 10 分钟即标红告警。
     /// <c>created_at</c> 与 <c>DateTime.Now</c> 同为本地墙钟（库里 timestamp without time zone）。
@@ -1086,6 +1143,9 @@ public static class PrintJobEndpoints
                 IsDuplex = part.IsDuplex,
                 Fields = part.Fields,
                 TableRows = part.TableRows,
+                RemoveParagraphPlaceholders = part.RemoveParagraphPlaceholders is { Count: > 0 }
+                    ? part.RemoveParagraphPlaceholders
+                    : null,
             }).ToList(),
         };
 
@@ -1222,6 +1282,31 @@ public static class PrintJobEndpoints
             // 非法 JSON 不阻断完成回写
             return null;
         }
+    }
+
+    /// <summary>
+    /// POST /api/agent/jobs/{id}/heartbeat —— 批量长任务租约续期（仅刷新 claimed_at，不改变状态）。
+    /// 仅允许当前认领设备对 Processing 任务调用。
+    /// </summary>
+    private static async Task<IResult> HeartbeatJobAsync(
+        string id,
+        HttpContext context,
+        ArchivePrintQueueService queue,
+        CancellationToken ct)
+    {
+        var (device, error) = await AuthorizeDeviceAsync(context, queue, ct);
+        if (error is not null)
+        {
+            return error;
+        }
+
+        if (!TryParseId(id, out var jobId))
+        {
+            return InvalidRequest(context, "任务 ID 无效");
+        }
+
+        var result = await queue.HeartbeatAsync(jobId, device!.MachineName, ct);
+        return result.IsFailure ? MapResult(context, result) : Results.NoContent();
     }
 
     /// <summary>POST /api/agent/jobs/{id}/fail body { errorMessage }。</summary>
@@ -1526,6 +1611,8 @@ public static class PrintJobEndpoints
             return PermissionCodes.PRINT_ASSETVERIFICATION;
         if (string.Equals(type, PrintBusinessTypes.AssetVerificationMonthlyReport, StringComparison.OrdinalIgnoreCase))
             return PermissionCodes.PRINT_ASSETVERIFICATIONMONTHLYREPORT;
+        if (string.Equals(type, PrintBusinessTypes.SocialAssistanceMonthlyReport, StringComparison.OrdinalIgnoreCase))
+            return PermissionCodes.REPORT_VIEW;
         if (string.Equals(type, PrintBusinessTypes.TempRelief, StringComparison.OrdinalIgnoreCase))
             return PermissionCodes.TEMP_VIEW;
         if (string.Equals(type, PrintBusinessTypes.Recovery, StringComparison.OrdinalIgnoreCase))
@@ -1536,6 +1623,12 @@ public static class PrintJobEndpoints
             return PermissionCodes.PRINT_LOWINCOMEPROOF;
         if (string.Equals(type, PrintBusinessTypes.ElderlyBenefits, StringComparison.OrdinalIgnoreCase))
             return PermissionCodes.ELDERLY_VIEW;
+        if (string.Equals(type, PrintBusinessTypes.EconomicReview, StringComparison.OrdinalIgnoreCase))
+            return PermissionCodes.PRINT_ECONOMICREVIEW;
+        // 补打中心动态管理档案任务：BusinessType = ReprintDomains.DynamicManagementRecord 或旧值 DynamicRecord。
+        if (string.Equals(type, "DynamicManagementRecord", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(type, PrintBusinessTypes.DynamicRecord, StringComparison.OrdinalIgnoreCase))
+            return PermissionCodes.PRINT_ECONOMICREVIEW;
         if (string.Equals(type, PrintBusinessTypes.NearRelative, StringComparison.OrdinalIgnoreCase))
             return NearRelativeConstants.PermissionManage;
         if (string.Equals(type, PrintBusinessTypes.Duty, StringComparison.OrdinalIgnoreCase))
@@ -1869,6 +1962,9 @@ public sealed class AgentBatchPart
     public Dictionary<string, string> Fields { get; set; } = new(StringComparer.Ordinal);
 
     public List<Dictionary<string, string>> TableRows { get; set; } = new();
+
+    /// <summary>渲染前整段删除的段落占位符（会议记录多余成员行；旧 Agent 忽略）。</summary>
+    public List<string>? RemoveParagraphPlaceholders { get; set; }
 }
 
 /// <summary>POST /api/agent/jobs/{id}/fail 请求体。</summary>

@@ -514,25 +514,32 @@ public sealed partial class ArchiveProductionDataService
 
     // ───────────────────────────── 时间 / 分类锚点 ─────────────────────────────
 
-    /// <summary>B 线窗口：FamilyApplication 按业务锚点（申请日期=调查日期新口径），其余域按当天。</summary>
+    /// <summary>
+    /// B 线窗口（档案卷号/目录等）：FamilyApplication / EconomicReview 按档案业务锚点
+    /// （申请日期=调查日期新口径，2026-10-16），其余域按当天。
+    /// 停旧建新复核归档（original_application_id &gt; 0，如成员变更/经济复核）走 GetArchiveTimeline
+    /// 按所在 B 线周期的当月工单算，不按“赶本月会议”顺延下月（PC/手机推送同口径）。
+    /// </summary>
     private async Task<TimelineResult> ResolveBLineTimelineAsync(
         string businessType,
         long businessId,
         CancellationToken ct)
     {
-        var anchorDate = await ResolveDirectoryAnchorDateAsync(businessType, businessId, ct);
-        return timeline.GetTimelineForApplicationDate(anchorDate, TimelineType.BusinessProcess);
+        var (anchorDate, reviewArchive) = await ResolveDirectoryAnchorAsync(businessType, businessId, ct);
+        return timeline.GetArchiveTimeline(anchorDate, reviewArchive);
     }
 
-    private async Task<DateTime> ResolveDirectoryAnchorDateAsync(
+    private async Task<(DateTime AnchorDate, bool ReviewArchive)> ResolveDirectoryAnchorAsync(
         string businessType,
         long businessId,
         CancellationToken ct)
     {
-        if (!string.Equals(businessType, PrintBusinessTypes.FamilyApplication, StringComparison.Ordinal)
-            || businessId <= 0)
+        var isApplicationBacked =
+            string.Equals(businessType, PrintBusinessTypes.FamilyApplication, StringComparison.Ordinal)
+            || string.Equals(businessType, PrintBusinessTypes.EconomicReview, StringComparison.Ordinal);
+        if (!isApplicationBacked || businessId <= 0)
         {
-            return DateTime.Today;
+            return (DateTime.Today, false);
         }
 
         var appResult = await applications.GetByIdAsync(businessId, ct);
@@ -540,10 +547,11 @@ public sealed partial class ArchiveProductionDataService
         {
             logger.Warn("[ArchiveOutput] 目录/卷号锚点读取申请失败，回退当天: "
                 + $"BusinessId={businessId}, ErrorCode={appResult.ErrorCode ?? "-"}");
-            return DateTime.Today;
+            return (DateTime.Today, false);
         }
 
         var app = appResult.Value;
+        var reviewArchive = app.OriginalApplicationId > 0;
         var applicationDate = ArchiveAnchorHelper.ResolveApplicationDate(app);
 
         var surveyResult = await householdSurveys.GetByApplicationIdAsync(businessId, ct);
@@ -551,21 +559,21 @@ public sealed partial class ArchiveProductionDataService
         {
             logger.Warn("[ArchiveOutput] 目录/卷号锚点读取入户调查失败，按受理锚点计算: "
                 + $"ApplicationId={businessId}, ErrorCode={surveyResult.ErrorCode ?? "-"}");
-            return applicationDate;
+            return (applicationDate, reviewArchive);
         }
 
         if (surveyResult.Value?.SurveyDate is { } surveyDate && surveyDate != default)
         {
             var appCycle = timeline.GetTimelineForDate(applicationDate, TimelineType.BusinessProcess);
             var surveyCycle = timeline.GetTimelineForDate(surveyDate, TimelineType.BusinessProcess);
-            return ArchiveAnchorHelper.ResolveBusinessAnchorDate(
+            return (ArchiveAnchorHelper.ResolveBusinessAnchorDate(
                 applicationDate,
                 surveyDate,
                 (appCycle.Year, appCycle.Month),
-                (surveyCycle.Year, surveyCycle.Month));
+                (surveyCycle.Year, surveyCycle.Month)), reviewArchive);
         }
 
-        return applicationDate;
+        return (applicationDate, reviewArchive);
     }
 
     /// <summary>B 线结算日次月 1 日，格式 yyyy-M-d（档案编号 / 档案卷号）。</summary>

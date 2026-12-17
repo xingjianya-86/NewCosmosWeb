@@ -26,6 +26,7 @@ import {
 } from '@/api/deathStatement'
 import { describePrintJobError, listPrintJobs } from '@/api/archivePrint'
 import { listPrinters } from '@/api/printers'
+import { openPrintPreview } from '@/composables/usePrintPreview'
 import NcCard from '@/components/NcCard.vue'
 import NcPageHeader from '@/components/NcPageHeader.vue'
 import NcStatusDot from '@/components/NcStatusDot.vue'
@@ -1163,7 +1164,7 @@ const JOB_MODE_LABELS: Record<DeathStatementJobMode, string> = {
 }
 
 const JOB_SUCCESS_MESSAGES: Record<DeathStatementJobMode, string> = {
-  preview: '已提交预览任务，请在本机 Agent 查看预览',
+  preview: '已提交预览任务，完成后将弹出预览',
   print: '已提交打印任务，请在本机 Agent 查看打印机',
   save: '已提交保存任务，文件将由本机 Agent 保存到输出目录',
 }
@@ -1300,7 +1301,15 @@ async function pollJob(): Promise<void> {
       errorMessage: found.errorMessage,
       createdAt: found.createdAt || job.createdAt,
     }
-    if (isArchiveJobTerminal(found.status)) stopPolling()
+    if (isArchiveJobTerminal(found.status)) {
+      stopPolling()
+      if (job.mode === 'preview' && (found.status === 'Completed' || found.status === 'Succeeded')) {
+        void openPrintPreview(found.id || job.id, {
+          title: '死亡情况说明打印预览',
+          jobNo: found.jobNo || job.jobNo,
+        })
+      }
+    }
   } catch {
     // 轮询失败不打断页面；下次定时器继续尝试。
   } finally {
@@ -2158,7 +2167,7 @@ onBeforeUnmount(() => {
               <p v-else class="job-desc">
                 {{
                   currentJob.mode === 'preview'
-                    ? '已推送到 PC 端预览'
+                    ? '预览由本机 Agent 生成并回传到当前浏览器展示'
                     : currentJob.mode === 'print'
                       ? '已推送到 PC 端打印'
                       : '已推送到 PC 端保存到输出目录'

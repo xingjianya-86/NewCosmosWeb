@@ -275,6 +275,11 @@ public static class ChangeManagementCommandService
             if (!analysis.HasStructuralChange)
             {
                 await tx.RollbackAsync(ct);
+                // 失败也留痕：此前无日志，前端/服务端同文案的“未检测到变化”无法追溯（2026-12-17 排查教训）
+                logger.Warn(
+                    $"成员变更被拒（库内名册与请求名册无结构差异）: ApplicationId={applicationId}, " +
+                    $"RequestMembers={formPayload.Members.Count}, RequestSupporters={formPayload.Supporters?.Count ?? 0}, " +
+                    $"Operator={operatorName}");
                 return Result.Failure<ChangeOperationResultDto>(
                     ErrorCodes.VALIDATION_FAILED,
                     "未检测到家庭成员变化（增员、减员或身份类型变更），无需执行成员变更");

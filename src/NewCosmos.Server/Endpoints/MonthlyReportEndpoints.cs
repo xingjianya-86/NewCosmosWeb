@@ -2,6 +2,7 @@ using System.Globalization;
 using NewCosmos.Constants;
 using NewCosmos.Server.Contracts;
 using NewCosmos.Server.Infrastructure;
+using NewCosmos.Server.Services;
 using NewCosmos.Services.Domain.Reporting;
 using NewCosmos.Services.UserManagement;
 
@@ -12,7 +13,8 @@ namespace NewCosmos.Server.Endpoints;
 /// <para>
 /// 权限：<see cref="PermissionCodes.REPORT_VIEW"/>（查看/生成/删除/导出/会议记录同权限，按旧版）。
 /// 业务口径全部复用 <see cref="IMonthlyReportService"/>，本文件只做参数校验、DTO 映射与文件下载。
-/// 打印/Office 模板渲染不在 Server（无 COM/PC Agent 管线），Web 端仅提供数据预览与导出。
+/// 表单预览/打印/保存组装为 PC Agent 批量任务（<see cref="MonthlyReportPrintService"/>），
+/// Server 不渲染 Office 文档。
 /// </para>
 /// </summary>
 public static class MonthlyReportEndpoints
@@ -54,6 +56,7 @@ public static class MonthlyReportEndpoints
         app.MapPost($"{BasePath}/meeting", SaveMeetingAsync);
         app.MapGet($"{BasePath}/meeting-attendance", GetMeetingAttendanceAsync);
         app.MapGet($"{BasePath}/export", ExportAsync);
+        app.MapPost($"{BasePath}/print-jobs", CreatePrintJobAsync);
         return app;
     }
 
@@ -471,6 +474,59 @@ public static class MonthlyReportEndpoints
             : "text/csv; charset=utf-8";
 
         return Results.File(result.Value, contentType, fileName);
+    }
+
+    // ─────────────────────────── 表单打印/预览/保存 ───────────────────────────
+
+    /// <summary>
+    /// POST /api/social-assistance/monthly-report/print-jobs
+    /// body: { mode: preview|print|save|open-folder, year, month, town?, formKeys[], copies?, isDuplex? }
+    /// 权限沿用 REPORT_VIEW；目标固定为当前账号默认绑定打印机（Agent 批量任务）。
+    /// </summary>
+    private static async Task<IResult> CreatePrintJobAsync(
+        MonthlyReportPrintJobRequest? request,
+        HttpContext context,
+        INewPermissionService permissions,
+        MonthlyReportPrintService printService,
+        CancellationToken ct)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.REPORT_VIEW, ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        if (context.GetCurrentUser() is not { } user)
+        {
+            return ApiErrors.Write(
+                context,
+                StatusCodes.Status401Unauthorized,
+                ApiErrorCodes.AuthRequired,
+                "请先登录");
+        }
+
+        if (request is null)
+        {
+            return InvalidRequest(context, "请求体不能为空");
+        }
+
+        var operatorName = string.IsNullOrWhiteSpace(user.FullName) ? user.Username : user.FullName!;
+        var result = await printService.CreateAsync(
+            user.Id, operatorName, user.OrganizationId, request, ct);
+        if (result.IsFailure)
+        {
+            return ApiErrors.FromResult(context, result);
+        }
+
+        var created = result.Value;
+        return Results.Json(new MonthlyReportPrintJobResponse(
+            created.Id,
+            created.JobNo,
+            created.Status,
+            created.JobKind,
+            created.PartCount,
+            created.SkippedForms));
     }
 
     // ─────────────────────────── 会议记录 ───────────────────────────

@@ -1,6 +1,7 @@
 <template>
   <el-config-provider :locale="zhCn">
     <RouterView v-if="ready" />
+    <PrintPreviewDialog />
     <LoginSequenceOverlay
       v-if="showLoginSequence"
       @done="onSequenceDone"
@@ -15,6 +16,7 @@ import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import LoginSequenceOverlay from '@/components/LoginSequenceOverlay.vue'
+import PrintPreviewDialog from '@/components/PrintPreviewDialog.vue'
 import SplashOverlay from '@/components/SplashOverlay.vue'
 import { useAuthStore } from '@/stores/auth'
 import { hasSplashSeen, isSplashForced, isSplashSuppressed } from '@/utils/splash'

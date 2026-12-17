@@ -567,6 +567,61 @@ public sealed partial class ArchiveProductionDataService(
         string? operationOverride,
         UserDto user,
         CancellationToken ct = default)
+        => await GetApplicableTemplateRowsCoreAsync(
+            businessType, businessId, classification, operationOverride, user,
+            documentOperationOnly: false, ct);
+
+    /// <summary>
+    /// 动态管理档案补打追加「变动文书」清单：候选分类固定为
+    /// <see cref="ArchiveCategoryResolver.DocumentOperationCategories"/>，再过与档案输出
+    /// 同一套变动事实门 + 字段事实门（按低收入人口 FamilyApplication 口径装配/判定）并排序。
+    /// 单条补打专用，禁止退化为域并集模板库查询。
+    /// </summary>
+    public async Task<Result<List<PrintTemplateMetaRow>>> GetApplicableDocumentOperationRowsAsync(
+        long applicationId,
+        string? classification,
+        int userId,
+        CancellationToken ct = default)
+    {
+        if (applicationId <= 0)
+        {
+            return Result.Failure<List<PrintTemplateMetaRow>>(
+                ErrorCodes.VALIDATION_FAILED, "applicationId 必须为正整数");
+        }
+
+        var userResult = await users.GetByIdAsync(userId, ct);
+        if (userResult.IsFailure || userResult.Value is null)
+        {
+            return Result.Failure<List<PrintTemplateMetaRow>>(
+                userResult.ErrorCode ?? ErrorCodes.USER_NOT_FOUND,
+                userResult.Message ?? "当前登录用户不存在");
+        }
+
+        var user = userResult.Value;
+        return await GetApplicableTemplateRowsCoreAsync(
+            PrintBusinessTypes.FamilyApplication,
+            applicationId,
+            classification,
+            operationOverride: null,
+            new UserDto(
+                user.Id,
+                user.Username,
+                user.FullName,
+                user.Phone,
+                user.OrganizationId,
+                user.OrganizationName),
+            documentOperationOnly: true,
+            ct);
+    }
+
+    private async Task<Result<List<PrintTemplateMetaRow>>> GetApplicableTemplateRowsCoreAsync(
+        string businessType,
+        long? businessId,
+        string? classification,
+        string? operationOverride,
+        UserDto user,
+        bool documentOperationOnly,
+        CancellationToken ct)
     {
         var normalized = NormalizeBusinessType(businessType);
         if (string.IsNullOrWhiteSpace(normalized))
@@ -583,8 +638,10 @@ public sealed partial class ArchiveProductionDataService(
             resolvedClassification = await TryResolveClassificationAsync(normalized, businessId.Value, ct);
         }
 
-        var categories = ArchiveCategoryResolver.GetRecordCategories(
-            normalized, resolvedClassification, operationOverride);
+        var categories = documentOperationOnly
+            ? ArchiveCategoryResolver.DocumentOperationCategories
+            : ArchiveCategoryResolver.GetRecordCategories(
+                normalized, resolvedClassification, operationOverride);
 
         // 分类命中集合 → 再过两层适用性（变动文书事实门 + 字段事实门）。
         // 任一层查询失败即该层降级放行，宁多打不漏打。
@@ -948,14 +1005,21 @@ public sealed partial class ArchiveProductionDataService(
         var batchNo = FirstNonEmpty(job.BatchNo, job.JobNo);
         if (string.IsNullOrWhiteSpace(batchNo))
         {
-            return Result.Failure<byte[]>(ErrorCodes.NOT_FOUND, "任务缺少批次号");
+            batchNo = string.Empty;
         }
 
+        // 按 job id（remark 编码）+ batch_no 兜底读取预览；status=Preview 不进留痕历史。
         var previewResult = await database.ExecuteScalarAsync<byte[]>(
             @"SELECT pdf_data FROM nc_biz_print_records
-              WHERE batch_no = $1 AND status = 'Preview' AND pdf_data IS NOT NULL
-              ORDER BY created_at DESC LIMIT 1",
+              WHERE status = 'Preview' AND pdf_data IS NOT NULL
+                AND (
+                      remark LIKE '补打留痕|job=' || $1::text || '|%'
+                      OR remark = '补打留痕|job=' || $1::text
+                      OR ($2 <> '' AND batch_no = $2)
+                )
+              ORDER BY created_at DESC, id DESC LIMIT 1",
             ct,
+            job.Id,
             batchNo);
         if (previewResult.IsFailure)
         {
@@ -1345,7 +1409,11 @@ public sealed partial class ArchiveProductionDataService(
 
         switch (NormalizeBusinessType(businessType))
         {
+            // 停旧建新复核归档（经济复核 / 成员变更 / 户主变更）：新档是 Draft 待归档档案，
+            // 归档动作与普通家庭申请完全同源（写 Approved / current_step=6 / 归档日志）。
+            // 2026-12-17 补：此前漏了 EconomicReview 分支，档案制作页点「完成归档」报“不支持的业务类型”。
             case PrintBusinessTypes.FamilyApplication:
+            case PrintBusinessTypes.EconomicReview:
                 return await applications.CompleteArchiveAsync(
                     businessId, OperatorName(user), ct);
 
@@ -1384,6 +1452,7 @@ public sealed partial class ArchiveProductionDataService(
         switch (businessType)
         {
             case PrintBusinessTypes.FamilyApplication:
+            case PrintBusinessTypes.EconomicReview:
                 var appResult = await applications.GetByIdAsync(businessId, ct);
                 return appResult.IsSuccess ? appResult.Value?.ClassificationResult : null;
 

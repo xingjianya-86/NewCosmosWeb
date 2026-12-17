@@ -270,6 +270,13 @@
 
 ### 修复
 
+- **特困取消备案表停发时间/停发原因改为详细文本（与桌面/安卓同口径）**：
+  `{特困供养对象停发时间}`（`DESTITUTE_CANCEL_STOP_TIME`）由光日期改为整句
+  「于{yyyy年M月d日}停止其特困{分散|集中}供养待遇。」（无空格，供养方式缺失按分类码兜底/省略）；
+  `{特困供养对象停发原因}`（`DESTITUTE_CANCEL_STOP_REASON`）不再输出 5 行 ☑/□ 勾选，改输出
+  `app.StopReason` 详细文本，户主死亡补死亡记录原因（`户主死亡（因病自然死亡）`），原因为空回退
+  最近停保变更记录原因/「其他」。共享 `ArchiveFieldBuilder`、Core 镜像与死亡停保记录查询同步补齐
+  `DeathReason`。
 - **启动动画/序列登录缺少「星尘闭眼」视频过场（Web 端未同步桌面端 12-15 改动）**：`web/public/splash` 此前仍是
   11-24 旧副本，五步核验后直接进终幕，线上 `/splash/media/stardust.mp4` 404。现同步桌面端
   `media/stardust.mp4`、`scenes/scene-stardust.js`、`core/anim-dom.js`（视频浮层 + 欢迎语）、

@@ -1781,6 +1781,38 @@ public partial class ChangeService
     }
 
     /// <summary>
+    /// 以在册成员名册推导家庭人口：非赡养成员数（含户主）；名册未携带户主行时 +1；名册为空回退传入值。
+    /// 口径与 ApplicationFormService.ResolveFamilySize 一致。
+    /// </summary>
+    private static int ResolveRosterFamilySize(IReadOnlyCollection<FamilyMember> members, int fallback)
+    {
+        if (members.Count == 0)
+        {
+            return fallback > 0 ? fallback : 1;
+        }
+
+        var nonSupportCount = 0;
+        var hasHouseholdHead = false;
+        foreach (var member in members)
+        {
+            var category = MemberCategoryHelper.Normalize(
+                member.MemberCategory, member.IsApplicant, member.RelationshipToHead);
+            if (string.Equals(category, MemberCategoryConstants.SUPPORT, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            nonSupportCount++;
+            if (string.Equals(category, MemberCategoryConstants.HOUSEHOLD_HEAD, StringComparison.OrdinalIgnoreCase))
+            {
+                hasHouseholdHead = true;
+            }
+        }
+
+        return Math.Max(1, nonSupportCount + (hasHouseholdHead ? 0 : 1));
+    }
+
+    /// <summary>
     /// 执行家庭成员变更（增员/减员后重新认定）：重判分类 → 渐退期重建 → 停旧建新（chain_type=MemberChange）
     /// → 变更记录（change_category=MemberChange，供"增减员调整表"输出）→ 跨类/停保补记 CategoryStop
     /// （"停保告知书"依赖 triggered_stop=true 的 CategoryStop 记录）
@@ -1859,7 +1891,10 @@ public partial class ChangeService
             application.TotalFamilyIncome = context.NewTotalFamilyIncome;
             application.PerCapitaIncome = context.NewPerCapitaIncome;
             application.RigidExpenditure = context.NewRigidExpenditure;
-            application.FamilySize = context.NewFamilySize;
+            // 家庭人口以工作草稿在册名册为准（非赡养成员数，含户主；名册无户主行时 +1）：
+            // 不信任草稿主表缓存的 family_size——成员变更草稿从旧档克隆，落库链路一旦漏写人口，
+            // 会出现“收入按新名册、分类/保障金按旧人口”的口径分裂（2026-12-17 杨志伍 840 实证）。
+            application.FamilySize = ResolveRosterFamilySize(members, context.NewFamilySize);
 
             // 4. 重新执行分类判定（需传真实赡养抚养扶养义务人，特困判定依赖"无义务人"条件）
             var supportersResult = await _supporterService.GetByApplicationIdAsync(dataApplicationId, ct);
@@ -2289,6 +2324,9 @@ public partial class ChangeService
                 NewGuaranteeAmount = newGuaranteeAmount,
                 TriggeredGracePeriod = triggeredGracePeriod,
                 TriggeredStop = triggeredStop,
+                // 成员变更必然停旧建新（草稿转正或重建新档）：必须回填 Rebuilt=true，
+                // 否则 Web 响应 rebuilt=false，前端按“未生成新档案”报错并跳过进档案制作（2026-12-17 843 实证）。
+                Rebuilt = newApplicationId > 0,
                 NewApplicationId = newApplicationId
             });
         }

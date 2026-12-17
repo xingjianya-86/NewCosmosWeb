@@ -12,6 +12,7 @@ import {
   type PrintJobMode,
 } from '@/api/archivePrint'
 import type { PrinterBinding } from '@/types/api'
+import { waitForPrintPreview } from '@/composables/usePrintPreview'
 
 const props = withDefaults(
   defineProps<{
@@ -189,7 +190,15 @@ async function submit(mode: PrintJobMode): Promise<void> {
     })
     lastJob.value = job
     emit('printed', job)
-    ElMessage.success('已推送本机 Agent')
+    if (mode === 'preview') {
+      ElMessage.success('已提交预览任务，完成后将弹出预览')
+      void waitForPrintPreview(job.id, {
+        title: `${props.personName || '追缴'} · 打印预览`,
+        jobNo: job.jobNo,
+      })
+    } else {
+      ElMessage.success('已推送本机 Agent')
+    }
   } catch (error) {
     lastJob.value = null
     lastError.value = getErrorMessage(
@@ -349,7 +358,7 @@ function statusLabel(status: string): string {
 
       <p v-if="selectedPrinter" class="print-summary">
         打印将推送到 <strong>{{ selectedPrinter.deviceName }}</strong> 的
-        <strong>{{ selectedPrinter.printerName }}</strong>；预览与保存由本机 Agent 打开/落盘。
+        <strong>{{ selectedPrinter.printerName }}</strong>；预览将回传到当前浏览器，保存由本机 Agent 落盘。
       </p>
 
       <el-alert
@@ -363,7 +372,9 @@ function statusLabel(status: string): string {
 
       <div v-if="lastJob" class="print-result print-result--success">
         <div class="print-result__head">
-          <el-tag type="success" effect="dark">已推送本机 Agent</el-tag>
+          <el-tag type="success" effect="dark">
+            {{ lastJob.mode === 'preview' ? '已提交预览任务' : '已推送本机 Agent' }}
+          </el-tag>
           <span class="mono">{{ lastJob.jobNo || `#${lastJob.id}` }}</span>
           <el-button
             class="print-result__refresh"

@@ -17,6 +17,7 @@ import {
 import { ApiError, getErrorMessage } from '@/api/http'
 import { listPrinters } from '@/api/printers'
 import { listPrintJobs } from '@/api/archivePrint'
+import { openPrintPreview } from '@/composables/usePrintPreview'
 import {
   createArchiveProofJob,
   getArchiveCurrent,
@@ -575,7 +576,9 @@ async function submitJob(mode: ArchiveProofJobMode): Promise<void> {
       isDuplex: isDuplex.value,
       submittedAt: new Date(),
     }
-    ElMessage.success('已推送本机 Agent')
+    ElMessage.success(
+      mode === 'preview' ? '已提交预览任务，完成后将弹出预览' : '已推送本机 Agent',
+    )
     startPolling()
     if (mode !== 'preview') void loadHistory()
   } catch (error) {
@@ -629,7 +632,16 @@ async function refreshJobStatus(silent: boolean): Promise<void> {
       }
       if (isArchiveJobTerminal(found.status)) {
         stopPolling()
-        if (record.mode !== 'preview') void loadHistory()
+        if (record.mode === 'preview') {
+          if (found.status === 'Completed' || found.status === 'Succeeded') {
+            void openPrintPreview(found.id || record.job.id, {
+              title: `证明预览 · ${record.templateName || '证明文书'}`,
+              jobNo: found.jobNo || record.job.jobNo,
+            })
+          }
+        } else {
+          void loadHistory()
+        }
       }
     }
     pollTicks += 1

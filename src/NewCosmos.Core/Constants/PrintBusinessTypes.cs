@@ -24,6 +24,9 @@ public static class PrintBusinessTypes
     /// <summary>核对月报表</summary>
     public const string AssetVerificationMonthlyReport = "AssetVerificationMonthlyReport";
 
+    /// <summary>低收入人口救助帮扶 · 救助月报表（表单批量打印/预览/保存）</summary>
+    public const string SocialAssistanceMonthlyReport = "SocialAssistanceMonthlyReport";
+
     /// <summary>低收入证明（证明类文书留痕归类）</summary>
     public const string LowIncomeProof = "LowIncomeProof";
 

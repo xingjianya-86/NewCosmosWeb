@@ -223,6 +223,18 @@ export function createPrintJob(payload: CreatePrintJobPayload): Promise<CreatedP
   })
 }
 
+/** 读取打印任务预览 PDF（Agent 回传 status=Preview；仅任务归属人可读）。 */
+export async function getPrintJobPreview(jobId: number): Promise<Blob> {
+  const response = await apiHttp.get<Blob>(
+    `/print/jobs/${encodeURIComponent(String(jobId))}/preview`,
+    {
+      responseType: 'blob',
+      headers: { Accept: 'application/pdf' },
+    },
+  )
+  return response.data
+}
+
 export async function listPrintJobs(
   params: ListPrintJobsParams = {},
 ): Promise<PrintJobPage> {

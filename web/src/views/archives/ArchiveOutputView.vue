@@ -468,7 +468,7 @@ function modeLabel(mode: ArchiveOutputMode): string {
 }
 
 function successMessage(mode: ArchiveOutputMode): string {
-  if (mode === 'preview') return '已提交预览任务，请在本机 Agent 查看预览'
+  if (mode === 'preview') return '已提交预览任务，完成后将在下方「PDF 预览」中显示'
   if (mode === 'save') return '已提交保存任务，文件将由本机 Agent 保存'
   return '已提交打印任务，请在本机 Agent 查看打印机'
 }
@@ -705,7 +705,9 @@ async function downloadOutputFile(
 
 function handleJobTerminal(job: OutputJobState): void {
   if (job.mode === 'preview') {
-    void loadPreview(job.id)
+    if (job.status === 'Completed' || job.status === 'Succeeded') {
+      void loadPreview(job.id)
+    }
     return
   }
   void loadOutputFiles(job.id)

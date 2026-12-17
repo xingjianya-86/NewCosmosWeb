@@ -25,7 +25,8 @@ public interface ITemplateJobRenderer
         string? tableStartMarker,
         string? tableEndMarker,
         string pdfPath,
-        CancellationToken ct);
+        CancellationToken ct,
+        IReadOnlyList<string>? removeParagraphPlaceholders = null);
 
     Task RenderSourceAsync(
         string templatePath,
@@ -37,7 +38,8 @@ public interface ITemplateJobRenderer
         string? tableStartMarker,
         string? tableEndMarker,
         string outputPath,
-        CancellationToken ct);
+        CancellationToken ct,
+        IReadOnlyList<string>? removeParagraphPlaceholders = null);
 
     Task<byte[]> ExportPdfFromSourceAsync(
         string sourcePath,
@@ -114,11 +116,13 @@ public sealed class TemplateJobRenderer : ITemplateJobRenderer
         string? tableStartMarker,
         string? tableEndMarker,
         string pdfPath,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyList<string>? removeParagraphPlaceholders = null)
     {
         EnsureOffice(fileType);
         using var engine = CreateEngine(fileType);
         engine.LoadFromFile(templatePath);
+        RemoveParagraphPlaceholders(engine, removeParagraphPlaceholders);
         ApplyPayload(engine, fields, tableRows, images, templateConfigJson, tableStartMarker, tableEndMarker);
 
         var pdfBytes = await engine.ExportPdfAsync(ct).ConfigureAwait(false);
@@ -138,11 +142,13 @@ public sealed class TemplateJobRenderer : ITemplateJobRenderer
         string? tableStartMarker,
         string? tableEndMarker,
         string outputPath,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyList<string>? removeParagraphPlaceholders = null)
     {
         EnsureOffice(fileType);
         using var engine = CreateEngine(fileType);
         engine.LoadFromFile(templatePath);
+        RemoveParagraphPlaceholders(engine, removeParagraphPlaceholders);
         ApplyPayload(engine, fields, tableRows, images, templateConfigJson, tableStartMarker, tableEndMarker);
         await engine.SaveToFileAsync(outputPath, ct).ConfigureAwait(false);
     }
@@ -217,6 +223,24 @@ public sealed class TemplateJobRenderer : ITemplateJobRenderer
         }
 
         return capacity;
+    }
+
+    /// <summary>
+    /// 删除内容仅为占位符的整段（旧版 PrintService 同口径：先删多余成员段，再替换字段）。
+    /// Excel 引擎默认空实现，仅 docx 生效。
+    /// </summary>
+    private void RemoveParagraphPlaceholders(ITemplateEngine engine, IReadOnlyList<string>? placeholders)
+    {
+        if (placeholders is not { Count: > 0 }) return;
+
+        try
+        {
+            engine.RemovePlaceholderParagraphs(placeholders);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn($"[JobRender] 删除占位符段落失败（继续渲染）: {ex.Message}");
+        }
     }
 
     private void ApplyPayload(

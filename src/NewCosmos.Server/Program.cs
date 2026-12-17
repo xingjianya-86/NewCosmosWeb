@@ -42,6 +42,8 @@ using NewCosmos.Helpers;
 PdfSharpLicenseBootstrap.EnsureLoaded();
 
 var serverOptions = ServerEnvironmentOptions.Load();
+// B 线结算日启动注入（PC app.ini BCycleSettleDay 同源；默认 15，生产 NC_APP_BCYCLE_SETTLE_DAY=20）
+BusinessCycleHelper.Configure(serverOptions.App.BCycleSettleDay);
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -184,6 +186,8 @@ builder.Services.AddSingleton<IQuickVerifyService, QuickVerifyService>();
 builder.Services.AddSingleton<IQuickVerifySimulationService, QuickVerifySimulationService>();
 // 月报服务依赖 Scoped 的 IUserService，必须 Scoped（Singleton 无法消费 Scoped）。
 builder.Services.AddScoped<IMonthlyReportService, MonthlyReportService>();
+builder.Services.AddScoped<IMonthlyReportPrintDataBuilder, MonthlyReportPrintDataBuilder>();
+builder.Services.AddScoped<MonthlyReportPrintService>();
 
 // 后补追缴：业务口径全部在 Core；Server 只做端点/打印装配。
 builder.Services.AddScoped<IRecoveryService, RecoveryService>();

@@ -83,6 +83,12 @@
     <None Update="Migrations\026_working_draft_flag.sql"
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Migrations\027_rollback_yangzhiwu_member_change_20261217.sql"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Migrations\028_rollback_yangzhiwu_member_change_1340.sql"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
     <!-- 数据中心 Schema 状态/修复的权威表定义（来自 PC Resources/Schema）。 -->
     <Content Include="Resources\Schema\**\*.yaml">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

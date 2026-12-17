@@ -18,6 +18,7 @@ import {
 } from '@/api/archivePrint'
 import { ApiError, getErrorMessage } from '@/api/http'
 import { listPrinters } from '@/api/printers'
+import { openPrintPreview } from '@/composables/usePrintPreview'
 import {
   createReprintBatch,
   createReprintJob,
@@ -56,6 +57,7 @@ type TabKey = 'person' | 'batch'
 type BatchMode = 'archive' | 'template'
 
 interface SubmissionJob {
+  id?: number
   jobNo: string
   status: string
   templateName: string
@@ -68,6 +70,7 @@ interface Submission {
   templateNames: string[]
   submittedAt: Date
   note: string
+  previewRequested?: boolean
 }
 
 interface BatchSubmissionSnapshot {
@@ -640,11 +643,15 @@ async function refreshSubmission(): Promise<void> {
     const page = await listPrintJobs({ pageIndex: 1, pageSize: 50 })
     if (submission.value !== current) return
     const jobMap = new Map(
-      page.items.map((item) => [item.jobNo, { status: item.status, errorMessage: item.errorMessage }]),
+      page.items.map((item) => [
+        item.jobNo,
+        { id: item.id, status: item.status, errorMessage: item.errorMessage },
+      ]),
     )
     const allTerminal = current.jobs.every((job) => {
       const found = jobMap.get(job.jobNo)
       if (found) {
+        job.id = found.id
         job.status = found.status || job.status
         job.errorMessage = found.errorMessage || job.errorMessage
       }
@@ -656,6 +663,18 @@ async function refreshSubmission(): Promise<void> {
         const record = selectedRecord.value
         const domain = selectedBranchDomain.value
         if (record && domain) void loadRecordHistory(record, domain)
+      } else if (!current.previewRequested) {
+        const completed = current.jobs.find(
+          (job) => job.id && (job.status === 'Completed' || job.status === 'Succeeded'),
+        )
+        if (completed?.id) {
+          current.previewRequested = true
+          void openPrintPreview(completed.id, {
+            title: '历史补打预览',
+            jobNo: completed.jobNo,
+            fileName: `补打预览_${completed.jobNo}.pdf`,
+          })
+        }
       }
       return
     }
@@ -720,7 +739,11 @@ async function submitJob(mode: ReprintJobMode): Promise<void> {
       note: '',
     }
     startJobPolling()
-    ElMessage.success(`已提交${modeLabel(mode)}任务：${jobs.map((job) => job.jobNo).join('、')}`)
+    ElMessage.success(
+      mode === 'preview'
+        ? `已提交预览任务：${jobs.map((job) => job.jobNo).join('、')}，完成后将弹出预览`
+        : `已提交${modeLabel(mode)}任务：${jobs.map((job) => job.jobNo).join('、')}`,
+    )
   } catch (error) {
     ElMessage.error(handleError(error, `${modeLabel(mode)}任务提交失败`))
   } finally {

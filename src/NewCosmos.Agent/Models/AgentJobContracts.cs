@@ -197,6 +197,9 @@ public sealed class AgentBatchPart
     public Dictionary<string, string> Fields { get; set; } = new(StringComparer.Ordinal);
 
     public List<Dictionary<string, string>> TableRows { get; set; } = new();
+
+    /// <summary>渲染前整段删除的段落占位符（会议记录多余成员行；老服务端不下发时为空）。</summary>
+    public List<string>? RemoveParagraphPlaceholders { get; set; }
 }
 
 /// <summary>POST /api/agent/jobs/{id}/fail 请求体。</summary>

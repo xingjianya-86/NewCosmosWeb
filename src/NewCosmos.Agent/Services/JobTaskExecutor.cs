@@ -168,12 +168,18 @@ public sealed partial class JobTaskExecutor : IJobTaskExecutor
                         ct,
                         isPreview: true)
                     .ConfigureAwait(false);
-                await UploadRecordAsync(job.Id, previewRecord, ct).ConfigureAwait(false);
+                try
+                {
+                    await UploadPreviewRecordAsync(job.Id, previewRecord, ct).ConfigureAwait(false);
+                }
+                catch
+                {
+                    _files.TryDelete(pdfPath);
+                    throw;
+                }
 
-                _files.OpenWithShell(pdfPath);
-                _logger.Info($"[JobTask] 已调用系统默认阅读器打开预览: No={jobNo}");
-
-                // 预览不立即删除（用户可能还开着），只保留最近 N 个。
+                // 预览已回传到请求端浏览器展示，本机临时 PDF 不再保留（顺带清理历史遗留）。
+                _files.TryDelete(pdfPath);
                 _files.TrimPreviewFiles(_previewKeepCount);
                 return null;
             }

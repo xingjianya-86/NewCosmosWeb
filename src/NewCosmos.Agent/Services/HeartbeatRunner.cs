@@ -125,5 +125,14 @@ public static class HeartbeatRunner
     /// 心跳默认 30 秒一轮，重活不能每轮都做；探测失败不上报该能力。
     /// </summary>
     private static IReadOnlyList<string> ResolveCapabilities(ILoggerService logger)
-        => LocalOpCapabilityProbe.Resolve(logger);
+    {
+        var capabilities = LocalOpCapabilityProbe.Resolve(logger).ToList();
+        // 本版本 Agent 的批量渲染支持 RemoveParagraphPlaceholders（会议记录多余成员段落删除）；
+        // 服务端据此能力码门控月报会议记录输出，老 Agent 不上报会被拒绝而不是打出残留占位符。
+        if (!capabilities.Contains(NewCosmos.Constants.AgentCapabilityCodes.BatchRemoveParagraph, StringComparer.OrdinalIgnoreCase))
+        {
+            capabilities.Add(NewCosmos.Constants.AgentCapabilityCodes.BatchRemoveParagraph);
+        }
+        return capabilities;
+    }
 }

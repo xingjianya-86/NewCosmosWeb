@@ -348,4 +348,10 @@ public sealed class PrintBatchPart
     public Dictionary<string, string> Fields { get; set; } = new(StringComparer.Ordinal);
 
     public List<Dictionary<string, string>> TableRows { get; set; } = new();
+
+    /// <summary>
+    /// 内容仅为单个占位符、渲染前须整段删除的段落占位符（docx 会议记录多余成员行）。
+    /// null/空 = 不删除；旧 Agent 忽略该字段。
+    /// </summary>
+    public List<string>? RemoveParagraphPlaceholders { get; set; }
 }

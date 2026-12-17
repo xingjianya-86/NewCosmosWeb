@@ -122,6 +122,8 @@ public sealed partial class JobTaskExecutor
             var partPdfs = new List<byte[]>(parts.Count);
             for (var index = 0; index < parts.Count; index++)
             {
+                await TryHeartbeatAsync(jobId, index, parts.Count, ct).ConfigureAwait(false);
+
                 var part = parts[index];
                 var source = ResolvePartTemplate(sources, part);
 
@@ -139,7 +141,8 @@ public sealed partial class JobTaskExecutor
                         tableStartMarker: null,
                         tableEndMarker: null,
                         pdfPath: partPath,
-                        ct: ct)
+                        ct: ct,
+                        removeParagraphPlaceholders: part.RemoveParagraphPlaceholders)
                     .ConfigureAwait(false);
 
                 partPdfs.Add(await File.ReadAllBytesAsync(partPath, ct).ConfigureAwait(false));
@@ -172,12 +175,18 @@ public sealed partial class JobTaskExecutor
                 ct,
                 isPreview: true)
             .ConfigureAwait(false);
-        await UploadRecordAsync(jobId, previewRecord, ct).ConfigureAwait(false);
+        try
+        {
+            await UploadPreviewRecordAsync(jobId, previewRecord, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            _files.TryDelete(mergedPath);
+            throw;
+        }
 
-        _files.OpenWithShell(mergedPath);
-        _logger.Info($"[JobTask] 已调用系统默认阅读器打开批量预览: No={jobNo}");
-
-        // 与单模板预览一致：不立即删除（用户可能还开着），只保留最近 N 个。
+        // 预览已回传到请求端浏览器展示，本机临时 PDF 不再保留（与单模板预览一致）。
+        _files.TryDelete(mergedPath);
         _files.TrimPreviewFiles(_previewKeepCount);
         return null;
     }
@@ -205,6 +214,8 @@ public sealed partial class JobTaskExecutor
 
         for (var index = 0; index < parts.Count; index++)
         {
+            await TryHeartbeatAsync(jobId, index, parts.Count, ct).ConfigureAwait(false);
+
             var part = parts[index];
             var partNo = $"{jobNo}_p{index + 1}";
             string? partSource = null;
@@ -227,7 +238,8 @@ public sealed partial class JobTaskExecutor
                         tableStartMarker: null,
                         tableEndMarker: null,
                         outputPath: partSource,
-                        ct: ct)
+                        ct: ct,
+                        removeParagraphPlaceholders: part.RemoveParagraphPlaceholders)
                     .ConfigureAwait(false);
 
                 await _renderer
@@ -312,6 +324,8 @@ public sealed partial class JobTaskExecutor
 
         for (var index = 0; index < parts.Count; index++)
         {
+            await TryHeartbeatAsync(jobId, index, parts.Count, ct).ConfigureAwait(false);
+
             var part = parts[index];
             var source = ResolvePartTemplate(sources, part);
 
@@ -338,7 +352,8 @@ public sealed partial class JobTaskExecutor
                         tableStartMarker: null,
                         tableEndMarker: null,
                         outputPath: sourcePath,
-                        ct: ct)
+                        ct: ct,
+                        removeParagraphPlaceholders: part.RemoveParagraphPlaceholders)
                     .ConfigureAwait(false);
 
                 await _renderer
@@ -369,6 +384,33 @@ public sealed partial class JobTaskExecutor
         _files.OpenWithShell(folder);
         _logger.Info($"[JobTask] 已打开批量保存输出目录: No={jobNo}");
         return null;
+    }
+
+    /// <summary>
+    /// 批量任务租约续期：每个 part 开始前调用一次，失败只记 Warn 不中断任务
+    /// （如老服务端没有 heartbeat 端点时保持向后兼容）。
+    /// </summary>
+    private async Task TryHeartbeatAsync(long jobId, int partIndex, int partCount, CancellationToken ct)
+    {
+        if (_jobClient is null || string.IsNullOrWhiteSpace(_serverBaseUrl) || string.IsNullOrWhiteSpace(_deviceKey))
+        {
+            return;
+        }
+
+        try
+        {
+            await _jobClient.HeartbeatAsync(_serverBaseUrl!, _deviceKey!, jobId, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn(
+                $"[JobTask] 批量任务续期失败（继续执行）: JobId={jobId}, Part={partIndex + 1}/{partCount}, " +
+                $"Error={HttpAgentClient.Truncate(ex.Message, 200)}");
+        }
     }
 
     /// <summary>按 part.TemplateId 找模板；只有单模板负载时容错回退（契约要求 part 必带 templateId）。</summary>
