@@ -8,7 +8,7 @@
  * - GET    /api/social-assistance/monthly-report/rows?year=&month=&town=&category=
  * - POST   /api/social-assistance/monthly-report/generate
  * - DELETE /api/social-assistance/monthly-report/{year}/{month}
- * - GET    /api/social-assistance/monthly-report/meeting?year=&month=&town=&specialApproval=
+ * - GET    /api/social-assistance/monthly-report/meeting?year=&month=&town=
  * - POST   /api/social-assistance/monthly-report/meeting
  * - GET    /api/social-assistance/monthly-report/meeting-attendance?year=&month=&town=
  * - GET    /api/social-assistance/monthly-report/export?year=&month=&format=Excel|Csv
@@ -115,7 +115,7 @@ export function deleteMonthlyReport(
 }
 
 export function getMonthlyReportMeeting(
-  query: MonthlyReportQuery & { specialApproval?: boolean },
+  query: MonthlyReportQuery,
 ): Promise<MonthlyMeeting> {
   return apiHttp
     .get<MonthlyMeeting>(`${REPORT_BASE}/meeting`, {
@@ -123,7 +123,6 @@ export function getMonthlyReportMeeting(
         year: query.year,
         month: query.month,
         town: query.town?.trim() || undefined,
-        specialApproval: query.specialApproval ? true : undefined,
       },
     })
     .then((response) => response.data)

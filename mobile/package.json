@@ -1,6 +1,6 @@
 {
   "name": "newcosmos-mobile",
-  "version": "2.13.20261217",
+  "version": "2.13.20261218",
   "private": true,
   "description": "NewCosmos Android shell - Capacitor WebView wrapper around the existing Vue web app",
   "scripts": {

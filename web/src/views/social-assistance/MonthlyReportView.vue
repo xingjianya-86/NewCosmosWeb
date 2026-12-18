@@ -81,7 +81,6 @@ interface FormDefinition {
   /** 新增/停保按农村、城市拆两页（旧版打印同口径）。 */
   splitByRural?: boolean
   showIndex?: boolean
-  specialApproval?: boolean
 }
 
 const GROUP_ORDER = [
@@ -372,14 +371,6 @@ const formDefinitions: FormDefinition[] = [
     kind: 'meeting',
     category: '',
   },
-  {
-    key: '会议记录_一事一议',
-    label: '会议记录（一事一议）',
-    group: '会议记录',
-    kind: 'meeting',
-    category: '',
-    specialApproval: true,
-  },
 ]
 
 const groupedForms = computed(() =>
@@ -440,18 +431,15 @@ interface PreviewSection {
   tables: PreviewTable[]
   households: MonthlyClassifiedAddRow[]
   meeting: MonthlyMeeting | null
-  special: boolean
 }
 
 const rowsCache = reactive<Record<string, MonthlyReportRows>>({})
 const rowsErrors = reactive<Record<string, string>>({})
-const meetingCache = reactive<Record<'normal' | 'special', MonthlyMeeting | null>>({
+const meetingCache = reactive<Record<'normal', MonthlyMeeting | null>>({
   normal: null,
-  special: null,
 })
-const meetingErrors = reactive<Record<'normal' | 'special', string>>({
+const meetingErrors = reactive<Record<'normal', string>>({
   normal: '',
-  special: '',
 })
 
 const previewSections = ref<PreviewSection[]>([])
@@ -471,9 +459,7 @@ function resetDataCaches(): void {
   for (const key of Object.keys(rowsCache)) delete rowsCache[key]
   for (const key of Object.keys(rowsErrors)) delete rowsErrors[key]
   meetingCache.normal = null
-  meetingCache.special = null
   meetingErrors.normal = ''
-  meetingErrors.special = ''
 }
 
 async function loadFormData(defs: FormDefinition[]): Promise<void> {
@@ -509,23 +495,17 @@ async function loadFormData(defs: FormDefinition[]): Promise<void> {
     )
   }
 
-  const flags = new Set<'normal' | 'special'>()
-  for (const def of defs) {
-    if (def.kind === 'meeting') flags.add(def.specialApproval ? 'special' : 'normal')
-  }
-
-  for (const flag of flags) {
+  if (defs.some((def) => def.kind === 'meeting')) {
     tasks.push(
       (async () => {
         try {
-          meetingCache[flag] = await getMonthlyReportMeeting({
+          meetingCache.normal = await getMonthlyReportMeeting({
             year: selectedYear.value,
             month: selectedMonth.value,
             town: townParam.value,
-            specialApproval: flag === 'special',
           })
         } catch (error) {
-          meetingErrors[flag] = getErrorMessage(error, '会议记录加载失败')
+          meetingErrors.normal = getErrorMessage(error, '会议记录加载失败')
         }
       })(),
     )
@@ -547,26 +527,20 @@ function buildSection(def: FormDefinition): PreviewSection {
     tables: [],
     households: [],
     meeting: null,
-    special: def.specialApproval === true,
   }
 
   if (def.kind === 'meeting') {
-    const flag: 'normal' | 'special' = def.specialApproval ? 'special' : 'normal'
-    if (meetingErrors[flag]) {
-      section.error = meetingErrors[flag]
+    if (meetingErrors.normal) {
+      section.error = meetingErrors.normal
       return section
     }
-    const meeting = meetingCache[flag]
+    const meeting = meetingCache.normal
     if (!meeting) {
       section.empty = true
       section.emptyText = '会议记录未加载'
       return section
     }
     section.meeting = meeting
-    if (def.specialApproval && !(meeting.memberInfo ?? '').trim()) {
-      section.empty = true
-      section.emptyText = '本期无一事一议新增人员，不生成一事一议会议记录'
-    }
     return section
   }
 
@@ -1388,7 +1362,6 @@ async function handleExportCsv(all: boolean): Promise<void> {
         .filter(([, message]) => Boolean(message))
         .map(([category, message]) => `${category || '全部'}：${message}`),
       ...(meetingErrors.normal ? [`会议记录：${meetingErrors.normal}`] : []),
-      ...(meetingErrors.special ? [`会议记录（一事一议）：${meetingErrors.special}`] : []),
     ]
     if (errors.length > 0) {
       ElMessage.error(`部分表单数据加载失败，已取消导出：${errors.join('；')}`)
@@ -1416,7 +1389,7 @@ function buildCsv(defs: FormDefinition[]): string {
     blocks.push(csvCell(def.label))
 
     if (def.kind === 'meeting') {
-      const meeting = meetingCache[def.specialApproval ? 'special' : 'normal']
+      const meeting = meetingCache.normal
       if (!meeting) {
         blocks.push(csvCell('（未加载）'))
         blocks.push('')
@@ -1593,7 +1566,7 @@ function meetingParagraphs(meeting: MonthlyMeeting): MeetingParagraph[] {
 
 function sectionExtraText(section: PreviewSection): string {
   if (section.kind === 'meeting') {
-    return section.special ? '一事一议' : '普通会议'
+    return '会议记录'
   }
   if (section.kind === 'classified') {
     return `${section.households.length} 户`

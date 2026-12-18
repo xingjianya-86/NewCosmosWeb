@@ -58,7 +58,7 @@ public sealed class MonthlyReportPrintPart
 }
 
 /// <summary>被跳过的无数据表单。</summary>
-public sealed record MonthlyReportPrintSkippedForm(string FormKey, string Reason, bool SpecialEmpty);
+public sealed record MonthlyReportPrintSkippedForm(string FormKey, string Reason);
 
 /// <summary>月报打印装配结果。</summary>
 public sealed class MonthlyReportPrintBuildResult
@@ -90,7 +90,6 @@ public sealed class MonthlyReportPrintDataBuilder(
         "档案_退出对象兜底情况纠治表",
         .. MonthlyReportCategoryConstants.SplitCategories.Select(c => $"档案_退出对象兜底情况纠治表_{c}"),
         "会议记录",
-        "会议记录_一事一议",
     ];
 
     public IReadOnlyList<string> SupportedFormKeys => SupportedKeys;
@@ -143,10 +142,7 @@ public sealed class MonthlyReportPrintDataBuilder(
                 var pages = pagesResult.Value.Pages;
                 if (pages.Count == 0)
                 {
-                    result.Skipped.Add(new MonthlyReportPrintSkippedForm(
-                        formKey,
-                        pagesResult.Value.SkipReason ?? NoDataReason,
-                        pagesResult.Value.SpecialEmpty));
+                    result.Skipped.Add(new MonthlyReportPrintSkippedForm(formKey, NoDataReason));
                     continue;
                 }
 
@@ -234,7 +230,6 @@ public sealed class MonthlyReportPrintDataBuilder(
             "自然减员表" => "人员变动_自然减员月报表",
             "档案_退出对象兜底情况纠治表" => "退出对象兜底情况纠治表（批量）",
             "会议记录" => "会议记录",
-            "会议记录_一事一议" => "会议记录（一事一议）",
             _ => "救助业务"
         };
         // 名称已含"月报表"（如人员变动_自然减员月报表）时不再追加后缀
@@ -591,10 +586,8 @@ public sealed class MonthlyReportPrintDataBuilder(
                 break;
             }
             case "会议记录":
-            case "会议记录_一事一议":
             {
-                var isSpecial = baseForm == "会议记录_一事一议";
-                var src = await monthlyReportService.GetMeetingAsync(year, month, townSafe, isSpecial, ct);
+                var src = await monthlyReportService.GetMeetingAsync(year, month, townSafe, false, ct);
                 if (src.IsFailure)
                 {
                     return Result.Failure<MonthlyFormPagesResult>(src.ErrorCode!, src.Message!);
@@ -605,17 +598,6 @@ public sealed class MonthlyReportPrintDataBuilder(
                     .Select(s => s.Trim())
                     .Where(s => !string.IsNullOrEmpty(s))
                     .ToList();
-
-                // 一事一议会议记录只在本期有人员时才输出（无数据跳过；单独勾选时给明确原因）
-                if (isSpecial && lines.Count == 0)
-                {
-                    return Result.Success(new MonthlyFormPagesResult
-                    {
-                        Pages = pages,
-                        SkipReason = "本期无一事一议新增人员，不生成一事一议会议记录",
-                        SpecialEmpty = true
-                    });
-                }
 
                 var fields = BuildMeetingFields(m, lines);
                 // 多余成员行（模板预留 30 行，仅填实际行数）：整段删除，不留空行
@@ -709,7 +691,6 @@ public sealed class MonthlyReportPrintDataBuilder(
         "分类施保增加" => "月报_分类施保增发",
         "自然减员表" => "月报_自然减员表",
         "会议记录" => "月报_会议记录",
-        "会议记录_一事一议" => "月报_会议记录_一事一议",
         "临时救助新增汇总表" => "月报_临时救助新增汇总表",
         _ => $"月报_{baseForm}"
     };
@@ -725,7 +706,7 @@ public sealed class MonthlyReportPrintDataBuilder(
             }
         }
 
-        return baseForm is "会议记录" or "会议记录_一事一议" ? ".docx" : ".xlsx";
+        return baseForm == "会议记录" ? ".docx" : ".xlsx";
     }
 
     private async Task<Result<TemplateRow?>> ResolveTemplateAsync(
@@ -903,8 +884,6 @@ public sealed class MonthlyReportPrintDataBuilder(
     private sealed class MonthlyFormPagesResult
     {
         public List<MonthlyFormPageData> Pages { get; set; } = new();
-        public string? SkipReason { get; set; }
-        public bool SpecialEmpty { get; set; }
     }
 
     private sealed class TemplateRow

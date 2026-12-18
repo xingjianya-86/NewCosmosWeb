@@ -11,7 +11,6 @@ declare global {
   const ElMessageBox: typeof import('element-plus/es/components/message-box/index')['ElMessageBox']
   const acceptHMRUpdate: typeof import('pinia')['acceptHMRUpdate']
   const computed: typeof import('vue')['computed']
-  const constructor: typeof import('element-plus/es/components/function Object() { [native code] }/index')['constructor']
   const createApp: typeof import('vue')['createApp']
   const createPinia: typeof import('pinia')['createPinia']
   const customRef: typeof import('vue')['customRef']
