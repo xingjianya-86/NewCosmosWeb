@@ -240,6 +240,19 @@ public sealed class ElderlyApplicationFormResponse
 /// <summary>新建高龄登记返回：主键 + 申请编号。</summary>
 public sealed record ElderlyApplicationCreatedDto(long Id, string ApplicationNo);
 
+/// <summary>高龄身份证查重命中的档案摘要（仅数据范围内的记录返回摘要）。</summary>
+public sealed record ElderlyIdCardCheckItemDto(
+    long Id,
+    string ApplicationNo,
+    string Name,
+    string Status,
+    string StatusText);
+
+/// <summary>高龄身份证查重结果：Exists 表示库内存在未删除登记；Items 仅含当前用户数据范围内的摘要。</summary>
+public sealed record ElderlyIdCardCheckResponse(
+    bool Exists,
+    IReadOnlyList<ElderlyIdCardCheckItemDto> Items);
+
 /// <summary>特殊情况补发试算请求（人工指定起止月 + 可选身份生效月）。</summary>
 public sealed record ElderlySpecialEvaluationRequest(
     string? IdCard,

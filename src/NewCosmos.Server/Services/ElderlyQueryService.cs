@@ -1,4 +1,5 @@
 using NewCosmos.Constants;
+using NewCosmos.Helpers;
 using NewCosmos.Models.Entities;
 using NewCosmos.Models.Results;
 using NewCosmos.Server.Contracts;
@@ -173,6 +174,98 @@ public sealed class ElderlyQueryService(
         var totalPages = (int)((totalCount + effectivePageSize - 1) / effectivePageSize);
         return Result.Success(new ElderlyApplicationListResponse(
             items, pageIndex, effectivePageSize, totalCount, totalPages));
+    }
+
+    /// <summary>
+    /// 高龄登记身份证查重（表单失焦/保存前提前提示）：
+    /// 与保存查重同口径——nc_biz_elderly_applications 未删除记录（状态不限），编辑时排除自身。
+    /// Exists=true 但 Items 为空表示档案存在但不在当前用户数据范围内（不暴露姓名/编号）。
+    /// </summary>
+    public async Task<Result<ElderlyIdCardCheckResponse>> CheckIdCardAsync(
+        int userId,
+        string? idCard,
+        long? excludeId = null,
+        CancellationToken ct = default)
+    {
+        var normalized = IdCardValidator.Normalize(idCard);
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            return Result.Failure<ElderlyIdCardCheckResponse>(
+                ErrorCodes.VALIDATION_FAILED, "请填写身份证号码");
+        }
+
+        if (!IdCardValidator.IsValid(normalized))
+        {
+            return Result.Failure<ElderlyIdCardCheckResponse>(
+                ErrorCodes.VALIDATION_FAILED, "身份证号码无效");
+        }
+
+        var parameters = new List<object?> { normalized };
+        var baseConditions = new List<string>
+        {
+            "a.deleted_at IS NULL",
+            "UPPER(TRIM(a.id_card)) = $1"
+        };
+        if (excludeId is > 0)
+        {
+            parameters.Add(excludeId.Value);
+            baseConditions.Add($"a.id != ${parameters.Count}");
+        }
+
+        var scopedParameters = new List<object?>(parameters);
+        var scopedConditions = new List<string>(baseConditions);
+        var scope = await scopeBuilder.BuildAsync(
+            userId,
+            DataScopeTarget.ElderlyApplications,
+            "a",
+            scopedParameters.Count + 1,
+            ct);
+        if (!scope.IsEmpty)
+        {
+            scopedConditions.Add(scope.Sql);
+            scopedParameters.AddRange(scope.Parameters);
+        }
+
+        var scopedSql =
+            $"SELECT a.id, a.application_no, a.name, a.status FROM {ApplicationTable} a" +
+            " WHERE " + string.Join(" AND ", scopedConditions) +
+            " ORDER BY CASE WHEN a.status = 'Confirmed' THEN 0" +
+            " WHEN a.status = 'Draft' THEN 1 ELSE 2 END, a.id DESC LIMIT 20";
+        var scopedResult = await database.QueryAsync<ElderlyIdCardCheckRow>(
+            scopedSql, ct, scopedParameters.ToArray());
+        if (scopedResult.IsFailure)
+        {
+            return Result.Failure<ElderlyIdCardCheckResponse>(
+                scopedResult.ErrorCode!, scopedResult.Message!);
+        }
+
+        var rows = scopedResult.Value ?? [];
+        if (rows.Count > 0)
+        {
+            var items = rows
+                .Where(row => row.Id > 0)
+                .Select(row => new ElderlyIdCardCheckItemDto(
+                    row.Id,
+                    row.ApplicationNo ?? string.Empty,
+                    row.Name ?? string.Empty,
+                    row.Status ?? string.Empty,
+                    ElderlyBenefitConstants.GetStatusName(row.Status)))
+                .ToList();
+            return Result.Success(new ElderlyIdCardCheckResponse(true, items));
+        }
+
+        // 范围外也要返回「已存在」供提前拦截，但不返回任何档案摘要（避免跨辖区泄露）。
+        var existsSql =
+            $"SELECT COUNT(*) FROM {ApplicationTable} a WHERE " + string.Join(" AND ", baseConditions);
+        var existsResult = await database.ExecuteScalarAsync<long?>(
+            existsSql, ct, parameters.ToArray());
+        if (existsResult.IsFailure)
+        {
+            return Result.Failure<ElderlyIdCardCheckResponse>(
+                existsResult.ErrorCode!, existsResult.Message!);
+        }
+
+        return Result.Success(new ElderlyIdCardCheckResponse((existsResult.Value ?? 0) > 0, []));
     }
 
     /// <summary>登记详情。数据范围不匹配时返回 NOT_FOUND（不暴露越权记录是否存在）。</summary>
@@ -624,6 +717,14 @@ public sealed class ElderlyQueryService(
 }
 
 /// <summary>Core 反射映射需要 public 可写属性与公共无参构造函数。</summary>
+public sealed class ElderlyIdCardCheckRow
+{
+    public long Id { get; set; }
+    public string? ApplicationNo { get; set; }
+    public string? Name { get; set; }
+    public string? Status { get; set; }
+}
+
 public sealed class ElderlyApplicationListRow
 {
     public long Id { get; set; }

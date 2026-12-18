@@ -34,6 +34,7 @@ public static class ElderlyEndpoints
         app.MapGet("/api/elderly/reports", GetMonthlyReportAsync);
         app.MapPost("/api/elderly/reports/jobs", CreateMonthlyReportJobsAsync);
         app.MapGet("/api/elderly/applications", ListApplicationsAsync);
+        app.MapGet("/api/elderly/applications/idcard-check", CheckIdCardAsync);
         app.MapGet("/api/elderly/applications/{id:long}", GetApplicationDetailAsync);
 
         // 登记表单 / 评估 / 导入名册
@@ -198,6 +199,35 @@ public static class ElderlyEndpoints
             keyword,
             ct);
 
+        return result.IsFailure
+            ? ApiErrors.FromResult(context, result)
+            : Results.Json(result.Value);
+    }
+
+    /// <summary>
+    /// GET /api/elderly/applications/idcard-check?idCard=&amp;excludeId=
+    /// 高龄申请输入身份证后提前查重：未删除记录（Draft/Confirmed/Stopped）都算已存在；编辑时排除自身。
+    /// </summary>
+    private static async Task<IResult> CheckIdCardAsync(
+        string? idCard,
+        long? excludeId,
+        HttpContext context,
+        INewPermissionService permissions,
+        CancellationToken ct)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.ELDERLY_VIEW, ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        if (context.GetUserId() is not { } userId)
+        {
+            return Unauthorized(context);
+        }
+
+        var result = await CreateQueryService(context).CheckIdCardAsync(userId, idCard, excludeId, ct);
         return result.IsFailure
             ? ApiErrors.FromResult(context, result)
             : Results.Json(result.Value);

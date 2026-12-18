@@ -638,10 +638,16 @@ public sealed partial class ArchiveProductionDataService(
             resolvedClassification = await TryResolveClassificationAsync(normalized, businessId.Value, ct);
         }
 
+        // 停保特困档案按库中当前状态补挂《特困供养人员取消备案表》唯一叶子（与 ArchiveFieldBuilder
+        // 的字段装配条件同口径：Stopped 且分类为特困）；在享特困不挂，防整档误选。
+        var resolvedStatus = normalized == PrintBusinessTypes.FamilyApplication && businessId is > 0
+            ? await TryResolveApplicationStatusAsync(businessId.Value, ct)
+            : null;
+
         var categories = documentOperationOnly
             ? ArchiveCategoryResolver.DocumentOperationCategories
             : ArchiveCategoryResolver.GetRecordCategories(
-                normalized, resolvedClassification, operationOverride);
+                normalized, resolvedClassification, operationOverride, resolvedStatus);
 
         // 分类命中集合 → 再过两层适用性（变动文书事实门 + 字段事实门）。
         // 任一层查询失败即该层降级放行，宁多打不漏打。
@@ -1443,6 +1449,13 @@ public sealed partial class ArchiveProductionDataService(
     }
 
     // ───────────────────────────── 工具 ─────────────────────────────
+
+    /// <summary>取申请主表当前状态（停保特困补挂取消备案表分类用；失败返回 null → 不补挂，不阻断清单）。</summary>
+    private async Task<string?> TryResolveApplicationStatusAsync(long businessId, CancellationToken ct)
+    {
+        var appResult = await applications.GetByIdAsync(businessId, ct);
+        return appResult.IsSuccess ? appResult.Value?.Status : null;
+    }
 
     private async Task<string?> TryResolveClassificationAsync(
         string businessType,

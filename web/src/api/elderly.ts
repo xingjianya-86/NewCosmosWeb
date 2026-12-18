@@ -5,6 +5,7 @@ import type {
   ElderlyApplicationFormResponse,
   ElderlyApplicationListResponse,
   ElderlyEvaluateResult,
+  ElderlyIdCardCheckResult,
   ElderlyIdCardOcrResult,
   ElderlyImportedItem,
   ElderlyMonthlyReport,
@@ -108,6 +109,18 @@ export function evaluateElderlySpecial(
       startMonth,
       endMonth,
       identityEffectiveMonth: identityEffectiveMonth || null,
+    })
+    .then((response) => response.data)
+}
+
+/** 高龄登记身份证查重（输入身份证失焦/保存前提前提示；编辑时传 excludeId 排除自身）。 */
+export function checkElderlyIdCard(
+  idCard: string,
+  excludeId?: number,
+): Promise<ElderlyIdCardCheckResult> {
+  return apiHttp
+    .get<ElderlyIdCardCheckResult>('/elderly/applications/idcard-check', {
+      params: { idCard, excludeId },
     })
     .then((response) => response.data)
 }

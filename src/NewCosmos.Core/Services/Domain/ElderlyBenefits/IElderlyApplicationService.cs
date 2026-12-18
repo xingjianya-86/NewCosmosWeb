@@ -87,6 +87,13 @@ public interface IElderlyApplicationService
     Task<Result<bool>> CheckIdCardExistsAsync(string idCard, long? excludeId = null, CancellationToken ct = default);
 
     /// <summary>
+    /// 判断身份证号是否存在于高龄历史导入名册（nc_biz_elderly_subsidy_history，不限状态）。
+    /// 仅做存在性判断：一律忽略空白、末位 x 归一为 X。
+    /// 用于低保新增/归档联动自动推送高龄草稿前的查重。
+    /// </summary>
+    Task<Result<bool>> CheckIdCardExistsInHistoryAsync(string idCard, CancellationToken ct = default);
+
+    /// <summary>
     /// 搜索导入库记录（按姓名/身份证，从 nc_biz_elderly_subsidy_history 查询）。
     /// 仅返回在册发放（status=Active）：已并入当前库（复核补建/停发补全标记）与已停发记录不再出现。
     /// </summary>

@@ -708,31 +708,41 @@ public class ImportedArchiveService : BaseService, IImportedArchiveService
 
         foreach (var m in allPeople)
         {
-            if (string.IsNullOrWhiteSpace(m.IdCard) || !IdCardValidator.IsValid(m.IdCard))
+            var idCard = IdCardValidator.Normalize(m.IdCard);
+            if (string.IsNullOrWhiteSpace(idCard) || !IdCardValidator.IsValid(idCard))
                 continue;
 
             // 精确到月：当前年月 >= 出生年月 + 80年（即 ageMonths >= 960）
-            var birthDate = IdCardValidator.ExtractBirthDate(m.IdCard);
+            var birthDate = IdCardValidator.ExtractBirthDate(idCard);
             if (birthDate == null) continue;
             var ageMonths = (DateTime.Today.Year - birthDate.Value.Year) * 12
                           + (DateTime.Today.Month - birthDate.Value.Month);
             if (ageMonths < ElderlyBenefitConstants.Threshold80 * 12) continue;
 
-            // 查重：已登记过高龄补贴则跳过
-            var exists = await _elderlyService.CheckIdCardExistsAsync(m.IdCard, null, ct);
+            // 查重：高龄当前在册档案（未删除，状态不限）已登记则跳过
+            var exists = await _elderlyService.CheckIdCardExistsAsync(idCard, null, ct);
             if (exists.IsFailure)
             {
                 // 查重失败不能建：宁可本次不建，也不能重复建高龄档。
-                LogWarn($"自动建高龄档：查重失败，已跳过 {DataMasker.MaskIdCard(m.IdCard)}: {exists.Message}");
+                LogWarn($"自动建高龄档：查重失败，已跳过 {DataMasker.MaskIdCard(idCard)}: {exists.Message}");
                 continue;
             }
             if (exists.Value) continue;
 
+            // 查重：高龄历史导入名册存在记录（不限状态）同样视为已有高龄津贴，不再推送草稿
+            var existsInHistory = await _elderlyService.CheckIdCardExistsInHistoryAsync(idCard, ct);
+            if (existsInHistory.IsFailure)
+            {
+                LogWarn($"自动建高龄档：历史名册查重失败，已跳过 {DataMasker.MaskIdCard(idCard)}: {existsInHistory.Message}");
+                continue;
+            }
+            if (existsInHistory.Value) continue;
+
             // 调用 EvaluateAsync 获取分类 + 补发分段
-            var eval = await _elderlyService.EvaluateAsync(m.IdCard, DateTime.Now, ct);
+            var eval = await _elderlyService.EvaluateAsync(idCard, DateTime.Now, ct);
             if (eval.IsFailure)
             {
-                LogWarn($"自动建高龄档：评估失败，已跳过 {DataMasker.MaskIdCard(m.IdCard)}: {eval.ErrorCode} {eval.Message}");
+                LogWarn($"自动建高龄档：评估失败，已跳过 {DataMasker.MaskIdCard(idCard)}: {eval.ErrorCode} {eval.Message}");
                 continue;
             }
 
@@ -741,7 +751,7 @@ public class ImportedArchiveService : BaseService, IImportedArchiveService
             var app = new ElderlyApplication
             {
                 Name = m.Name,
-                IdCard = m.IdCard,
+                IdCard = idCard,
                 Gender = gender,
                 BirthDate = eval.Value.BirthDate,
                 Phone = f.Phone ?? string.Empty,

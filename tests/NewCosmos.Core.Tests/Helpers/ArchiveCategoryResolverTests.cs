@@ -80,4 +80,59 @@ public class ArchiveCategoryResolverTests
         Assert.Contains(ClassificationConstants.Ineligible, stopCats.Intersect(ChangeNoticeTemplateCategories));
         Assert.Contains("档案_变更告知书", changeCats.Intersect(ChangeNoticeTemplateCategories));
     }
+
+    /// <summary>
+    /// 停保特困档案（如单人户户主死亡整户停止，status=Stopped、classification_result 仍为特困码）
+    /// 的补打/档案输出模板分类集必须命中《特困供养人员取消备案表》模板（仅挂唯一叶子 +「停止」）。
+    /// </summary>
+    [Theory]
+    [InlineData(ClassificationConstants.RuralDestituteScattered)]
+    [InlineData(ClassificationConstants.UrbanDestituteScattered)]
+    [InlineData(ClassificationConstants.RuralDestituteCentralized)]
+    [InlineData(ClassificationConstants.UrbanDestituteCentralized)]
+    public void 停保特困档案_补挂取消备案表唯一叶子(string classification)
+    {
+        var categories = ArchiveCategoryResolver.GetRecordCategories(
+            "FamilyApplication", classification, null, ApplicationStatusCodes.STOPPED);
+
+        Assert.Contains(ArchiveCategoryResolver.DestituteCancelFilingCategory, categories);
+        Assert.NotEmpty(categories.Intersect(ArchiveCategoryResolver.DestituteCancelFilingCategories));
+    }
+
+    [Fact]
+    public void 在享特困档案_不挂取消备案表()
+    {
+        var categories = ArchiveCategoryResolver.GetRecordCategories(
+            "FamilyApplication", ClassificationConstants.RuralDestituteScattered, null, ApplicationStatusCodes.APPROVED);
+
+        Assert.DoesNotContain(ArchiveCategoryResolver.DestituteCancelFilingCategory, categories);
+        Assert.Empty(categories.Intersect(ArchiveCategoryResolver.DestituteCancelFilingCategories));
+    }
+
+    [Fact]
+    public void 停保非特困档案_不挂取消备案表()
+    {
+        var categories = ArchiveCategoryResolver.GetRecordCategories(
+            "FamilyApplication", ClassificationConstants.RuralSubsistence, null, ApplicationStatusCodes.STOPPED);
+
+        Assert.DoesNotContain(ArchiveCategoryResolver.DestituteCancelFilingCategory, categories);
+    }
+
+    [Fact]
+    public void 变动流程_不混入取消备案表()
+    {
+        var categories = ArchiveCategoryResolver.GetRecordCategories(
+            "FamilyApplication", ClassificationConstants.RuralDestituteScattered, "人员变更", ApplicationStatusCodes.STOPPED);
+
+        Assert.DoesNotContain(ArchiveCategoryResolver.DestituteCancelFilingCategory, categories);
+    }
+
+    [Fact]
+    public void 补打批量模板库_纳入取消备案表唯一叶子()
+    {
+        var scope = ArchiveCategoryResolver.GetReprintDomainCategories("FamilyApplication");
+
+        Assert.NotNull(scope);
+        Assert.Contains(ArchiveCategoryResolver.DestituteCancelFilingCategory, scope!);
+    }
 }

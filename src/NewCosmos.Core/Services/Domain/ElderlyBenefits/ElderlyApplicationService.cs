@@ -278,6 +278,7 @@ public partial class ElderlyApplicationService : BaseService, IElderlyApplicatio
         ValidateNotNull(application, nameof(application));
         ValidateNotNullOrEmpty(application.Name, nameof(application.Name));
         ValidateNotNullOrEmpty(application.IdCard, nameof(application.IdCard));
+        application.IdCard = IdCardValidator.Normalize(application.IdCard);
 
         LogInfo($"创建登记: {DataMasker.MaskName(application.Name)}, 身份证={DataMasker.MaskIdCard(application.IdCard)}");
 
@@ -353,6 +354,8 @@ public partial class ElderlyApplicationService : BaseService, IElderlyApplicatio
     public async Task<Result> UpdateAsync(ElderlyApplication application, List<ElderlyPaybackSegment> segments, CancellationToken ct = default)
     {
         ValidateNotNull(application, nameof(application));
+        if (!string.IsNullOrWhiteSpace(application.IdCard))
+            application.IdCard = IdCardValidator.Normalize(application.IdCard);
 
         LogInfo($"更新登记: id={application.Id}, 姓名={DataMasker.MaskName(application.Name)}");
 
@@ -635,23 +638,40 @@ public partial class ElderlyApplicationService : BaseService, IElderlyApplicatio
 
     public async Task<Result<bool>> CheckIdCardExistsAsync(string idCard, long? excludeId = null, CancellationToken ct = default)
     {
-        ValidateNotNullOrEmpty(idCard, nameof(idCard));
+        var normalized = IdCardValidator.Normalize(idCard);
+        ValidateNotNullOrEmpty(normalized, nameof(idCard));
 
         string sql;
         object[] parameters;
 
         if (excludeId.HasValue)
         {
-            sql = "SELECT COUNT(*) FROM nc_biz_elderly_applications WHERE id_card = $1 AND id != $2 AND deleted_at IS NULL";
-            parameters = new object[] { idCard, excludeId.Value };
+            sql = "SELECT COUNT(*) FROM nc_biz_elderly_applications WHERE UPPER(TRIM(id_card)) = $1 AND id != $2 AND deleted_at IS NULL";
+            parameters = new object[] { normalized, excludeId.Value };
         }
         else
         {
-            sql = "SELECT COUNT(*) FROM nc_biz_elderly_applications WHERE id_card = $1 AND deleted_at IS NULL";
-            parameters = new object[] { idCard };
+            sql = "SELECT COUNT(*) FROM nc_biz_elderly_applications WHERE UPPER(TRIM(id_card)) = $1 AND deleted_at IS NULL";
+            parameters = new object[] { normalized };
         }
 
         var result = await _db.ExecuteScalarAsync(sql, ct, parameters);
+        if (result.IsFailure)
+            return Result.Failure<bool>(result.ErrorCode!, result.Message!);
+
+        return Result.Success(result.Value > 0);
+    }
+
+    public async Task<Result<bool>> CheckIdCardExistsInHistoryAsync(string idCard, CancellationToken ct = default)
+    {
+        var normalized = IdCardValidator.Normalize(idCard);
+        if (string.IsNullOrWhiteSpace(normalized))
+            return Result.Success(false);
+
+        var result = await _db.ExecuteScalarAsync(
+            "SELECT COUNT(*) FROM nc_biz_elderly_subsidy_history WHERE UPPER(TRIM(id_card)) = $1",
+            ct,
+            normalized);
         if (result.IsFailure)
             return Result.Failure<bool>(result.ErrorCode!, result.Message!);
 
@@ -747,10 +767,10 @@ public partial class ElderlyApplicationService : BaseService, IElderlyApplicatio
                 SELECT id, name, id_card, gender, birth_date, age, phone, address,
                        subsidy_amount, bank_account, person_type, original_type, data_year
                 FROM nc_biz_elderly_subsidy_history
-                WHERE id_card = $1
+                WHERE UPPER(TRIM(id_card)) = $1
                 ORDER BY data_year DESC, id DESC
                 LIMIT 1";
-            var result = await _db.QuerySingleAsync<ElderlyImportedSearchItem>(sql, ct, idCard.Trim());
+            var result = await _db.QuerySingleAsync<ElderlyImportedSearchItem>(sql, ct, IdCardValidator.Normalize(idCard));
             if (result.IsFailure)
                 return Result.Failure<ElderlyImportedSearchItem?>(result.ErrorCode!, result.Message!);
 
@@ -1014,36 +1034,73 @@ public partial class ElderlyApplicationService : BaseService, IElderlyApplicatio
                 SELECT DISTINCT m.name, m.id_card
                 FROM nc_biz_family_members m
                 WHERE m.application_id = $1 AND m.deleted_at IS NULL
-                  AND m.id_card IS NOT NULL AND length(m.id_card) = 18
-                  AND (m.is_applicant OR m.member_category = 'SharedLiving')
+                  AND m.id_card IS NOT NULL AND length(TRIM(m.id_card)) = 18
+                  AND (
+                        m.is_applicant
+                        OR m.member_category IN ('SharedLiving', 'HouseholdHead', '共同生活成员', '户主', '本人', '本人/户主', 'Head', 'Self')
+                        OR m.member_category IS NULL OR TRIM(m.member_category) = ''
+                        OR m.relationship_to_head IN ('户主', '本人', '本人/户主', 'Head', 'Self')
+                      )
                   AND " + NotDeadSql("m.id_card");
             var membersResult = await _db.QueryAsync<ArchivedMemberRow>(memberSql, ct, applicationId);
             if (membersResult.IsFailure)
                 return Result.Failure<int>(membersResult.ErrorCode!, membersResult.Message!);
 
-            // 身份证去重合并候选名单
+            // 身份证归一（去空白、末位 x→X）后去重合并候选名单；显式并入主表申请人，防成员行缺失漏人
+            // （同样做死亡豁免，口径与成员行一致）。
             var candidates = new Dictionary<string, string>(StringComparer.Ordinal);
+            var applicantIdCard = IdCardValidator.Normalize(app.ApplicantIdCard);
+            if (applicantIdCard.Length == 18 && IdCardValidator.IsValid(applicantIdCard))
+            {
+                var applicantAliveResult = await _db.ExecuteScalarAsync(
+                    "SELECT COUNT(*) FROM (SELECT 1) t WHERE " + NotDeadSql("$1"),
+                    ct,
+                    applicantIdCard);
+                if (applicantAliveResult.IsFailure)
+                    LogWarn($"归档联动申请人死亡豁免校验失败（已跳过主表申请人，仅按成员行处理）: ApplicationId={applicationId}, {applicantAliveResult.Message}");
+                else if (applicantAliveResult.Value > 0)
+                    candidates[applicantIdCard] = app.ApplicantName ?? string.Empty;
+            }
             foreach (var m in membersResult.Value ?? new List<ArchivedMemberRow>())
             {
-                if (!string.IsNullOrWhiteSpace(m.IdCard) && !candidates.ContainsKey(m.IdCard))
-                    candidates[m.IdCard] = m.Name ?? string.Empty;
+                var idCard = IdCardValidator.Normalize(m.IdCard);
+                if (idCard.Length == 18 && !candidates.ContainsKey(idCard))
+                    candidates[idCard] = m.Name ?? string.Empty;
             }
 
             var created = 0;
 
-            // 批查已登记身份证（原逐人 CheckIdCardExistsAsync：每批一次 COUNT 往返；= ANY($1) 一次取全）
+            // 批查已登记身份证：高龄当前在册档案（未删除，状态不限）+ 高龄历史导入名册（不限状态）都算已存在。
+            // 先归一再按 UPPER(TRIM(id_card)) 匹配，避免大小写/空白差异漏判而重复推送高龄草稿。
             var registeredSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            // candidates.Keys.ToArray() 是 string[]（引用类型数组）：作为唯一实参会被 params object[] 按
-            // normal form 当成形参数组本身 → 元素被摊成 $1..$N，$1 退化为首张卡，ANY($1) 报 42809
-            //（2026-11-11 实测：完成归档即触发，位置 63 = 本 SQL 中 '=' 偏移；同型先例见
-            // ReviewAge90.cs:1047 / BankFlowQueryService.cs:140 / SeedMergeService.cs:112）。
-            var registeredResult = await _db.QueryAsync<string>(
-                "SELECT id_card FROM nc_biz_elderly_applications WHERE id_card = ANY($1) AND deleted_at IS NULL",
-                ct, new object[] { candidates.Keys.ToArray() });
-            if (registeredResult.HasValue)
+            var candidateIdCards = candidates.Keys.ToArray();
+            if (candidateIdCards.Length > 0)
             {
-                foreach (var c in registeredResult.Value)
-                    if (!string.IsNullOrWhiteSpace(c)) registeredSet.Add(c.Trim());
+                // candidates.Keys.ToArray() 是 string[]（引用类型数组）：作为唯一实参会被 params object[] 按
+                // normal form 当成形参数组本身 → 元素被摊成 $1..$N，$1 退化为首张卡，ANY($1) 报 42809
+                //（2026-11-11 实测：完成归档即触发，位置 63 = 本 SQL 中 '=' 偏移；同型先例见
+                // ReviewAge90.cs:1047 / BankFlowQueryService.cs:140 / SeedMergeService.cs:112）。
+                var appRegisteredResult = await _db.QueryAsync<string>(
+                    "SELECT id_card FROM nc_biz_elderly_applications WHERE UPPER(TRIM(id_card)) = ANY($1) AND deleted_at IS NULL",
+                    ct, new object[] { candidateIdCards });
+                if (appRegisteredResult.IsFailure)
+                {
+                    LogWarn($"归档联动查重失败（不推送高龄草稿）: ApplicationId={applicationId}, {appRegisteredResult.Message}");
+                    return Result.Failure<int>(appRegisteredResult.ErrorCode!, appRegisteredResult.Message!);
+                }
+                foreach (var c in appRegisteredResult.Value ?? new List<string>())
+                    if (!string.IsNullOrWhiteSpace(c)) registeredSet.Add(IdCardValidator.Normalize(c));
+
+                var historyRegisteredResult = await _db.QueryAsync<string>(
+                    "SELECT id_card FROM nc_biz_elderly_subsidy_history WHERE UPPER(TRIM(id_card)) = ANY($1)",
+                    ct, new object[] { candidateIdCards });
+                if (historyRegisteredResult.IsFailure)
+                {
+                    LogWarn($"归档联动查重失败（高龄历史名册，不推送高龄草稿）: ApplicationId={applicationId}, {historyRegisteredResult.Message}");
+                    return Result.Failure<int>(historyRegisteredResult.ErrorCode!, historyRegisteredResult.Message!);
+                }
+                foreach (var c in historyRegisteredResult.Value ?? new List<string>())
+                    if (!string.IsNullOrWhiteSpace(c)) registeredSet.Add(IdCardValidator.Normalize(c));
             }
 
             foreach (var (idCard, name) in candidates)
@@ -1055,10 +1112,10 @@ public partial class ElderlyApplicationService : BaseService, IElderlyApplicatio
                               + (DateTime.Today.Month - birthDate.Value.Month);
                 if (ageMonths < ElderlyBenefitConstants.Threshold80 * 12) continue;
 
-                // 查重：任意未删除登记记录（含停发历史）均视为已登记，不重复自动建
-                if (registeredSet.Contains(idCard.Trim()))
+                // 查重：任一来源命中即不再为该人员推送高龄草稿；其他符合条件的成员继续处理。
+                if (registeredSet.Contains(idCard))
                 {
-                    LogInfo($"归档联动跳过（已有普惠高龄登记）: {DataMasker.MaskName(name)}");
+                    LogInfo($"归档联动跳过（已有高龄津贴登记或历史名册记录）: {DataMasker.MaskName(name)}");
                     continue;
                 }
 

@@ -185,7 +185,7 @@ public sealed class ElderlyApplicationWriteService(
     public async Task<Result<ElderlyImportedSearchItem?>> GetImportedByIdCardAsync(
         string? idCard, CancellationToken ct = default)
     {
-        var normalized = (idCard ?? string.Empty).Trim();
+        var normalized = IdCardValidator.Normalize(idCard);
         if (normalized.Length == 0)
         {
             return Result.Failure<ElderlyImportedSearchItem?>(
@@ -230,7 +230,7 @@ public sealed class ElderlyApplicationWriteService(
                 ErrorCodes.VALIDATION_FAILED, validation);
         }
 
-        var idCard = Trim(request.IdCard);
+        var idCard = IdCardValidator.Normalize(request.IdCard);
 
         var existsResult = await elderlyService.CheckIdCardExistsAsync(idCard, null, ct);
         if (existsResult.IsFailure)
@@ -330,7 +330,7 @@ public sealed class ElderlyApplicationWriteService(
             return Result.Failure(ErrorCodes.VALIDATION_FAILED, validation);
         }
 
-        var idCard = Trim(request.IdCard);
+        var idCard = IdCardValidator.Normalize(request.IdCard);
 
         var existsResult = await elderlyService.CheckIdCardExistsAsync(idCard, id, ct);
         if (existsResult.IsFailure)
@@ -625,7 +625,7 @@ public sealed class ElderlyApplicationWriteService(
         return new ElderlyApplication
         {
             Name = Trim(request.Name),
-            IdCard = Trim(request.IdCard),
+            IdCard = IdCardValidator.Normalize(request.IdCard),
             Gender = string.IsNullOrWhiteSpace(evaluation.Gender) ? Trim(request.Gender) : evaluation.Gender,
             BirthDate = evaluation.BirthDate ?? request.BirthDate,
             Phone = Trim(request.Phone),

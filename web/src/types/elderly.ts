@@ -36,6 +36,21 @@ export interface ElderlyApplicationListResponse {
   totalPages: number
 }
 
+/** 高龄身份证查重命中的档案摘要（仅数据范围内的记录返回摘要）。 */
+export interface ElderlyIdCardCheckItem {
+  id: number
+  applicationNo: string
+  name: string
+  status: string
+  statusText: string
+}
+
+/** 高龄身份证查重结果：exists=true 且 items 为空表示档案存在但不在当前经办范围。 */
+export interface ElderlyIdCardCheckResult {
+  exists: boolean
+  items: ElderlyIdCardCheckItem[]
+}
+
 export interface ElderlyApplicationDetail {
   id: number
   applicationNo: string

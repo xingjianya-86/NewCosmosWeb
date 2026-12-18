@@ -7,6 +7,7 @@ import AddressCascader from '@/components/AddressCascader.vue'
 import NcCard from '@/components/NcCard.vue'
 import NcPageHeader from '@/components/NcPageHeader.vue'
 import {
+  checkElderlyIdCard,
   confirmElderlyApplication,
   createElderlyApplication,
   evaluateElderly,
@@ -23,6 +24,7 @@ import { getErrorMessage } from '@/api/http'
 import type {
   ElderlyApplicationFormRequest,
   ElderlyEvaluateResult,
+  ElderlyIdCardCheckResult,
   ElderlyOperatorAddress,
   ElderlyPaybackSegment,
 } from '@/types/elderly'
@@ -279,6 +281,12 @@ const loadError = ref('')
 const evaluation = ref<ElderlyEvaluateResult | null>(null)
 const segments = ref<ElderlyPaybackSegment[]>([])
 const evaluated = ref(false)
+const idCardChecking = ref(false)
+/** 输入身份证后提前查重的命中结果；非空即阻止保存/评估，修改身份证后自动清除。 */
+const idCardDuplicate = ref<ElderlyIdCardCheckResult | null>(null)
+let idCardCheckSeq = 0
+let idCardPendingTarget = ''
+let idCardDuplicateTarget = ''
 const ocrInputRef = ref<HTMLInputElement | null>(null)
 const ocrRunning = ref(false)
 const addressScope = ref<ElderlyOperatorAddress | null>(null)
@@ -386,6 +394,11 @@ function birthDateFromIdCard(idCard: string): string | null {
   return `${year}-${month}-${day}`
 }
 
+function normalizeIdCard(value: string): string {
+  const trimmed = (value ?? '').trim()
+  return trimmed.length === 18 ? `${trimmed.slice(0, 17)}${trimmed[17].toUpperCase()}` : trimmed
+}
+
 function validateIdCard(value: string): boolean {
   const id = value.trim()
   if (!/^\d{17}[\dXx]$/.test(id)) return false
@@ -396,14 +409,101 @@ function validateIdCard(value: string): boolean {
   return checks[sum % 11] === id[17].toUpperCase()
 }
 
+function excludeCurrentApplicationId(): number | undefined {
+  if (isCreate.value) return undefined
+  const value = Number(applicationId.value)
+  return Number.isFinite(value) && value > 0 ? value : undefined
+}
+
+function clearIdCardDuplicate(): void {
+  idCardDuplicate.value = null
+  idCardDuplicateTarget = ''
+}
+
+function idCardDuplicateMessage(result: ElderlyIdCardCheckResult): string {
+  const first = result.items[0]
+  if (!first) return '该身份证号已存在高龄津贴档案（不在当前经办范围），不能重复登记'
+  return `该身份证号已存在高龄津贴档案：${first.name}（${first.applicationNo}，${first.statusText}），不能重复登记`
+}
+
+/**
+ * 提前查重：未删除的高龄登记都算已存在（编辑时传 excludeId 排除自身）。
+ * 返回 stale=true 表示请求期间身份证已变化，调用方应放弃后续流程。
+ */
+async function checkIdCardDuplicate(
+  idCard: string,
+): Promise<{ stale: boolean; duplicate: ElderlyIdCardCheckResult | null }> {
+  const seq = ++idCardCheckSeq
+  idCardPendingTarget = idCard
+  idCardChecking.value = true
+  try {
+    const result = await checkElderlyIdCard(idCard, excludeCurrentApplicationId())
+    if (seq !== idCardCheckSeq) return { stale: true, duplicate: null }
+    if (result?.exists) {
+      const normalizedResult: ElderlyIdCardCheckResult = {
+        exists: true,
+        items: result.items ?? [],
+      }
+      idCardDuplicate.value = normalizedResult
+      idCardDuplicateTarget = idCard
+      return { stale: false, duplicate: normalizedResult }
+    }
+    clearIdCardDuplicate()
+    return { stale: false, duplicate: null }
+  } catch {
+    // 查重失败不阻断手工录入，保存时由服务端兜底。
+    if (seq !== idCardCheckSeq) return { stale: true, duplicate: null }
+    clearIdCardDuplicate()
+    return { stale: false, duplicate: null }
+  } finally {
+    if (seq === idCardCheckSeq) {
+      idCardChecking.value = false
+      idCardPendingTarget = ''
+    }
+  }
+}
+
+const idCardDuplicateTitle = computed(() => {
+  const current = idCardDuplicate.value
+  if (!current?.exists) return ''
+  return current.items.length > 0
+    ? '该身份证号已存在高龄津贴档案，不能重复登记'
+    : '该身份证号已存在高龄津贴档案（不在当前经办范围），不能重复登记'
+})
+
+function openExistingApplication(id: number): void {
+  if (!id || id <= 0) return
+  const href = router.resolve({ name: 'elderly-application-detail', params: { id } }).href
+  window.open(href, '_blank', 'noopener')
+}
+
+watch(
+  () => form.idCard,
+  (value) => {
+    const normalized = normalizeIdCard(value)
+    if (idCardChecking.value && normalized !== idCardPendingTarget) {
+      idCardCheckSeq += 1
+      idCardChecking.value = false
+      idCardPendingTarget = ''
+    }
+    if (idCardDuplicate.value && normalized !== idCardDuplicateTarget) {
+      clearIdCardDuplicate()
+    }
+  },
+)
+
 function normalizeMonth(value: string): string {
   return (value ?? '').trim()
 }
 
 async function runEvaluation(showMessage = true): Promise<void> {
-  const idCard = form.idCard.trim()
+  const idCard = normalizeIdCard(form.idCard)
   if (!validateIdCard(idCard)) {
     if (showMessage) ElMessage.warning('身份证号码无效')
+    return
+  }
+  if (idCardDuplicate.value?.exists && idCardDuplicateTarget === idCard) {
+    if (showMessage) ElMessage.warning(idCardDuplicateMessage(idCardDuplicate.value))
     return
   }
 
@@ -471,15 +571,30 @@ function applyOperatorScope(scope: ElderlyOperatorAddress): void {
 
 async function handleIdCardBlur(): Promise<void> {
   if (isView.value || isInfoChange.value) return
-  const idCard = form.idCard.trim()
-  if (!validateIdCard(idCard)) return
+  const idCard = normalizeIdCard(form.idCard)
+  if (!validateIdCard(idCard)) {
+    idCardCheckSeq += 1
+    idCardChecking.value = false
+    idCardPendingTarget = ''
+    clearIdCardDuplicate()
+    return
+  }
 
   form.gender = genderFromIdCard(idCard) || form.gender
   form.birthDate = birthDateFromIdCard(idCard) ?? form.birthDate
 
+  const check = await checkIdCardDuplicate(idCard)
+  if (check.stale) return
+  if (check.duplicate?.exists) {
+    evaluated.value = false
+    return
+  }
+  const checkSeq = idCardCheckSeq
+
   if (!form.name.trim()) {
     try {
       const imported = await getElderlyImportedByIdCard(idCard)
+      if (idCardCheckSeq !== checkSeq) return
       if (imported) {
         form.name = imported.name || form.name
         form.phone = form.phone || imported.phone || ''
@@ -490,6 +605,7 @@ async function handleIdCardBlur(): Promise<void> {
       // 导入名册查询失败不阻断手工录入。
     }
   }
+  if (idCardCheckSeq !== checkSeq) return
 
   await runEvaluation(false)
 }
@@ -574,6 +690,9 @@ function validateForm(): string | null {
   if (!form.name.trim()) return '请填写申请人姓名'
   if (!form.idCard.trim()) return '请填写身份证号码'
   if (!validateIdCard(form.idCard)) return '身份证号码无效'
+  if (idCardDuplicate.value?.exists && normalizeIdCard(form.idCard) === idCardDuplicateTarget) {
+    return idCardDuplicateMessage(idCardDuplicate.value)
+  }
   if (!form.phone.trim()) return '请填写联系电话'
   if (!form.hukouCity) return '请选择户籍城市'
   if (!form.hukouCounty) return '请选择户籍区县'
@@ -605,7 +724,7 @@ function validateForm(): string | null {
 function buildRequest(): ElderlyApplicationFormRequest {
   return {
     name: form.name.trim(),
-    idCard: form.idCard.trim(),
+    idCard: normalizeIdCard(form.idCard),
     gender: form.gender,
     birthDate: form.birthDate,
     phone: form.phone.trim(),
@@ -642,12 +761,28 @@ function buildRequest(): ElderlyApplicationFormRequest {
   }
 }
 
+/** 保存前再查一次（防止查重后到保存之间被他人新建同证档案）；命中返回提示，未命中/不适用返回 null。 */
+async function checkIdCardBeforeSave(): Promise<string | null> {
+  if (isView.value || isInfoChange.value) return null
+  const idCard = normalizeIdCard(form.idCard)
+  if (!validateIdCard(idCard)) return null
+  const check = await checkIdCardDuplicate(idCard)
+  if (check.stale) return null
+  if (check.duplicate?.exists) return idCardDuplicateMessage(check.duplicate)
+  return null
+}
+
 async function save(confirm: boolean): Promise<void> {
   if (isInfoChange.value) {
     await submitInfoChange()
     return
   }
   if (!isSavable.value) return
+  const duplicateError = await checkIdCardBeforeSave()
+  if (duplicateError) {
+    ElMessage.warning(duplicateError)
+    return
+  }
   const validation = validateForm()
   if (validation) {
     ElMessage.warning(validation)
@@ -1070,6 +1205,28 @@ onMounted(() => {
               <el-input :model-value="age === null ? '' : `${age} 周岁`" readonly />
             </label>
           </div>
+
+          <el-alert
+            v-if="idCardDuplicate?.exists"
+            class="idcard-duplicate-alert"
+            type="warning"
+            :title="idCardDuplicateTitle"
+            :closable="false"
+            show-icon
+          >
+            <div v-if="idCardDuplicate.items.length > 0" class="idcard-duplicate-list">
+              <div
+                v-for="item in idCardDuplicate.items"
+                :key="item.id"
+                class="idcard-duplicate-item"
+              >
+                <span>{{ item.name }}（{{ item.applicationNo }}，{{ item.statusText }}）</span>
+                <el-button link type="primary" @click="openExistingApplication(item.id)">
+                  查看档案
+                </el-button>
+              </div>
+            </div>
+          </el-alert>
         </NcCard>
 
         <NcCard title="户籍与住址">
@@ -1666,6 +1823,23 @@ onMounted(() => {
   .form-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+.idcard-duplicate-alert {
+  margin-top: 12px;
+}
+
+.idcard-duplicate-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.idcard-duplicate-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 @media (max-width: 700px) {
