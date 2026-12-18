@@ -20,6 +20,14 @@ public class MonthlyReportPrintDataBuilderTests
     }
 
     [Theory]
+    [InlineData(true, 2026, 12, "林口县农保自然减员月报表（2026年12月）")]
+    [InlineData(false, 2026, 12, "林口县城保自然减员月报表（2026年12月）")]
+    public void NaturalReductionSplitTitle_MatchesCityRural(bool isRural, int year, int month, string expected)
+    {
+        Assert.Equal(expected, MonthlyReportPrintDataBuilder.BuildNaturalReductionSplitTitle(isRural, year, month));
+    }
+
+    [Theory]
     [InlineData("2000年1月2日", "2000-01-02")]
     [InlineData("1998年12月31日", "1998-12-31")]
     [InlineData("2001-02-03", "2001-02-03")]

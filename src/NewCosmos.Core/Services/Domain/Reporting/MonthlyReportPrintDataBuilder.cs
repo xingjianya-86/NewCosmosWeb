@@ -254,11 +254,20 @@ public sealed class MonthlyReportPrintDataBuilder(
                     && string.Equals(category, MonthlyReportCategoryConstants.Destitute, StringComparison.Ordinal);
                 var isSubsistenceStopForm = baseForm == "停保汇总表"
                     && string.Equals(catTag, MonthlyReportCategoryConstants.Subsistence, StringComparison.Ordinal);
+                // 新增救助明细（最低生活保障）：低保对象按城乡写农保/城保并分页；其他类别新增表保持原农村/城市分页
+                var isSubsistenceAddedForm = baseForm == "新增救助明细"
+                    && string.Equals(catTag, MonthlyReportCategoryConstants.Subsistence, StringComparison.Ordinal);
                 foreach (var rural in new[] { true, false })
                 {
-                    var titleSuffix = rural ? "_农村" : "_城市";
+                    var titleSuffix = isSubsistenceAddedForm
+                        ? (rural ? "_农保" : "_城保")
+                        : (rural ? "_农村" : "_城市");
                     var areaName = rural ? "农村" : "城市";
-                    var pageAreaTag = isSubsistenceStopForm ? $"（{areaName}最低生活保障）" : areaTag;
+                    var pageAreaTag = isSubsistenceStopForm
+                        ? $"（{areaName}最低生活保障）"
+                        : isSubsistenceAddedForm
+                            ? $"（{(rural ? "农保" : "城保")}）"
+                            : areaTag;
                     var fields = new Dictionary<string, string>(StringComparer.Ordinal)
                     {
                         [FieldKeys.REPORT_TITLE] = isEdgeFamilyStopForm
@@ -377,35 +386,46 @@ public sealed class MonthlyReportPrintDataBuilder(
                 {
                     return Result.Failure<MonthlyFormPagesResult>(src.ErrorCode!, src.Message!);
                 }
-                var fields = new Dictionary<string, string>(StringComparer.Ordinal)
+                var sourceRows = src.Value ?? [];
+                // 保障金减发表按城乡分页（农保 → 城保），标题与文件名后缀同步带类别
+                foreach (var rural in new[] { true, false })
                 {
-                    [FieldKeys.REPORT_TITLE] = reportTit + (string.IsNullOrWhiteSpace(category) ? "" : $"（{category}）"),
-                    ["REPORT_UNIT"] = fillUnit,
-                    ["REPORT_DATE"] = fillDate
-                };
-                var rows = new List<Dictionary<string, string>>();
-                foreach (var r in src.Value ?? [])
-                {
-                    rows.Add(new Dictionary<string, string>(StringComparer.Ordinal)
+                    var label = rural ? "农保" : "城保";
+                    var rows = sourceRows
+                        .Where(r => r.IsRural == rural)
+                        .Select(r => new Dictionary<string, string>(StringComparer.Ordinal)
+                        {
+                            ["HEAD_NAME"] = r.HeadName,
+                            ["HEAD_BIRTH"] = r.HeadBirth,
+                            ["OLD_FAMILY_SIZE"] = r.OldFamilySize,
+                            ["HEAD_ADDRESS"] = r.Address,
+                            ["CATEGORY"] = r.Category,
+                            ["ENJOY_DATE"] = r.EnjoyDate,
+                            ["OLD_AMOUNT"] = r.OldAmount,
+                            ["CURRENT_AMOUNT"] = r.NewAmount,
+                            ["CURRENT_CLASSIFICATION"] = r.ClassifiedSubsidyAmount.ToString("F2", CultureInfo.InvariantCulture),
+                            ["CURRENT_FAMILY_SIZE"] = r.FamilySize,
+                            ["DECREASE_PERSON"] = r.DecreasePerson > 0 ? r.DecreasePerson.ToString(CultureInfo.InvariantCulture) : "0",
+                            ["DECREASE_MEMBER_REASON"] = r.Reason,
+                            ["DECREASE_AMOUNT"] = r.ChangeAmount
+                        })
+                        .ToList();
+                    if (rows.Count == 0)
                     {
-                        ["HEAD_NAME"] = r.HeadName,
-                        ["HEAD_BIRTH"] = r.HeadBirth,
-                        ["OLD_FAMILY_SIZE"] = r.OldFamilySize,
-                        ["HEAD_ADDRESS"] = r.Address,
-                        ["CATEGORY"] = r.Category,
-                        ["ENJOY_DATE"] = r.EnjoyDate,
-                        ["OLD_AMOUNT"] = r.OldAmount,
-                        ["CURRENT_AMOUNT"] = r.NewAmount,
-                        ["CURRENT_CLASSIFICATION"] = r.ClassifiedSubsidyAmount.ToString("F2", CultureInfo.InvariantCulture),
-                        ["CURRENT_FAMILY_SIZE"] = r.FamilySize,
-                        ["DECREASE_PERSON"] = r.DecreasePerson > 0 ? r.DecreasePerson.ToString(CultureInfo.InvariantCulture) : "0",
-                        ["DECREASE_MEMBER_REASON"] = r.Reason,
-                        ["DECREASE_AMOUNT"] = r.ChangeAmount
+                        continue;
+                    }
+                    var fields = new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        [FieldKeys.REPORT_TITLE] = reportTit + $"（{label}）",
+                        ["REPORT_UNIT"] = fillUnit,
+                        ["REPORT_DATE"] = fillDate
+                    };
+                    pages.Add(new MonthlyFormPageData
+                    {
+                        Fields = fields,
+                        Rows = rows,
+                        TitleSuffix = $"_{label}"
                     });
-                }
-                if (rows.Count > 0)
-                {
-                    pages.Add(new MonthlyFormPageData { Fields = fields, Rows = rows });
                 }
                 break;
             }
@@ -480,16 +500,55 @@ public sealed class MonthlyReportPrintDataBuilder(
                 {
                     return Result.Failure<MonthlyFormPagesResult>(src.ErrorCode!, src.Message!);
                 }
-                var fields = new Dictionary<string, string>(StringComparer.Ordinal)
+                var sourceRows = src.Value ?? [];
+                if (string.Equals(category, MonthlyReportCategoryConstants.Subsistence, StringComparison.Ordinal))
+                {
+                    // 自然减员月报表（最低生活保障）：按城乡分页（农保 → 城保）
+                    foreach (var rural in new[] { true, false })
+                    {
+                        var label = rural ? "农保" : "城保";
+                        var rows = sourceRows
+                            .Where(r => r.IsRural == rural)
+                            .Select(r => new Dictionary<string, string>(StringComparer.Ordinal)
+                            {
+                                ["HEAD_NAME"] = r.HeadName,
+                                ["HEAD_ID_CARD"] = r.HeadIdCard,
+                                ["HEAD_ADDRESS"] = r.Address,
+                                ["DECEASED_NAME"] = r.DeceasedName,
+                                ["DECEASED_DATE"] = r.DeceasedDate,
+                                ["ENJOY_DATE"] = r.EnjoyDate
+                            })
+                            .ToList();
+                        if (rows.Count == 0)
+                        {
+                            continue;
+                        }
+                        var fields = new Dictionary<string, string>(StringComparer.Ordinal)
+                        {
+                            [FieldKeys.REPORT_TITLE] = BuildNaturalReductionSplitTitle(rural, titleYear, titleMonth),
+                            ["REPORT_UNIT"] = fillUnit,
+                            ["REPORT_DATE"] = fillDate
+                        };
+                        pages.Add(new MonthlyFormPageData
+                        {
+                            Fields = fields,
+                            Rows = rows,
+                            TitleSuffix = $"_{label}"
+                        });
+                    }
+                    break;
+                }
+
+                var baseFields = new Dictionary<string, string>(StringComparer.Ordinal)
                 {
                     [FieldKeys.REPORT_TITLE] = BuildNaturalReductionTitle(category, titleYear, titleMonth),
                     ["REPORT_UNIT"] = fillUnit,
                     ["REPORT_DATE"] = fillDate
                 };
-                var rows = new List<Dictionary<string, string>>();
-                foreach (var r in src.Value ?? [])
+                var baseRows = new List<Dictionary<string, string>>();
+                foreach (var r in sourceRows)
                 {
-                    rows.Add(new Dictionary<string, string>(StringComparer.Ordinal)
+                    baseRows.Add(new Dictionary<string, string>(StringComparer.Ordinal)
                     {
                         ["HEAD_NAME"] = r.HeadName,
                         ["HEAD_ID_CARD"] = r.HeadIdCard,
@@ -499,9 +558,9 @@ public sealed class MonthlyReportPrintDataBuilder(
                         ["ENJOY_DATE"] = r.EnjoyDate
                     });
                 }
-                if (rows.Count > 0)
+                if (baseRows.Count > 0)
                 {
-                    pages.Add(new MonthlyFormPageData { Fields = fields, Rows = rows });
+                    pages.Add(new MonthlyFormPageData { Fields = baseFields, Rows = baseRows });
                 }
                 break;
             }
@@ -841,6 +900,10 @@ public sealed class MonthlyReportPrintDataBuilder(
         };
         return $"林口县城乡{categoryName}自然减员月报表（{year}年{month}月）";
     }
+
+    /// <summary>自然减员月报表（最低生活保障）按城乡分页标题：林口县农保/城保自然减员月报表（YYYY年M月）。</summary>
+    public static string BuildNaturalReductionSplitTitle(bool isRural, int year, int month)
+        => $"林口县{(isRural ? "农保" : "城保")}自然减员月报表（{year}年{month}月）";
 
     /// <summary>
     /// 中文日期（yyyy年MM月dd日）→ ISO（yyyy-MM-dd）；解析失败回退原值（与档案模板15 出生日期格式一致）。

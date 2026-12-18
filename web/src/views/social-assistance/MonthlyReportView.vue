@@ -80,10 +80,15 @@ interface FormDefinition {
   columns?: ColumnDef[]
   /** 新增/停保按农村、城市拆两页（旧版打印同口径）。 */
   splitByRural?: boolean
+  /** splitByRural 的页面标题；缺省为 农村/城市，低保对象表传 农保/城保。 */
+  ruralSplitLabels?: { rural: string; urban: string }
   /** 分类施保减发按类别分组（农保 → 城保 → 其他类别），预览与 CSV 同打印口径。 */
   splitByCategory?: boolean
   showIndex?: boolean
 }
+
+const DEFAULT_RURAL_SPLIT_LABELS = { rural: '农村', urban: '城市' } as const
+const SUBSISTENCE_SPLIT_LABELS = { rural: '农保', urban: '城保' } as const
 
 const GROUP_ORDER = [
   '新增救助明细',
@@ -250,6 +255,8 @@ function addedForm(category: string): FormDefinition {
     dataset: 'added',
     category,
     splitByRural: true,
+    // 最低生活保障（低保对象）按农保/城保分页；其他类别新增表保持农村/城市
+    ...(category === CATEGORY.subsistence ? { ruralSplitLabels: SUBSISTENCE_SPLIT_LABELS } : {}),
     columns: category === CATEGORY.edge ? ADDED_EDGE_COLUMNS : ADDED_COLUMNS,
   }
 }
@@ -269,6 +276,7 @@ function stoppedForm(category: string): FormDefinition {
 }
 
 function deathForm(category: string | null): FormDefinition {
+  const isSubsistence = category === CATEGORY.subsistence
   return {
     key: category ? `自然减员表_${category}` : '自然减员表',
     label: `人员变动_自然减员月报表（${category ?? '全部'}）`,
@@ -276,6 +284,8 @@ function deathForm(category: string | null): FormDefinition {
     kind: 'table',
     dataset: 'death',
     category: category ?? '',
+    splitByRural: isSubsistence,
+    ...(isSubsistence ? { ruralSplitLabels: SUBSISTENCE_SPLIT_LABELS } : {}),
     columns: DEATH_COLUMNS,
   }
 }
@@ -321,6 +331,8 @@ const formDefinitions: FormDefinition[] = [
     kind: 'table',
     dataset: 'decrease',
     category: CATEGORY.subsistence,
+    splitByRural: true,
+    ruralSplitLabels: SUBSISTENCE_SPLIT_LABELS,
     columns: DECREASE_COLUMNS,
   },
 
@@ -604,10 +616,11 @@ function buildSection(def: FormDefinition): PreviewSection {
   }
 
   if (def.splitByRural) {
+    const labels = def.ruralSplitLabels ?? DEFAULT_RURAL_SPLIT_LABELS
     const rural = rows.filter((row) => row.isRural === true)
     const urban = rows.filter((row) => row.isRural !== true)
-    if (rural.length > 0) section.tables.push({ title: '农村', rows: rural })
-    if (urban.length > 0) section.tables.push({ title: '城市', rows: urban })
+    if (rural.length > 0) section.tables.push({ title: labels.rural, rows: rural })
+    if (urban.length > 0) section.tables.push({ title: labels.urban, rows: urban })
   } else if (def.splitByCategory) {
     section.tables.push(...groupRowsByCategory(rows))
   } else if (rows.length > 0) {
@@ -1502,12 +1515,13 @@ function buildCsv(defs: FormDefinition[]): string {
     header.push(...(def.columns ?? []).map((column) => column.label))
     blocks.push(header.map(csvCell).join(','))
 
+    const ruralLabels = def.ruralSplitLabels ?? DEFAULT_RURAL_SPLIT_LABELS
     if (rows.length === 0) {
       blocks.push(csvCell('本期无数据'))
     } else {
       rows.forEach((row, index) => {
         const cells: unknown[] = []
-        if (def.splitByRural) cells.push(row.isRural === true ? '农村' : '城市')
+        if (def.splitByRural) cells.push(row.isRural === true ? ruralLabels.rural : ruralLabels.urban)
         if (def.showIndex) cells.push(index + 1)
         for (const column of def.columns ?? []) {
           cells.push(formatCell(row, column))
