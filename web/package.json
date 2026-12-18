@@ -1,6 +1,6 @@
 {
   "name": "newcosmos-web",
-  "version": "2.13.20261218",
+  "version": "2.14.20261218",
   "private": true,
   "type": "module",
   "description": "NewCosmos Web - Vue 3 + Element Plus front-end",

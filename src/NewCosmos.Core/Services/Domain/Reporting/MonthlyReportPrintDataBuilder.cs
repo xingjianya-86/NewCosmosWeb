@@ -416,33 +416,60 @@ public sealed class MonthlyReportPrintDataBuilder(
                 {
                     return Result.Failure<MonthlyFormPagesResult>(src.ErrorCode!, src.Message!);
                 }
-                var fields = new Dictionary<string, string>(StringComparer.Ordinal)
+                var sourceRows = src.Value ?? [];
+
+                // 按类别分页打印：固定 农保 → 城保 → 其他类别（保持首次出现顺序）
+                var categoryOrder = new List<string>();
+                if (sourceRows.Any(r => string.Equals(r.Category, "农保", StringComparison.Ordinal)))
                 {
-                    [FieldKeys.REPORT_TITLE] = reportTit + (string.IsNullOrWhiteSpace(category) ? "" : $"（{category}）"),
-                    ["REPORT_UNIT"] = fillUnit,
-                    ["REPORT_DATE"] = fillDate
-                };
-                var rows = new List<Dictionary<string, string>>();
-                foreach (var r in src.Value ?? [])
-                {
-                    rows.Add(new Dictionary<string, string>(StringComparer.Ordinal)
-                    {
-                        ["HEAD_NAME"] = r.HeadName,
-                        ["HEAD_ADDRESS"] = r.Address,
-                        ["CATEGORY"] = r.Category,
-                        ["ENJOY_DATE"] = r.EnjoyDate,
-                        ["DECREASE_MEMBER"] = r.MemberName,
-                        ["DECREASE_AMOUNT"] = r.DecreaseAmount,
-                        ["OLD_AMOUNT"] = r.OriginalAmount,
-                        ["NEW_AMOUNT"] = r.CurrentAmount,
-                        ["OLD_CLASSIFICATION"] = r.OriginalClassified,
-                        ["NEW_CLASSIFICATION"] = r.CurrentClassified,
-                        ["DECREASE_REASON"] = r.Reason
-                    });
+                    categoryOrder.Add("农保");
                 }
-                if (rows.Count > 0)
+                if (sourceRows.Any(r => string.Equals(r.Category, "城保", StringComparison.Ordinal)))
                 {
-                    pages.Add(new MonthlyFormPageData { Fields = fields, Rows = rows });
+                    categoryOrder.Add("城保");
+                }
+                categoryOrder.AddRange(sourceRows
+                    .Select(r => r.Category ?? string.Empty)
+                    .Where(c => !string.Equals(c, "农保", StringComparison.Ordinal)
+                                && !string.Equals(c, "城保", StringComparison.Ordinal))
+                    .Distinct(StringComparer.Ordinal));
+
+                foreach (var categoryName in categoryOrder)
+                {
+                    var rows = sourceRows
+                        .Where(r => string.Equals(r.Category ?? string.Empty, categoryName, StringComparison.Ordinal))
+                        .Select(r => new Dictionary<string, string>(StringComparer.Ordinal)
+                        {
+                            ["HEAD_NAME"] = r.HeadName,
+                            ["HEAD_ADDRESS"] = r.Address,
+                            ["CATEGORY"] = r.Category,
+                            ["ENJOY_DATE"] = r.EnjoyDate,
+                            ["DECREASE_MEMBER"] = r.MemberName,
+                            ["DECREASE_AMOUNT"] = r.DecreaseAmount,
+                            ["OLD_AMOUNT"] = r.OriginalAmount,
+                            ["NEW_AMOUNT"] = r.CurrentAmount,
+                            ["OLD_CLASSIFICATION"] = r.OriginalClassified,
+                            ["NEW_CLASSIFICATION"] = r.CurrentClassified,
+                            ["DECREASE_REASON"] = r.Reason
+                        })
+                        .ToList();
+                    if (rows.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    var fields = new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        [FieldKeys.REPORT_TITLE] = $"{titleYear}年{titleMonth}月分类施保金减发人员表（{categoryName}）月报表",
+                        ["REPORT_UNIT"] = fillUnit,
+                        ["REPORT_DATE"] = fillDate
+                    };
+                    pages.Add(new MonthlyFormPageData
+                    {
+                        Fields = fields,
+                        Rows = rows,
+                        TitleSuffix = $"_{categoryName}"
+                    });
                 }
                 break;
             }

@@ -1734,6 +1734,8 @@ public partial class MonthlyReportService
         public string? ApplicantName { get; set; }
         public string? ApplicantIdCard { get; set; }
         public string? ClassificationResult { get; set; }
+        /// <summary>旧档户籍类型：旧分类为空时兜底判断城乡（农保/城保）</summary>
+        public string? HukouType { get; set; }
         public string? Address { get; set; }
         public string? District { get; set; }
         public string? Town { get; set; }

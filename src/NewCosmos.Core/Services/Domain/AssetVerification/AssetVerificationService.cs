@@ -309,7 +309,7 @@ public class AssetVerificationService : BaseService, IAssetVerificationService
                         headIdCard, request.ApplicationDate.Year, request.ApplicationDate.Month, ct);
                 }
 
-                var (valuesClause, insertArgs) = MultiRowValuesBuilder.Build(request.Applicants.Count, 12, i =>
+                var (valuesClause, insertArgs) = MultiRowValuesBuilder.Build(request.Applicants.Count, 13, i =>
                 {
                     var applicant = request.Applicants[i];
                     return new object?[]
@@ -322,16 +322,17 @@ public class AssetVerificationService : BaseService, IAssetVerificationService
                         applicant.IsHead,
                         headIdCard,
                         request.FamilyAddress,
+                        request.ResidenceAddress,
                         request.Community,
                         request.ApplicationReason,
                         request.ApplicationDate,
                         request.ContactPhone
                     };
-                }, o => $"(${o}, ${o + 1}, ${o + 2}, ${o + 3}, ${o + 4}, ${o + 5}, ${o + 6}, ${o + 7}, ${o + 8}, ${o + 9}, ${o + 10}, ${o + 11}, '0', NOW(), NOW())");
+                }, o => $"(${o}, ${o + 1}, ${o + 2}, ${o + 3}, ${o + 4}, ${o + 5}, ${o + 6}, ${o + 7}, ${o + 8}, ${o + 9}, ${o + 10}, ${o + 11}, ${o + 12}, '0', NOW(), NOW())");
 
                 var insertResult = await _db.ExecuteNonQueryAsync(@"INSERT INTO nc_biz_asset_checks 
                     (batch_id, applicant_name, applicant_id_type, applicant_id_card, relationship, is_head,
-                     head_id_card, family_address, community, application_reason, application_date,
+                     head_id_card, family_address, residence_address, community, application_reason, application_date,
                      contact_phone, status, created_at, updated_at)
                     VALUES " + valuesClause, ct, insertArgs);
 

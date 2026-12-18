@@ -15,6 +15,7 @@ import {
   type QuickAssetCheckPayload,
 } from '@/api/assetVerification'
 import { getErrorMessage } from '@/api/http'
+import AddressCascader from '@/components/AddressCascader.vue'
 import NcCard from '@/components/NcCard.vue'
 import NcPageHeader from '@/components/NcPageHeader.vue'
 import { APPLICATION_REASON_OPTIONS } from '@/views/applications/form/options'
@@ -51,6 +52,12 @@ const form = reactive({
   applicationDate: today(),
   community: '',
   addressDetail: '',
+  residenceProvince: '',
+  residenceCity: '',
+  residenceDistrict: '',
+  residenceTown: '',
+  residenceVillage: '',
+  residenceDetail: '',
   contactPhone: '',
   applicationReason: 'LowIncome',
 })
@@ -322,6 +329,12 @@ function reset(): void {
   form.applicationDate = today()
   form.community = villages.value[0]?.code ?? ''
   form.addressDetail = ''
+  form.residenceProvince = ''
+  form.residenceCity = ''
+  form.residenceDistrict = ''
+  form.residenceTown = ''
+  form.residenceVillage = ''
+  form.residenceDetail = ''
   form.contactPhone = ''
   form.applicationReason = 'LowIncome'
   applicants.value = [
@@ -342,7 +355,19 @@ function validate(): string | null {
     return '请选择村社区'
   }
   if (!form.addressDetail.trim()) {
-    return '请填写详细地址'
+    return '请填写户籍详细地址'
+  }
+  if (
+    !form.residenceProvince.trim() ||
+    !form.residenceCity.trim() ||
+    !form.residenceDistrict.trim() ||
+    !form.residenceTown.trim() ||
+    !form.residenceVillage.trim()
+  ) {
+    return '请选择居住地址所在地区（省/市/区县/乡镇/村社区）'
+  }
+  if (!form.residenceDetail.trim()) {
+    return '请填写居住详细地址'
   }
   if (!form.applicationReason) {
     return '请选择申请原因'
@@ -392,6 +417,12 @@ function buildPayload(overwriteExisting: boolean): QuickAssetCheckPayload {
     applicationDate: form.applicationDate,
     community: form.community,
     addressDetail: form.addressDetail.trim(),
+    residenceProvince: form.residenceProvince.trim(),
+    residenceCity: form.residenceCity.trim(),
+    residenceDistrict: form.residenceDistrict.trim(),
+    residenceTown: form.residenceTown.trim(),
+    residenceVillage: form.residenceVillage.trim(),
+    residenceDetail: form.residenceDetail.trim(),
     contactPhone: form.contactPhone.trim(),
     applicationReason: form.applicationReason,
     isAgent: isAgent.value,
@@ -496,7 +527,7 @@ onMounted(() => {
         </label>
 
         <label class="field">
-          <span class="field__label">村社区</span>
+          <span class="field__label">户籍村社区</span>
           <el-select
             v-model="form.community"
             filterable
@@ -513,7 +544,7 @@ onMounted(() => {
         </label>
 
         <label class="field">
-          <span class="field__label">详细地址</span>
+          <span class="field__label">户籍详细地址（必填）</span>
           <el-input v-model="form.addressDetail" placeholder="门牌号等" clearable />
         </label>
 
@@ -537,6 +568,26 @@ onMounted(() => {
               :value="option.value"
             />
           </el-select>
+        </label>
+      </div>
+
+      <div class="residence-block">
+        <span class="field__label">居住地址（实际居住地，必填）</span>
+        <AddressCascader
+          v-model:province="form.residenceProvince"
+          v-model:city="form.residenceCity"
+          v-model:district="form.residenceDistrict"
+          v-model:town="form.residenceTown"
+          v-model:village="form.residenceVillage"
+          hide-labels
+        />
+        <label class="field residence-detail">
+          <span class="field__label">居住详细地址（必填）</span>
+          <el-input
+            v-model="form.residenceDetail"
+            placeholder="请输入详细地址（门牌号、楼栋、单元等）"
+            clearable
+          />
         </label>
       </div>
     </NcCard>
@@ -719,6 +770,19 @@ onMounted(() => {
 
 .form-grid--four {
   grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.residence-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--nc-line-faint);
+}
+
+.residence-detail {
+  max-width: 520px;
 }
 
 .field {

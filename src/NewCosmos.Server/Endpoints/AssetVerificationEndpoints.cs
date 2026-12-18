@@ -369,8 +369,35 @@ public static class AssetVerificationEndpoints
         var addressDetail = (request.AddressDetail ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(addressDetail))
         {
-            return InvalidRequest(context, "请填写详细地址");
+            return InvalidRequest(context, "请填写户籍详细地址");
         }
+
+        var residenceProvince = (request.ResidenceProvince ?? string.Empty).Trim();
+        var residenceCity = (request.ResidenceCity ?? string.Empty).Trim();
+        var residenceDistrict = (request.ResidenceDistrict ?? string.Empty).Trim();
+        var residenceTown = (request.ResidenceTown ?? string.Empty).Trim();
+        var residenceVillage = (request.ResidenceVillage ?? string.Empty).Trim();
+        var residenceDetail = (request.ResidenceDetail ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(residenceProvince)
+            || string.IsNullOrWhiteSpace(residenceCity)
+            || string.IsNullOrWhiteSpace(residenceDistrict)
+            || string.IsNullOrWhiteSpace(residenceTown)
+            || string.IsNullOrWhiteSpace(residenceVillage))
+        {
+            return InvalidRequest(context, "请选择居住地址所在地区（省/市/区县/乡镇/村社区）");
+        }
+        if (string.IsNullOrWhiteSpace(residenceDetail))
+        {
+            return InvalidRequest(context, "请填写居住详细地址");
+        }
+
+        var residenceAddress = AddressResolver.BuildFullResidenceAddress(
+            residenceProvince,
+            residenceCity,
+            residenceDistrict,
+            residenceTown,
+            residenceVillage,
+            residenceDetail);
 
         var reason = ToApplicationReasonCode(request.ApplicationReason);
         if (string.IsNullOrWhiteSpace(reason))
@@ -413,6 +440,7 @@ public static class AssetVerificationEndpoints
         {
             ApplicationDate = applicationDate,
             FamilyAddress = familyAddress,
+            ResidenceAddress = residenceAddress,
             ApplicationReason = reason,
             Community = village.Code,
             ContactPhone = (request.ContactPhone ?? string.Empty).Trim(),
@@ -701,6 +729,12 @@ public static class AssetVerificationEndpoints
         public string? ApplicationDate { get; set; }
         public string? Community { get; set; }
         public string? AddressDetail { get; set; }
+        public string? ResidenceProvince { get; set; }
+        public string? ResidenceCity { get; set; }
+        public string? ResidenceDistrict { get; set; }
+        public string? ResidenceTown { get; set; }
+        public string? ResidenceVillage { get; set; }
+        public string? ResidenceDetail { get; set; }
         public string? ContactPhone { get; set; }
         public string? ApplicationReason { get; set; }
         public bool IsAgent { get; set; }

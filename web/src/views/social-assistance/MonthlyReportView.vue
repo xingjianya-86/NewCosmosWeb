@@ -80,6 +80,8 @@ interface FormDefinition {
   columns?: ColumnDef[]
   /** 新增/停保按农村、城市拆两页（旧版打印同口径）。 */
   splitByRural?: boolean
+  /** 分类施保减发按类别分组（农保 → 城保 → 其他类别），预览与 CSV 同打印口径。 */
+  splitByCategory?: boolean
   showIndex?: boolean
 }
 
@@ -329,6 +331,7 @@ const formDefinitions: FormDefinition[] = [
     kind: 'table',
     dataset: 'shiBaoReduction',
     category: CATEGORY.subsistence,
+    splitByCategory: true,
     columns: SHIBAO_COLUMNS,
   },
   {
@@ -514,6 +517,31 @@ async function loadFormData(defs: FormDefinition[]): Promise<void> {
   await Promise.all(tasks)
 }
 
+const SHIBAO_CATEGORY_ORDER = ['农保', '城保'] as const
+
+/** 分类施保减发按类别分组：固定 农保 → 城保 → 其他类别（保持首次出现顺序）。 */
+function groupRowsByCategory(
+  rows: Record<string, unknown>[],
+): { title: string; rows: Record<string, unknown>[] }[] {
+  const groups: { title: string; rows: Record<string, unknown>[] }[] = []
+  for (const label of SHIBAO_CATEGORY_ORDER) {
+    const matched = rows.filter((row) => String(row.category ?? '') === label)
+    if (matched.length > 0) groups.push({ title: label, rows: matched })
+  }
+  const others = new Map<string, Record<string, unknown>[]>()
+  for (const row of rows) {
+    const label = String(row.category ?? '')
+    if ((SHIBAO_CATEGORY_ORDER as readonly string[]).includes(label)) continue
+    const bucket = others.get(label) ?? []
+    bucket.push(row)
+    others.set(label, bucket)
+  }
+  for (const [label, matched] of others) {
+    if (matched.length > 0) groups.push({ title: label, rows: matched })
+  }
+  return groups
+}
+
 function buildSection(def: FormDefinition): PreviewSection {
   const section: PreviewSection = {
     key: def.key,
@@ -580,6 +608,8 @@ function buildSection(def: FormDefinition): PreviewSection {
     const urban = rows.filter((row) => row.isRural !== true)
     if (rural.length > 0) section.tables.push({ title: '农村', rows: rural })
     if (urban.length > 0) section.tables.push({ title: '城市', rows: urban })
+  } else if (def.splitByCategory) {
+    section.tables.push(...groupRowsByCategory(rows))
   } else if (rows.length > 0) {
     section.tables.push({ title: '', rows })
   }
@@ -1459,9 +1489,12 @@ function buildCsv(defs: FormDefinition[]): string {
     }
 
     const dataset = def.dataset
-    const rows = (dataset && rowsCache[def.category]
+    const rawRows = (dataset && rowsCache[def.category]
       ? rowsCache[def.category][dataset]
       : []) as unknown as Record<string, unknown>[]
+    const rows = def.splitByCategory
+      ? groupRowsByCategory(rawRows).flatMap((group) => group.rows)
+      : rawRows
 
     const header: string[] = []
     if (def.splitByRural) header.push('城乡')

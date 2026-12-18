@@ -27,12 +27,15 @@ const props = withDefaults(
     village: string
     provinceReadonly?: boolean
     disabled?: boolean
+    /** 隐藏各级字段上方的小标签，仅用下拉框占位文案提示（快速核对居住地址等紧凑布局用）。 */
+    hideLabels?: boolean
     /** 0=不锁定；1=省、2=市、3=县、4=镇、5=村，该级及以上全部锁定。 */
     lockedLevel?: number
   }>(),
   {
     provinceReadonly: false,
     disabled: false,
+    hideLabels: false,
     lockedLevel: 0,
   },
 )
@@ -306,7 +309,7 @@ watch(
 <template>
   <div class="address-cascader">
     <label class="address-cascader__field">
-      <span class="address-cascader__label">省份</span>
+      <span v-if="!hideLabels" class="address-cascader__label">省份</span>
       <el-input v-if="provinceReadonly" :model-value="province" readonly />
       <el-select
         v-else
@@ -327,7 +330,7 @@ watch(
     </label>
 
     <label class="address-cascader__field">
-      <span class="address-cascader__label">城市</span>
+      <span v-if="!hideLabels" class="address-cascader__label">城市</span>
       <el-select
         :model-value="city"
         filterable
@@ -341,7 +344,7 @@ watch(
     </label>
 
     <label class="address-cascader__field">
-      <span class="address-cascader__label">区县</span>
+      <span v-if="!hideLabels" class="address-cascader__label">区县</span>
       <el-select
         :model-value="district"
         filterable
@@ -360,7 +363,7 @@ watch(
     </label>
 
     <label class="address-cascader__field">
-      <span class="address-cascader__label">乡镇</span>
+      <span v-if="!hideLabels" class="address-cascader__label">乡镇</span>
       <el-select
         :model-value="town"
         filterable
@@ -374,7 +377,7 @@ watch(
     </label>
 
     <label class="address-cascader__field">
-      <span class="address-cascader__label">村社区</span>
+      <span v-if="!hideLabels" class="address-cascader__label">村社区</span>
       <el-select
         :model-value="village"
         filterable

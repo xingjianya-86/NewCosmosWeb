@@ -1693,7 +1693,7 @@ public partial class MonthlyReportService : BaseService, IMonthlyReportService
         var monthEnd = monthStart.AddMonths(1); // 下月1号，不在本区间内
         var monthLast = monthEnd.AddDays(-1);    // 本月末日
 
-        var sql = @"SELECT '最低生活保障对象' AS category, applicant_name, applicant_id_card,
+        var sql = @"SELECT '农保' AS category, applicant_name, applicant_id_card,
                             member_names, member_id_cards,
                             COALESCE(person_classified_amount, 0) AS person_classified_amount,
                             COALESCE(monthly_guarantee_amount, 0) AS monthly_guarantee_amount,
@@ -1703,7 +1703,7 @@ public partial class MonthlyReportService : BaseService, IMonthlyReportService
                      FROM nc_biz_rural_subsistence_families
                      WHERE person_classified_amount > 0
                      UNION ALL
-                     SELECT '最低生活保障对象' AS category, applicant_name, applicant_id_card,
+                     SELECT '城保' AS category, applicant_name, applicant_id_card,
                             member_names, member_id_cards,
                             COALESCE(person_classified_amount, 0) AS person_classified_amount,
                             COALESCE(monthly_guarantee_amount, 0) AS monthly_guarantee_amount,
@@ -1727,7 +1727,7 @@ public partial class MonthlyReportService : BaseService, IMonthlyReportService
 
         var reduceSql = @"SELECT cr.id, cr.change_date, cr.old_guarantee_amount, cr.new_guarantee_amount,
                                  cr.old_classification, cr.new_classification, cr.change_reason,
-                                 a.applicant_name, a.applicant_id_card, a.classification_result,
+                                 a.applicant_name, a.applicant_id_card, a.classification_result, a.hukou_type,
                                  a.address, a.district, a.town, a.community,
                                  a.household_monthly_guarantee_amount AS old_monthly,
                                  n.household_monthly_guarantee_amount AS new_monthly,
@@ -1862,8 +1862,11 @@ public partial class MonthlyReportService : BaseService, IMonthlyReportService
 
             var oldMonthly = ParseHouseholdAmountSnapshot(red.OldSnapshotJson)?.OldHouseholdMonthly ?? red.OldMonthly;
             var oldCode = !string.IsNullOrEmpty(red.OldClassification) ? red.OldClassification! : red.ClassificationResult ?? "";
+            // 旧分类为空时按旧档户籍兜底判断城乡，避免缺分类的低保对象一律落到城保
+            var isRural = ClassificationConstants.IsCodeRural(oldCode)
+                || (string.IsNullOrEmpty(oldCode) && ClassificationConstants.HukouType.IsHukouRural(red.HukouType ?? ""));
             var category = string.IsNullOrEmpty(oldCode) || ClassificationConstants.IsCodeSubsistence(oldCode)
-                ? ShiBaoReportCategory
+                ? FormatShiBaoSubsistenceCategory(isRural)
                 : ClassificationConstants.ConvertToMajorCategoryName(oldCode);
 
             rows.Add(new MonthlyShiBaoRow
@@ -1879,15 +1882,19 @@ public partial class MonthlyReportService : BaseService, IMonthlyReportService
                 DecreaseAmount = (red.OldGuaranteeAmount - red.NewGuaranteeAmount).ToString("F2"),
                 CurrentAmount = (red.NewMonthly ?? red.OldMonthly).ToString("F2"),
                 CurrentClassified = red.NewGuaranteeAmount.ToString("F2"),
-                IsRural = ClassificationConstants.IsCodeRural(oldCode)
+                IsRural = isRural
             });
         }
 
         return Result.Success(rows);
     }
 
-    /// <summary>施保金减发表类别列默认文案（与数据源①导入库口径一致）</summary>
-    private const string ShiBaoReportCategory = "最低生活保障对象";
+    /// <summary>施保金减发表低保对象类别文案：按城乡写农保/城保（非低保对象另保留原大类文案）</summary>
+    private const string ShiBaoRuralCategory = "农保";
+    private const string ShiBaoUrbanCategory = "城保";
+
+    private static string FormatShiBaoSubsistenceCategory(bool isRural)
+        => isRural ? ShiBaoRuralCategory : ShiBaoUrbanCategory;
 
     /// <summary>
     /// 理由/成员映射的链主变更原因类型（分类施保减除/分类施保变更/保障金变更登记为附属记录，不入此列）。

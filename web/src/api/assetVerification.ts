@@ -87,6 +87,12 @@ export interface QuickAssetCheckPayload {
   applicationDate: string
   community: string
   addressDetail: string
+  residenceProvince: string
+  residenceCity: string
+  residenceDistrict: string
+  residenceTown: string
+  residenceVillage: string
+  residenceDetail: string
   contactPhone: string
   applicationReason: string
   isAgent: boolean
