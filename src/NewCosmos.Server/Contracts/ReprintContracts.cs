@@ -65,7 +65,9 @@ public sealed record ReprintTemplateDto(
     IReadOnlyList<string> Categories,
     int Copies,
     bool IsApplicable,
-    bool IsDefaultSelected)
+    bool IsDefaultSelected,
+    string GroupKey,
+    string GroupLabel)
 {
     /// <summary>兼容旧契约（templateId），与 id 同值。</summary>
     public long TemplateId => Id;

@@ -568,41 +568,44 @@ public sealed partial class ArchiveProductionDataService(
         UserDto user,
         CancellationToken ct = default)
         => await GetApplicableTemplateRowsCoreAsync(
-            businessType, businessId, classification, operationOverride, user,
-            documentOperationOnly: false, ct);
+            businessType, businessId, classification, operationOverride, user, ct);
 
     /// <summary>
-    /// 动态管理档案补打追加「变动文书」清单：候选分类固定为
-    /// <see cref="ArchiveCategoryResolver.DocumentOperationCategories"/>，再过与档案输出
-    /// 同一套变动事实门 + 字段事实门（按低收入人口 FamilyApplication 口径装配/判定）并排序。
-    /// 单条补打专用，禁止退化为域并集模板库查询。
+    /// 补打中心统一适用模板清单：一次取「整档材料 + 变动文书 + 状态专项」三组并集，
+    /// 去重后过变动事实门 + 字段事实门，再按模板分类归组并计算默认勾选。
+    /// <para>
+    /// 取代原 documentOperationOnly 特殊路径：停保特困的《特困供养人员取消备案表》等状态专项文书
+    /// 与变动文书同列返回，不再依赖用户切换“输出分类”才能看到。
+    /// </para>
     /// </summary>
-    public async Task<Result<List<PrintTemplateMetaRow>>> GetApplicableDocumentOperationRowsAsync(
+    public async Task<Result<List<ApplicableTemplateRow>>> GetUnifiedTemplateCatalogAsync(
+        string businessType,
         long applicationId,
         string? classification,
+        string profile,
         int userId,
         CancellationToken ct = default)
     {
         if (applicationId <= 0)
         {
-            return Result.Failure<List<PrintTemplateMetaRow>>(
+            return Result.Failure<List<ApplicableTemplateRow>>(
                 ErrorCodes.VALIDATION_FAILED, "applicationId 必须为正整数");
         }
 
         var userResult = await users.GetByIdAsync(userId, ct);
         if (userResult.IsFailure || userResult.Value is null)
         {
-            return Result.Failure<List<PrintTemplateMetaRow>>(
+            return Result.Failure<List<ApplicableTemplateRow>>(
                 userResult.ErrorCode ?? ErrorCodes.USER_NOT_FOUND,
                 userResult.Message ?? "当前登录用户不存在");
         }
 
         var user = userResult.Value;
-        return await GetApplicableTemplateRowsCoreAsync(
-            PrintBusinessTypes.FamilyApplication,
+        return await GetUnifiedTemplateCatalogCoreAsync(
+            businessType,
             applicationId,
             classification,
-            operationOverride: null,
+            profile,
             new UserDto(
                 user.Id,
                 user.Username,
@@ -610,8 +613,68 @@ public sealed partial class ArchiveProductionDataService(
                 user.Phone,
                 user.OrganizationId,
                 user.OrganizationName),
-            documentOperationOnly: true,
             ct);
+    }
+
+    private async Task<Result<List<ApplicableTemplateRow>>> GetUnifiedTemplateCatalogCoreAsync(
+        string businessType,
+        long businessId,
+        string? classification,
+        string profile,
+        UserDto user,
+        CancellationToken ct)
+    {
+        var normalized = NormalizeBusinessType(businessType);
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            return Result.Failure<List<ApplicableTemplateRow>>(
+                ErrorCodes.VALIDATION_FAILED, "businessType 不能为空");
+        }
+
+        var resolvedClassification = classification;
+        if (string.IsNullOrWhiteSpace(resolvedClassification) && businessId > 0)
+        {
+            resolvedClassification = await TryResolveClassificationAsync(normalized, businessId, ct);
+        }
+
+        var resolvedStatus = normalized == PrintBusinessTypes.FamilyApplication && businessId > 0
+            ? await TryResolveApplicationStatusAsync(businessId, ct)
+            : null;
+
+        var groups = ArchiveTemplateCatalog.ResolveGroups(
+            normalized, resolvedClassification, operationOverride: null, resolvedStatus);
+
+        var templatesResult = await queue.ListTemplatesAsync(groups.All, ct);
+        if (templatesResult.IsFailure)
+        {
+            return Result.Failure<List<ApplicableTemplateRow>>(
+                templatesResult.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
+                templatesResult.Message ?? "加载模板失败");
+        }
+
+        var applicable = await FilterApplicableTemplatesAsync(
+            normalized, businessId, resolvedClassification, operationOverride: null, user,
+            templatesResult.Value ?? [], ct);
+
+        var rows = applicable
+            .Select(template =>
+            {
+                var groupKey = ArchiveTemplateCatalog.ResolveGroup(template.Categories, groups);
+                return new ApplicableTemplateRow(
+                    template,
+                    groupKey,
+                    ArchiveTemplateCatalog.GetGroupLabel(groupKey),
+                    ArchiveTemplateCatalog.GetGroupSort(profile, groupKey),
+                    ArchiveTemplateCatalog.IsDefaultSelected(
+                        profile, groupKey, template.Categories, groups, template.DocType));
+            })
+            .OrderBy(row => row.GroupSort)
+            .ThenBy(row => GetDocTypeRank(row.Template.DocType))
+            .ThenBy(row => row.Template.SortOrder)
+            .ThenBy(row => row.Template.Name, StringComparer.Ordinal)
+            .ToList();
+
+        return Result.Success(rows);
     }
 
     private async Task<Result<List<PrintTemplateMetaRow>>> GetApplicableTemplateRowsCoreAsync(
@@ -620,7 +683,6 @@ public sealed partial class ArchiveProductionDataService(
         string? classification,
         string? operationOverride,
         UserDto user,
-        bool documentOperationOnly,
         CancellationToken ct)
     {
         var normalized = NormalizeBusinessType(businessType);
@@ -644,10 +706,8 @@ public sealed partial class ArchiveProductionDataService(
             ? await TryResolveApplicationStatusAsync(businessId.Value, ct)
             : null;
 
-        var categories = documentOperationOnly
-            ? ArchiveCategoryResolver.DocumentOperationCategories
-            : ArchiveCategoryResolver.GetRecordCategories(
-                normalized, resolvedClassification, operationOverride, resolvedStatus);
+        var categories = ArchiveCategoryResolver.GetRecordCategories(
+            normalized, resolvedClassification, operationOverride, resolvedStatus);
 
         // 分类命中集合 → 再过两层适用性（变动文书事实门 + 字段事实门）。
         // 任一层查询失败即该层降级放行，宁多打不漏打。
@@ -1672,6 +1732,14 @@ public sealed partial class ArchiveProductionDataService(
         string Category,
         List<Dictionary<string, string>>? SupporterTableData = null);
 }
+
+/// <summary>补打中心统一适用模板清单行：模板元数据 + 分组 + 默认勾选。</summary>
+public sealed record ApplicableTemplateRow(
+    PrintTemplateMetaRow Template,
+    string GroupKey,
+    string GroupLabel,
+    int GroupSort,
+    bool IsDefaultSelected);
 
 #region 档案制作 / 输出契约
 

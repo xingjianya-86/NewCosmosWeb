@@ -1,4 +1,5 @@
 using NewCosmos.Constants;
+using NewCosmos.Helpers;
 using NewCosmos.Models.Results;
 using NewCosmos.Services.Core;
 using NewCosmos.Services.Database;
@@ -110,20 +111,20 @@ public sealed class SocialAssistanceReprintProvider(
                 appResult.Message ?? "申请不存在");
         }
 
-        // 单条补打必须与档案输出同口径：按记录分类取模板，再过变动事实门 + 字段事实门，
-        // 只返回真正适用的模板（一事一议/近亲属/无土地等不再默认进入勾选队列）。
-        var rowsResult = await production.GetApplicableTemplateRowsAsync(
+        // 统一适用模板清单：整档材料 + 变动文书 + 状态专项一次返回，分组展示、按入口默认勾选；
+        // 不再用“输出分类”二选一决定模板可见性。
+        var rowsResult = await production.GetUnifiedTemplateCatalogAsync(
             PrintBusinessTypes.FamilyApplication,
             id,
             appResult.Value.ClassificationResult,
-            operationOverride: null,
+            ArchiveTemplateCatalog.ProfileFamilyApplication,
             userId,
             ct);
         return rowsResult.IsFailure
             ? Result.Failure<List<ReprintTemplateOption>>(
                 rowsResult.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
                 rowsResult.Message ?? "加载输出模板失败")
-            : ToApplicableTemplateOptions(rowsResult.Value ?? [], appResult.Value.ClassificationResult);
+            : ToUnifiedTemplateOptions(rowsResult.Value ?? [], appResult.Value.ClassificationResult);
     }
 
     public override async Task<Result<ReprintPrintData>> BuildPrintDataAsync(

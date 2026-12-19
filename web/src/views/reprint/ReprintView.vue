@@ -311,6 +311,12 @@ const selectedTemplates = computed(() =>
 function templateFinalCopies(template: ReprintTemplate): number {
   return Math.min(99, Math.max(1, (template.copies || 1) * Math.max(1, copies.value || 1)))
 }
+function showTemplateGroupHeader(index: number): boolean {
+  const current = templates.value[index]
+  if (!current?.groupLabel) return false
+  if (index === 0) return true
+  return templates.value[index - 1]?.groupKey !== current.groupKey
+}
 const applicableTemplates = computed(() => templates.value.filter((template) => template.isApplicable))
 const allTemplatesSelected = computed(
   () =>
@@ -1517,41 +1523,44 @@ onBeforeUnmount(() => {
               <el-empty v-else-if="templates.length === 0" :image-size="64" description="该记录暂无可用输出模板" />
 
               <div v-else class="template-list">
-                <div
-                  v-for="template in templates"
-                  :key="template.id"
-                  class="template-row"
-                  :class="{ 'is-selected': selectedTemplateIds.includes(template.id) }"
-                >
-                  <el-checkbox
-                    :model-value="selectedTemplateIds.includes(template.id)"
-                    :disabled="!template.isApplicable"
-                    class="template-check"
-                    @update:model-value="(checked) => toggleReprintTemplate(template.id, Boolean(checked))"
-                  >
-                    <span class="template-content">
-                      <span class="template-name">{{ template.name }}</span>
-                      <span class="template-tags">
-                        <span v-if="template.fileType" class="record-chip">{{ template.fileType }}</span>
-                        <span v-if="template.docType" class="record-chip">{{ template.docType }}</span>
-                        <span v-if="!template.isApplicable" class="record-chip record-chip--muted">不适用</span>
-                      </span>
-                    </span>
-                  </el-checkbox>
-
-                  <div class="template-print-options">
-                    <span class="template-copies">
-                      默认 {{ template.copies || 1 }} 份 · 本次 {{ templateFinalCopies(template) }} 份
-                    </span>
-                    <span class="template-duplex-label">双面</span>
-                    <el-switch
-                      :model-value="templateDuplex[template.id] ?? true"
-                      size="small"
-                      :disabled="!template.isApplicable"
-                      @update:model-value="(value) => (templateDuplex[template.id] = Boolean(value))"
-                    />
+                <template v-for="(template, index) in templates" :key="template.id">
+                  <div v-if="showTemplateGroupHeader(index)" class="template-group-header">
+                    {{ template.groupLabel }}
                   </div>
-                </div>
+                  <div
+                    class="template-row"
+                    :class="{ 'is-selected': selectedTemplateIds.includes(template.id) }"
+                  >
+                    <el-checkbox
+                      :model-value="selectedTemplateIds.includes(template.id)"
+                      :disabled="!template.isApplicable"
+                      class="template-check"
+                      @update:model-value="(checked) => toggleReprintTemplate(template.id, Boolean(checked))"
+                    >
+                      <span class="template-content">
+                        <span class="template-name">{{ template.name }}</span>
+                        <span class="template-tags">
+                          <span v-if="template.fileType" class="record-chip">{{ template.fileType }}</span>
+                          <span v-if="template.docType" class="record-chip">{{ template.docType }}</span>
+                          <span v-if="!template.isApplicable" class="record-chip record-chip--muted">不适用</span>
+                        </span>
+                      </span>
+                    </el-checkbox>
+
+                    <div class="template-print-options">
+                      <span class="template-copies">
+                        默认 {{ template.copies || 1 }} 份 · 本次 {{ templateFinalCopies(template) }} 份
+                      </span>
+                      <span class="template-duplex-label">双面</span>
+                      <el-switch
+                        :model-value="templateDuplex[template.id] ?? true"
+                        size="small"
+                        :disabled="!template.isApplicable"
+                        @update:model-value="(value) => (templateDuplex[template.id] = Boolean(value))"
+                      />
+                    </div>
+                  </div>
+                </template>
               </div>
 
               <p class="tiny-note">
@@ -2398,6 +2407,18 @@ onBeforeUnmount(() => {
   gap: 2px;
   max-height: 250px;
   overflow-y: auto;
+}
+
+.template-group-header {
+  padding: 6px 4px 2px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--nc-text-secondary, #6d6354);
+  letter-spacing: 0.04em;
+}
+
+.template-group-header:first-child {
+  padding-top: 2px;
 }
 
 .template-row {

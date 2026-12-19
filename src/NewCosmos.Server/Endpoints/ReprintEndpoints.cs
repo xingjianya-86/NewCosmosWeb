@@ -891,7 +891,9 @@ public static class ReprintEndpoints
         option.Categories,
         option.Copies,
         option.IsApplicable,
-        option.IsDefaultSelected);
+        option.IsDefaultSelected,
+        option.GroupKey,
+        option.GroupLabel);
 
     private static ReprintHistoryDto ToHistoryDto(
         string domain,

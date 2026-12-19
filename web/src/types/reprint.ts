@@ -80,6 +80,10 @@ export interface ReprintTemplate {
   copies: number
   /** 不适用于当前记录时禁用勾选。 */
   isApplicable: boolean
+  /** 统一清单分组键：main/change/status/archive/default。 */
+  groupKey: string
+  /** 统一清单分组显示名。 */
+  groupLabel: string
 }
 
 export interface ReprintHistoryItem {

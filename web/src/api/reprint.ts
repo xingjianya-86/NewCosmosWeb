@@ -188,6 +188,8 @@ function normalizeTemplate(value: unknown): ReprintTemplate | null {
     copies: Math.max(1, Math.round(toNumber(raw.copies, 1))),
     isSelected: toBoolean(raw.isSelected, false),
     isApplicable: toBoolean(raw.isApplicable, true),
+    groupKey: toText(raw.groupKey) || 'default',
+    groupLabel: toText(raw.groupLabel) || '业务文书',
   }
 }
 

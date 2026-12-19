@@ -1,4 +1,5 @@
 using NewCosmos.Constants;
+using NewCosmos.Helpers;
 using NewCosmos.Models.Results;
 using NewCosmos.Services.Core;
 using NewCosmos.Services.Database;
@@ -178,33 +179,41 @@ public sealed class DynamicRecordReprintProvider(
             return fixedResult;
         }
 
-        var fixedTemplates = fixedResult.Value;
-        var options = fixedTemplates is { Count: > 0 }
-            ? new List<ReprintTemplateOption>(fixedTemplates)
-            : new List<ReprintTemplateOption>();
+        // 固定主模板归入「业务主表」组并默认勾选。
+        var fixedTemplates = (fixedResult.Value ?? [])
+            .Select(option => option with
+            {
+                GroupKey = ArchiveTemplateCatalog.GroupMain,
+                GroupLabel = ArchiveTemplateCatalog.LabelMain
+            })
+            .ToList();
+        var options = new List<ReprintTemplateOption>(fixedTemplates);
         var seenTemplateIds = options.Select(option => option.TemplateId).ToHashSet();
 
-        // 追加与 PC 同口径的「变动文书」模板（增员减员调整表/渐退审批表/变更告知书/定期复核审批表等）：
-        // 候选分类 DocumentOperationCategories + 变动事实门 + 字段事实门 + 排序，只返回当前档案适用的模板。
-        var docsResult = await production.GetApplicableDocumentOperationRowsAsync(
+        // 统一适用模板清单：变动文书（增员减员调整表/渐退审批表/变更告知书/定期复核审批表等）+
+        // 状态专项（停保特困取消备案表）+ 整档材料。动态记录默认只勾主表/变动文书/状态专项，
+        // 整档材料仍列出但默认不勾，避免整档误打。
+        var catalogResult = await production.GetUnifiedTemplateCatalogAsync(
+            PrintBusinessTypes.FamilyApplication,
             normalizeResult.Value,
             appResult.Value.ClassificationResult,
+            ArchiveTemplateCatalog.ProfileDynamicRecord,
             userId,
             ct);
-        if (docsResult.IsFailure)
+        if (catalogResult.IsFailure)
         {
-            // 追加清单失败不阻断主模板补打（降级为固定模板单项）。
+            // 清单失败不阻断主模板补打（降级为固定模板单项）。
             Logger.Warn(
-                $"动态管理档案变动文书模板加载失败，仅保留主模板: ApplicationId={normalizeResult.Value}, " +
-                $"Code={docsResult.ErrorCode}, {docsResult.Message}");
+                $"动态管理档案适用模板清单加载失败，仅保留主模板: ApplicationId={normalizeResult.Value}, " +
+                $"Code={catalogResult.ErrorCode}, {catalogResult.Message}");
             return Result.Success(options);
         }
 
-        var docOptionsResult = ToApplicableTemplateOptions(
-            docsResult.Value ?? [], appResult.Value.ClassificationResult);
-        if (docOptionsResult.IsSuccess && docOptionsResult.Value is not null)
+        var catalogOptionsResult = ToUnifiedTemplateOptions(
+            catalogResult.Value ?? [], appResult.Value.ClassificationResult);
+        if (catalogOptionsResult.IsSuccess && catalogOptionsResult.Value is not null)
         {
-            foreach (var option in docOptionsResult.Value)
+            foreach (var option in catalogOptionsResult.Value)
             {
                 if (seenTemplateIds.Add(option.TemplateId))
                 {

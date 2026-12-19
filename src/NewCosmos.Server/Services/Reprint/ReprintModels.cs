@@ -125,7 +125,9 @@ public sealed record ReprintTemplateOption(
     IReadOnlyList<string> Categories,
     int Copies,
     bool IsApplicable,
-    bool IsDefaultSelected);
+    bool IsDefaultSelected,
+    string GroupKey,
+    string GroupLabel);
 
 /// <summary>模板打印数据装配结果。</summary>
 public sealed record ReprintPrintData(

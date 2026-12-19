@@ -218,7 +218,9 @@ public abstract class ReprintProviderBase(
                     categories,
                     ResolveConfiguredCopies(row.ConfigJson, classification),
                     applicable,
-                    applicable);
+                    applicable,
+                    ArchiveTemplateCatalog.GroupDefault,
+                    ArchiveTemplateCatalog.LabelDefault);
             })
             .ToList();
 
@@ -248,7 +250,34 @@ public abstract class ReprintProviderBase(
                 row.Categories ?? [],
                 ResolveConfiguredCopies(row.ConfigJson, classification),
                 IsApplicable: true,
-                IsDefaultSelected: true))
+                IsDefaultSelected: true,
+                ArchiveTemplateCatalog.GroupDefault,
+                ArchiveTemplateCatalog.LabelDefault))
+            .ToList();
+
+        return Result.Success(options);
+    }
+
+    /// <summary>
+    /// 统一适用模板清单行 → 补打选项（保留分组与默认勾选，行已由
+    /// <c>ArchiveProductionDataService.GetUnifiedTemplateCatalogAsync</c> 过滤、归组、排序）。
+    /// </summary>
+    protected Result<List<ReprintTemplateOption>> ToUnifiedTemplateOptions(
+        IEnumerable<NewCosmos.Server.Services.ApplicableTemplateRow> rows,
+        string? classification)
+    {
+        var options = rows
+            .Select(row => new ReprintTemplateOption(
+                row.Template.Id,
+                row.Template.Name ?? string.Empty,
+                row.Template.DocType ?? string.Empty,
+                NormalizeFileType(row.Template.FileType),
+                row.Template.Categories ?? [],
+                ResolveConfiguredCopies(row.Template.ConfigJson, classification),
+                IsApplicable: true,
+                IsDefaultSelected: row.IsDefaultSelected,
+                row.GroupKey,
+                row.GroupLabel))
             .ToList();
 
         return Result.Success(options);
