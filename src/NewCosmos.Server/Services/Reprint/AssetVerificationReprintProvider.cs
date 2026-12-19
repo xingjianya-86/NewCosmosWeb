@@ -31,7 +31,8 @@ public sealed class AssetVerificationReprintProvider(
     public override async Task<Result<List<ReprintRecordItem>>> SearchByPersonAsync(
         string? keyword,
         int limit,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? direction = null)
     {
         if (limit <= 0) limit = 20;
 
@@ -48,7 +49,8 @@ public sealed class AssetVerificationReprintProvider(
         int year,
         int month,
         int limit,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? direction = null)
     {
         var dateFrom = new DateTime(year, month, 1);
         var dateTo = dateFrom.AddMonths(1);
@@ -65,7 +67,8 @@ public sealed class AssetVerificationReprintProvider(
     public override async Task<Result<ReprintRecordDetail>> GetDetailAsync(
         long id,
         int userId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? direction = null)
     {
         var recordResult = await verifications.GetTaskByIdAsync(id, ct);
         if (recordResult.IsFailure || recordResult.Value is null)
@@ -103,7 +106,8 @@ public sealed class AssetVerificationReprintProvider(
     public override async Task<Result<List<ReprintTemplateOption>>> GetTemplatesAsync(
         long id,
         int userId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? direction = null)
     {
         var recordResult = await verifications.GetTaskByIdAsync(id, ct);
         if (recordResult.IsFailure || recordResult.Value is null)
@@ -130,7 +134,8 @@ public sealed class AssetVerificationReprintProvider(
     public override async Task<Result<ReprintPrintData>> BuildPrintDataAsync(
         long id,
         int userId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? direction = null)
     {
         var payloadResult = await printData.BuildAsync(id, ct);
         if (payloadResult.IsFailure || payloadResult.Value is null)

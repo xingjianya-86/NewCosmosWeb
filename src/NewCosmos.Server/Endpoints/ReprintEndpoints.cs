@@ -91,7 +91,9 @@ public static class ReprintEndpoints
         string? keyword,
         int? year,
         int? month,
-        string? domain)
+        string? domain,
+        string? direction,
+        int? limit)
     {
         var denied = await EndpointSecurity.RequireAnyPermissionAsync(context, permissions, EntryPermissions, ct);
         if (denied is not null) return denied;
@@ -99,6 +101,11 @@ public static class ReprintEndpoints
         if (!TryValidateMonth(year, month, out var monthError))
         {
             return InvalidRequest(context, monthError!);
+        }
+
+        if (!TryNormalizeDirection(direction, out var normalizedDirection))
+        {
+            return InvalidRequest(context, "direction 仅支持 New / Stop");
         }
 
         var providers = ResolveProviders(registry, domain, out var domainError);
@@ -113,7 +120,7 @@ public static class ReprintEndpoints
         if (year is { } y && month is { } m)
         {
             var tasks = providers
-                .Select(provider => provider.SearchByMonthAsync(y, m, 500, ct))
+                .Select(provider => provider.SearchByMonthAsync(y, m, 500, ct, normalizedDirection))
                 .ToArray();
             await Task.WhenAll(tasks);
 
@@ -133,8 +140,9 @@ public static class ReprintEndpoints
         }
         else
         {
+            var personLimit = limit is > 0 ? Math.Min(limit.Value, 500) : 20;
             var tasks = providers
-                .Select(provider => provider.SearchByPersonAsync(keyword?.Trim(), 20, ct))
+                .Select(provider => provider.SearchByPersonAsync(keyword?.Trim(), personLimit, ct, normalizedDirection))
                 .ToArray();
             await Task.WhenAll(tasks);
 
@@ -187,7 +195,8 @@ public static class ReprintEndpoints
         ILoggerService logger,
         CancellationToken ct,
         int? year,
-        int? month)
+        int? month,
+        string? direction)
     {
         var denied = await EndpointSecurity.RequireAnyPermissionAsync(context, permissions, EntryPermissions, ct);
         if (denied is not null) return denied;
@@ -195,6 +204,11 @@ public static class ReprintEndpoints
         if (!TryValidateMonth(year, month, out var monthError))
         {
             return InvalidRequest(context, monthError!);
+        }
+
+        if (!TryNormalizeDirection(direction, out var normalizedDirection))
+        {
+            return InvalidRequest(context, "direction 仅支持 New / Stop");
         }
 
         if (string.IsNullOrWhiteSpace(key))
@@ -213,7 +227,7 @@ public static class ReprintEndpoints
             Result<List<ReprintRecordItem>> result;
             if (year is { } y && month is { } m)
             {
-                var monthly = await provider.SearchByMonthAsync(y, m, 500, ct);
+                var monthly = await provider.SearchByMonthAsync(y, m, 500, ct, normalizedDirection);
                 result = monthly.IsFailure
                     ? monthly
                     : Result.Success((monthly.Value ?? [])
@@ -222,7 +236,7 @@ public static class ReprintEndpoints
             }
             else
             {
-                var search = await provider.SearchByPersonAsync(keyword, 20, ct);
+                var search = await provider.SearchByPersonAsync(keyword, 20, ct, normalizedDirection);
                 result = search.IsFailure
                     ? search
                     : Result.Success((search.Value ?? [])
@@ -267,7 +281,8 @@ public static class ReprintEndpoints
         string? domain,
         string? idCard,
         int? year,
-        int? month)
+        int? month,
+        string? direction)
     {
         var denied = await EndpointSecurity.RequireAnyPermissionAsync(context, permissions, EntryPermissions, ct);
         if (denied is not null) return denied;
@@ -283,6 +298,11 @@ public static class ReprintEndpoints
             return InvalidRequest(context, monthError!);
         }
 
+        if (!TryNormalizeDirection(direction, out var normalizedDirection))
+        {
+            return InvalidRequest(context, "direction 仅支持 New / Stop");
+        }
+
         Result<List<ReprintRecordItem>> result;
         var isNameKey = idCard?.TrimStart().StartsWith("name:", StringComparison.Ordinal) == true;
         var personKeyword = isNameKey
@@ -291,7 +311,7 @@ public static class ReprintEndpoints
 
         if (year is { } y && month is { } m)
         {
-            var monthly = await provider.SearchByMonthAsync(y, m, 500, ct);
+            var monthly = await provider.SearchByMonthAsync(y, m, 500, ct, normalizedDirection);
             if (monthly.IsFailure)
             {
                 return MapResult(context, monthly);
@@ -311,7 +331,7 @@ public static class ReprintEndpoints
         }
         else if (!string.IsNullOrWhiteSpace(personKeyword))
         {
-            result = await provider.SearchByPersonAsync(personKeyword, 20, ct);
+            result = await provider.SearchByPersonAsync(personKeyword, 20, ct, normalizedDirection);
         }
         else
         {
@@ -330,7 +350,8 @@ public static class ReprintEndpoints
         HttpContext context,
         INewPermissionService permissions,
         ReprintProviderRegistry registry,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? direction)
     {
         var denied = await EndpointSecurity.RequireAnyPermissionAsync(context, permissions, EntryPermissions, ct);
         if (denied is not null) return denied;
@@ -339,6 +360,11 @@ public static class ReprintEndpoints
         if (provider is null)
         {
             return InvalidRequest(context, "domain 不受支持");
+        }
+
+        if (!TryNormalizeDirection(direction, out var normalizedDirection))
+        {
+            return InvalidRequest(context, "direction 仅支持 New / Stop");
         }
 
         if (!TryParseId(id, out var businessId))
@@ -351,7 +377,7 @@ public static class ReprintEndpoints
             return Unauthorized(context);
         }
 
-        var result = await provider.GetDetailAsync(businessId, user.Id, ct);
+        var result = await provider.GetDetailAsync(businessId, user.Id, ct, normalizedDirection);
         if (result.IsFailure || result.Value is null)
         {
             return MapResult(context, result);
@@ -371,7 +397,8 @@ public static class ReprintEndpoints
             detail.Extra,
             detail.Mode,
             detail.Fields,
-            detail.TableRows));
+            detail.TableRows,
+            detail.Direction));
     }
 
     /// <summary>GET /api/reprint/records/{domain}/{id}/templates</summary>
@@ -381,7 +408,8 @@ public static class ReprintEndpoints
         HttpContext context,
         INewPermissionService permissions,
         ReprintProviderRegistry registry,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? direction)
     {
         var denied = await EndpointSecurity.RequireAnyPermissionAsync(context, permissions, EntryPermissions, ct);
         if (denied is not null) return denied;
@@ -390,6 +418,11 @@ public static class ReprintEndpoints
         if (provider is null)
         {
             return InvalidRequest(context, "domain 不受支持");
+        }
+
+        if (!TryNormalizeDirection(direction, out var normalizedDirection))
+        {
+            return InvalidRequest(context, "direction 仅支持 New / Stop");
         }
 
         if (!TryParseId(id, out var businessId))
@@ -402,7 +435,7 @@ public static class ReprintEndpoints
             return Unauthorized(context);
         }
 
-        var result = await provider.GetTemplatesAsync(businessId, user.Id, ct);
+        var result = await provider.GetTemplatesAsync(businessId, user.Id, ct, normalizedDirection);
         return result.IsFailure
             ? MapResult(context, result)
             : Results.Json((result.Value ?? []).Select(ToTemplateDto).ToList());
@@ -500,6 +533,11 @@ public static class ReprintEndpoints
             return InvalidRequest(context, "domain 不受支持");
         }
 
+        if (!TryNormalizeDirection(request.Direction, out var normalizedDirection))
+        {
+            return InvalidRequest(context, "direction 仅支持 New / Stop");
+        }
+
         if (request.Id is not > 0)
         {
             return InvalidRequest(context, "id 必须为正整数");
@@ -558,9 +596,11 @@ public static class ReprintEndpoints
         }
 
         // 任务只依赖 BusinessId；申请人文号由 Provider.BuildPrintDataAsync 装配。
+        // Direction 随记录带入：普惠高龄按方向取模板分类（新增/停发），未传时 Provider 按当前状态推断。
         var record = new ReprintRecordItem(
             provider.DomainKey, businessId, string.Empty, string.Empty,
-            string.Empty, string.Empty, DateTime.MinValue, string.Empty, string.Empty, string.Empty);
+            string.Empty, string.Empty, DateTime.MinValue, string.Empty, normalizedDirection ?? string.Empty,
+            string.Empty, normalizedDirection);
 
         var result = await jobs.CreateSingleJobAsync(
             provider,
@@ -608,6 +648,11 @@ public static class ReprintEndpoints
             return InvalidRequest(context, "domain 不受支持");
         }
 
+        if (!TryNormalizeDirection(request.Direction, out var normalizedDirection))
+        {
+            return InvalidRequest(context, "direction 仅支持 New / Stop");
+        }
+
         var batchDenied = await EndpointSecurity.RequireAnyPermissionAsync(
             context, permissions,
             [PermissionCodes.ARCHIVE_MANAGE, PrintPermissionFor(provider.DomainKey)],
@@ -631,8 +676,8 @@ public static class ReprintEndpoints
 
         // month=0/缺省 = 全部月份：按关键词取最近 500 条（与旧版批量「全部月份」口径一致）。
         var searchResult = month <= 0
-            ? await provider.SearchByPersonAsync(request.Keyword?.Trim(), 500, ct)
-            : await provider.SearchByMonthAsync(year, month, 500, ct);
+            ? await provider.SearchByPersonAsync(request.Keyword?.Trim(), 500, ct, normalizedDirection)
+            : await provider.SearchByMonthAsync(year, month, 500, ct, normalizedDirection);
         if (searchResult.IsFailure)
         {
             return MapResult(context, searchResult);
@@ -870,7 +915,17 @@ public static class ReprintEndpoints
         item.BusinessTime,
         item.Extra,
         item.Classification,
-        item.ChainType);
+        item.ChainType,
+        item.Direction);
+
+    /// <summary>解析可选业务方向（New / Stop）：空值合法返回 true 且 direction=null；非法值返回 false。</summary>
+    private static bool TryNormalizeDirection(string? raw, out string? direction)
+    {
+        direction = null;
+        if (string.IsNullOrWhiteSpace(raw)) return true;
+        direction = ReprintDirections.Normalize(raw);
+        return direction is not null;
+    }
 
     private static IReadOnlyDictionary<long, bool>? BuildTemplateDuplexMap(
         IReadOnlyList<ReprintTemplateOptionInput>? options)

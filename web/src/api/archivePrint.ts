@@ -195,12 +195,15 @@ function unwrapItems(data: unknown): unknown[] {
   return []
 }
 
-/** 文书模板列表（业务类型固定为救助申请家庭档案）。 */
+/** 文书模板列表（业务类型固定为救助申请家庭档案；普惠高龄可按 direction 限定新增/停发类模板）。 */
 export async function listDocumentTemplates(
   businessType: string = ARCHIVE_PRINT_BUSINESS_TYPE,
+  direction?: string,
 ): Promise<DocumentTemplate[]> {
   const data = await apiHttp
-    .get<unknown>('/templates', { params: { businessType } })
+    .get<unknown>('/templates', {
+      params: { businessType, direction: direction?.trim() || undefined },
+    })
     .then((response) => response.data)
 
   return unwrapItems(data)

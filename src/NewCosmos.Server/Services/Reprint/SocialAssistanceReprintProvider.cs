@@ -34,7 +34,8 @@ public sealed class SocialAssistanceReprintProvider(
     public override async Task<Result<List<ReprintRecordItem>>> SearchByPersonAsync(
         string? keyword,
         int limit,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? direction = null)
     {
         if (limit <= 0) limit = 20;
 
@@ -50,7 +51,8 @@ public sealed class SocialAssistanceReprintProvider(
         int year,
         int month,
         int limit,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? direction = null)
     {
         var result = await applications.GetByMonthPagedAsync(year, month, 1, limit, ct);
         return result.IsFailure
@@ -63,7 +65,8 @@ public sealed class SocialAssistanceReprintProvider(
     public override async Task<Result<ReprintRecordDetail>> GetDetailAsync(
         long id,
         int userId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? direction = null)
     {
         var appResult = await applications.GetByIdAsync(id, ct);
         if (appResult.IsFailure || appResult.Value is null)
@@ -101,7 +104,8 @@ public sealed class SocialAssistanceReprintProvider(
     public override async Task<Result<List<ReprintTemplateOption>>> GetTemplatesAsync(
         long id,
         int userId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? direction = null)
     {
         var appResult = await applications.GetByIdAsync(id, ct);
         if (appResult.IsFailure || appResult.Value is null)
@@ -130,7 +134,8 @@ public sealed class SocialAssistanceReprintProvider(
     public override async Task<Result<ReprintPrintData>> BuildPrintDataAsync(
         long id,
         int userId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? direction = null)
     {
         var dataResult = await printData.BuildAsync(id, userId, ct);
         if (dataResult.IsFailure || dataResult.Value is null)

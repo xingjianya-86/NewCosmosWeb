@@ -172,6 +172,7 @@ function normalizeRecord(value: unknown): ReprintRecord | null {
     versionLabel: toText(raw.versionLabel ?? raw.version),
     extra: toText(raw.extra ?? raw.remark ?? raw.summary),
     no: toText(raw.no ?? raw.businessNo ?? raw.documentNo),
+    direction: toText(raw.direction).trim(),
   }
 }
 
@@ -310,6 +311,8 @@ export async function listReprintPersons(
         year: params.year,
         month: params.month,
         domain: params.domain,
+        direction: params.direction?.trim(),
+        limit: params.limit,
       }),
     })
     .then((response) => response.data)
@@ -326,7 +329,7 @@ export async function listReprintPersonDomains(
 ): Promise<ReprintPersonDomain[]> {
   const data = await apiHttp
     .get<unknown>(`/reprint/persons/${encodeURIComponent(personKey)}/domains`, {
-      params: compactParams({ year: params.year, month: params.month }),
+      params: compactParams({ year: params.year, month: params.month, direction: params.direction?.trim() }),
     })
     .then((response) => response.data)
 
@@ -346,6 +349,7 @@ export async function listReprintRecords(
         idCard: params.idCard?.trim(),
         year: params.year,
         month: params.month,
+        direction: params.direction?.trim(),
       }),
     })
     .then((response) => response.data)
@@ -355,11 +359,16 @@ export async function listReprintRecords(
     .filter((item): item is ReprintRecord => item !== null)
 }
 
-/** 单条记录详情。 */
-export async function getReprintRecord(domain: string, id: string): Promise<ReprintRecordDetail> {
+/** 单条记录详情。direction 仅普惠高龄使用（New=新增 / Stop=停发）。 */
+export async function getReprintRecord(
+  domain: string,
+  id: string,
+  direction?: string,
+): Promise<ReprintRecordDetail> {
   const data = await apiHttp
     .get<unknown>(
       `/reprint/records/${encodeURIComponent(domain)}/${encodeURIComponent(id)}`,
+      { params: compactParams({ direction: direction?.trim() }) },
     )
     .then((response) => response.data)
 
@@ -381,19 +390,22 @@ export async function getReprintRecord(domain: string, id: string): Promise<Repr
     versionLabel: record?.versionLabel ?? '',
     extra: record?.extra ?? '',
     no: record?.no ?? '',
+    direction: record?.direction ?? '',
     fields,
     payload: raw,
   }
 }
 
-/** 当前记录可用的输出模板。 */
+/** 当前记录可用的输出模板。direction 决定普惠高龄模板分类（新增/停发）。 */
 export async function listReprintTemplates(
   domain: string,
   id: string,
+  direction?: string,
 ): Promise<ReprintTemplate[]> {
   const data = await apiHttp
     .get<unknown>(
       `/reprint/records/${encodeURIComponent(domain)}/${encodeURIComponent(id)}/templates`,
+      { params: compactParams({ direction: direction?.trim() }) },
     )
     .then((response) => response.data)
 
@@ -434,6 +446,7 @@ export async function createReprintJob(
       templateOptions: input.templateOptions,
       printerBindingId: input.printerBindingId,
       printerName: input.printerName,
+      direction: input.direction?.trim() || undefined,
     })
     .then((response) => response.data)
 
@@ -474,6 +487,7 @@ export async function createReprintBatch(
       isDuplex: input.isDuplex,
       templateOptions: input.templateOptions,
       keyword: input.keyword?.trim() || undefined,
+      direction: input.direction?.trim() || undefined,
     })
     .then((response) => response.data)
 

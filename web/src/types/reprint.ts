@@ -14,6 +14,10 @@ export interface ReprintPersonQuery {
   /** 0 或缺省表示全部月份。 */
   month?: number
   domain?: string
+  /** 普惠高龄业务方向：New=新增 / Stop=停发；其他域忽略。 */
+  direction?: string
+  /** 人员上限（默认 20，最大 500；批量「全部月份」与提交口径对齐时传 500）。 */
+  limit?: number
 }
 
 export interface ReprintPerson {
@@ -32,6 +36,7 @@ export interface ReprintPersonList {
 export interface ReprintPersonDomainQuery {
   year?: number
   month?: number
+  direction?: string
 }
 
 /** 人员名下域分支（点击后查询该域记录）。 */
@@ -48,6 +53,8 @@ export interface ReprintRecordQuery {
   idCard?: string
   year?: number
   month?: number
+  /** 普惠高龄业务方向：New=新增 / Stop=停发；其他域忽略。 */
+  direction?: string
 }
 
 export interface ReprintRecord {
@@ -61,6 +68,8 @@ export interface ReprintRecord {
   versionLabel: string
   extra: string
   no: string
+  /** 普惠高龄业务方向：New=新增 / Stop=停发；其他域为空串。 */
+  direction: string
 }
 
 /** 详情接口在列表字段之外保留原始载荷；页面当前用于摘要兜底。 */
@@ -110,6 +119,8 @@ export interface CreateReprintJobInput {
   templateOptions?: { templateId: number; isDuplex: boolean }[]
   printerBindingId?: number
   printerName?: string
+  /** 普惠高龄业务方向：New=新增 / Stop=停发；其他域不传。 */
+  direction?: string
 }
 
 export interface ReprintJobItem {
@@ -143,6 +154,8 @@ export interface CreateReprintBatchInput {
    * 未传时按域 + 年月执行整批。
    */
   keyword?: string
+  /** 普惠高龄业务方向：New=新增 / Stop=停发；其他域不传。 */
+  direction?: string
 }
 
 export interface ReprintBatchJob {

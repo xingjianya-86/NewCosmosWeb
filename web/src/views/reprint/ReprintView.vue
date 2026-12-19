@@ -84,6 +84,20 @@ interface BatchSubmissionSnapshot {
   templateOptions?: { templateId: number; isDuplex: boolean }[]
   printerBindingId?: number
   printerName?: string
+  /** 普惠高龄业务方向（新增/停发）；其他域为空。 */
+  direction?: string
+}
+
+/** 普惠高龄业务方向取值（与后端 ReprintDirections 一致）。 */
+const ELDERLY_DOMAIN = 'ElderlyBenefits'
+const DIRECTION_OPTIONS = [
+  { label: '全部', value: '' },
+  { label: '新增', value: 'New' },
+  { label: '停发', value: 'Stop' },
+]
+
+function directionLabel(value: string | null | undefined): string {
+  return value === 'Stop' ? '停发' : value === 'New' ? '新增' : ''
 }
 
 const CURRENT_YEAR = new Date().getFullYear()
@@ -251,6 +265,9 @@ const keyword = ref('')
 const filterYear = ref(CURRENT_YEAR)
 const filterMonth = ref(0)
 const filterDomain = ref('')
+const filterDirection = ref('')
+/** 名单类型（新增/停发）仅普惠高龄业务域可用。 */
+const showDirectionFilter = computed(() => filterDomain.value === ELDERLY_DOMAIN)
 
 const filterDomainOptions = computed(() => [
   { key: '', name: '全部分类' },
@@ -280,8 +297,13 @@ const recordsLoading = ref(false)
 const recordsError = ref('')
 const selectedRecordId = ref('')
 
+/** 记录唯一键：普惠高龄同档案同月可能同时有新增、停发两条事件，必须带上方向。 */
+function recordKey(record: Pick<ReprintRecord, 'id' | 'direction'>): string {
+  return `${record.id}:${record.direction || ''}`
+}
+
 const selectedRecord = computed(
-  () => branchRecords.value.find((record) => record.id === selectedRecordId.value) ?? null,
+  () => branchRecords.value.find((record) => recordKey(record) === selectedRecordId.value) ?? null,
 )
 
 const templates = ref<ReprintTemplate[]>([])
@@ -404,6 +426,7 @@ async function loadPersons(): Promise<void> {
       year: filterYear.value,
       month: filterMonth.value,
       domain: filterDomain.value,
+      direction: showDirectionFilter.value ? filterDirection.value || undefined : undefined,
     })
     if (ticket !== personTicket) return
     persons.value = list
@@ -441,6 +464,7 @@ async function loadBranches(): Promise<void> {
     list = await listReprintPersonDomains(person.key, {
       year: filterYear.value,
       month: filterMonth.value,
+      direction: showDirectionFilter.value ? filterDirection.value || undefined : undefined,
     })
   } catch (error) {
     if (ticket === branchTicket) {
@@ -485,6 +509,7 @@ async function loadRecords(): Promise<void> {
       idCard: person.idCard || person.key,
       year: filterYear.value,
       month: filterMonth.value,
+      direction: domain === ELDERLY_DOMAIN ? filterDirection.value || undefined : undefined,
     })
   } catch (error) {
     if (ticket === recordTicket) {
@@ -502,8 +527,9 @@ async function loadRecords(): Promise<void> {
 }
 
 function selectRecord(record: ReprintRecord): void {
-  if (selectedRecordId.value === record.id) return
-  selectedRecordId.value = record.id
+  const key = recordKey(record)
+  if (selectedRecordId.value === key) return
+  selectedRecordId.value = key
   clearTemplatesAndHistory()
   void loadRecordDetails(record)
 }
@@ -522,7 +548,8 @@ async function loadRecordTemplates(record: ReprintRecord, domain: string): Promi
   selectedTemplateIds.value = []
   templateDuplex.value = {}
   try {
-    const list = await listReprintTemplates(domain, record.id)
+    // 模板按记录自身方向取分类：停发→停止类，新增→新增类（已停发档案的历史新增仍取新增类）。
+    const list = await listReprintTemplates(domain, record.id, record.direction || undefined)
     if (ticket !== templateTicket) return
     templates.value = list
     const nextDuplex: Record<number, boolean> = {}
@@ -563,6 +590,12 @@ function refreshPersons(): void {
 }
 
 function onFilterChanged(): void {
+  // 名单类型仅普惠高龄有效：切到其他分类时复位，避免残留方向误过滤。
+  if (!showDirectionFilter.value && filterDirection.value) filterDirection.value = ''
+  void loadPersons()
+}
+
+function onDirectionChanged(): void {
   void loadPersons()
 }
 
@@ -726,6 +759,7 @@ async function submitJob(mode: ReprintJobMode): Promise<void> {
       })),
       printerBindingId: printer?.id,
       printerName: printer?.printerName,
+      direction: record.direction || undefined,
     })
     const jobs: SubmissionJob[] =
       created.jobs.length > 0
@@ -819,9 +853,15 @@ const batchMode = ref<BatchMode>('archive')
 const batchYear = ref(CURRENT_YEAR)
 const batchMonth = ref(0)
 const batchKeyword = ref('')
+const batchDirection = ref('')
 
 const batchDomain = computed(
   () => domains.value.find((domain) => domain.key === batchDomainKey.value) ?? null,
+)
+const batchIsElderly = computed(() => batchDomainKey.value === ELDERLY_DOMAIN)
+/** 普惠高龄「指定模板」批量必须明确名单类型（新增/停发），全部时只能用整份档案按户匹配模板。 */
+const batchTemplateModeBlocked = computed(
+  () => batchIsElderly.value && batchMode.value === 'template' && !batchDirection.value,
 )
 const batchIsDynamic = computed(
   () => hasMode(batchDomain.value, 'DYNAMIC') || hasMode(batchDomain.value, '动态'),
@@ -831,7 +871,7 @@ const batchIsAsset = computed(
 )
 const batchNeedsMonth = computed(() => batchIsDynamic.value && batchMonth.value === 0)
 const batchShowTemplatePicker = computed(
-  () => !batchIsDynamic.value && batchMode.value === 'template',
+  () => !batchIsDynamic.value && batchMode.value === 'template' && !batchTemplateModeBlocked.value,
 )
 
 const batchTemplates = ref<DocumentTemplate[]>([])
@@ -852,6 +892,7 @@ const batchRetryStatus = ref<Record<string, string>>({})
 const retryingItem = ref('')
 
 let batchTicket = 0
+let batchTemplateTicket = 0
 
 const batchModeHint = computed(() => {
   if (batchIsDynamic.value) {
@@ -859,6 +900,15 @@ const batchModeHint = computed(() => {
   }
   if (batchIsAsset.value) {
     return '资产核查：按筛选结果逐户打印，失败项会在下方进度明细中单独列出，可逐项重提。'
+  }
+  if (batchIsElderly.value) {
+    if (batchDirection.value === 'Stop') {
+      return '普惠高龄·停发：按实际停发日期筛选已停发人员；整份档案按户自动匹配停止类模板，指定模板仅列停止类模板。'
+    }
+    if (batchDirection.value === 'New') {
+      return '普惠高龄·新增：按受理日期筛选当月新增（在全部月份下为在享档案）；整份档案按户自动匹配新增类模板，指定模板仅列新增类模板。'
+    }
+    return '普惠高龄：请选择名单类型（新增 / 停发）查看对应名单；指定模板批量需先选定名单类型，整份档案按户自动匹配模板。'
   }
   return '低收入人口 / 临时救助 / 普惠高龄：按筛选结果逐户打印；可选整份档案或指定模板。'
 })
@@ -896,6 +946,8 @@ function batchItemFailed(item: { status?: unknown; error?: unknown }): boolean {
 
 async function loadBatchTemplates(): Promise<void> {
   const domain = batchDomainKey.value
+  const direction = batchIsElderly.value ? batchDirection.value : ''
+  const ticket = ++batchTemplateTicket
   batchTemplates.value = []
   batchTemplateId.value = null
   batchTemplatesError.value = ''
@@ -903,16 +955,16 @@ async function loadBatchTemplates(): Promise<void> {
 
   batchTemplatesLoading.value = true
   try {
-    const list = await listDocumentTemplates(domain)
-    if (domain !== batchDomainKey.value) return
+    const list = await listDocumentTemplates(domain, direction || undefined)
+    if (ticket !== batchTemplateTicket || domain !== batchDomainKey.value) return
     batchTemplates.value = list
     batchTemplateId.value = list[0]?.id ?? null
   } catch (error) {
-    if (domain === batchDomainKey.value) {
+    if (ticket === batchTemplateTicket && domain === batchDomainKey.value) {
       batchTemplatesError.value = handleError(error, '批量模板加载失败')
     }
   } finally {
-    if (domain === batchDomainKey.value) batchTemplatesLoading.value = false
+    if (ticket === batchTemplateTicket) batchTemplatesLoading.value = false
   }
 }
 
@@ -939,6 +991,9 @@ async function loadBatchPersons(): Promise<void> {
       year: batchYear.value,
       month: batchMonth.value,
       domain,
+      direction: batchIsElderly.value ? batchDirection.value || undefined : undefined,
+      // 全部月份时与批量提交同口径取 500 人，避免名单与提交范围不一致。
+      limit: batchMonth.value === 0 ? 500 : undefined,
     })
     if (ticket !== batchTicket) return
     batchPersons.value = list
@@ -969,6 +1024,14 @@ function switchTab(tab: TabKey): void {
 
 async function onBatchDomainChanged(): Promise<void> {
   batchRetryStatus.value = {}
+  if (!batchIsElderly.value && batchDirection.value) batchDirection.value = ''
+  await loadBatchTemplates()
+  await loadBatchPersons()
+}
+
+async function onBatchDirectionChanged(): Promise<void> {
+  batchRetryStatus.value = {}
+  // 名单类型变化会改变可选模板范围（新增类/停止类），先重载模板再重载名单。
   await loadBatchTemplates()
   await loadBatchPersons()
 }
@@ -1038,6 +1101,10 @@ async function startBatch(): Promise<void> {
     ElMessage.warning('请选择业务域')
     return
   }
+  if (batchTemplateModeBlocked.value) {
+    ElMessage.warning('普惠高龄按「指定模板」批量前，请先选择名单类型（新增 / 停发）')
+    return
+  }
   if (batchNeedsMonth.value) {
     ElMessage.warning('动态管理域请选择具体月份后再批量')
     return
@@ -1093,6 +1160,7 @@ async function startBatch(): Promise<void> {
           isDuplex: templateDuplex.value[templateId] ?? true,
         })),
       keyword: batchIsDynamic.value ? undefined : batchKeyword.value.trim() || undefined,
+      direction: batchIsElderly.value ? batchDirection.value || undefined : undefined,
     })
     batchResult.value = created
     batchStatus.value = {
@@ -1123,6 +1191,7 @@ async function startBatch(): Promise<void> {
         })),
       printerBindingId: printer.id,
       printerName: printer.printerName,
+      direction: batchIsElderly.value ? batchDirection.value || undefined : undefined,
     }
     startBatchPolling(created.batchNo)
     ElMessage.success(`批量任务已提交：${created.batchNo || '—'}，共 ${created.total} 户`)
@@ -1160,6 +1229,7 @@ async function retryBatchItem(item: ReprintBatchItem): Promise<void> {
       templateOptions: snapshot.templateOptions,
       printerBindingId: snapshot.printerBindingId,
       printerName: snapshot.printerName,
+      direction: snapshot.direction,
     })
     const newJobNo = created.jobs[0]?.jobNo || created.jobNo
     batchRetryStatus.value = { ...batchRetryStatus.value, [item.jobNo]: newJobNo }
@@ -1290,8 +1360,24 @@ onBeforeUnmount(() => {
                 />
               </el-select>
 
+              <el-select
+                v-if="showDirectionFilter"
+                v-model="filterDirection"
+                class="filter-select"
+                aria-label="名单类型"
+                @change="onDirectionChanged"
+              >
+                <el-option
+                  v-for="option in DIRECTION_OPTIONS"
+                  :key="option.value || 'all'"
+                  :label="`名单类型：${option.label}`"
+                  :value="option.value"
+                />
+              </el-select>
+
               <p class="tiny-note">
                 月份按各业务域自身周期筛选（低收入 / 动态管理 B 线、资产核查 A 线、普惠高龄自然月、临时救助 C 线），以后端返回口径为准。
+                普惠高龄可选名单类型：停发按实际停发日期、新增按受理日期。
               </p>
             </div>
           </NcCard>
@@ -1423,10 +1509,10 @@ onBeforeUnmount(() => {
             <div v-else class="list-scroll record-scroll">
               <button
                 v-for="record in branchRecords"
-                :key="record.id"
+                :key="`${record.id}:${record.direction}`"
                 type="button"
                 class="list-row record-row"
-                :class="{ 'is-selected': record.id === selectedRecordId }"
+                :class="{ 'is-selected': recordKey(record) === selectedRecordId }"
                 @click="selectRecord(record)"
               >
                 <span class="record-main">
@@ -1434,7 +1520,10 @@ onBeforeUnmount(() => {
                   <span v-if="record.versionLabel" class="record-version">
                     {{ record.versionLabel }}
                   </span>
-                  <span v-if="record.classification" class="record-chip">
+                  <span v-if="record.direction" class="record-chip record-chip--direction">
+                    {{ directionLabel(record.direction) }}
+                  </span>
+                  <span v-else-if="record.classification" class="record-chip">
                     {{ record.classification }}
                   </span>
                   <span v-if="record.status" class="record-chip record-chip--status">
@@ -1852,6 +1941,23 @@ onBeforeUnmount(() => {
               </el-select>
             </label>
 
+            <label v-if="batchIsElderly" class="field">
+              <span>名单类型</span>
+              <el-select
+                v-model="batchDirection"
+                class="field-control"
+                aria-label="名单类型"
+                @change="onBatchDirectionChanged"
+              >
+                <el-option
+                  v-for="option in DIRECTION_OPTIONS"
+                  :key="option.value || 'all'"
+                  :label="option.label"
+                  :value="option.value"
+                />
+              </el-select>
+            </label>
+
             <label v-if="!batchIsDynamic" class="field field--wide">
               <span>关键词</span>
               <el-input
@@ -1898,6 +2004,15 @@ onBeforeUnmount(() => {
             :closable="false"
             show-icon
             title="动态管理域请选择具体月份（不支持全部月份）"
+          />
+
+          <el-alert
+            v-if="batchTemplateModeBlocked"
+            class="inline-alert"
+            type="warning"
+            :closable="false"
+            show-icon
+            title="普惠高龄「指定模板」批量需先选择名单类型（新增 / 停发）；未选择时请改用「整份档案」按户自动匹配模板"
           />
 
           <p class="batch-hint">
@@ -2330,6 +2445,13 @@ onBeforeUnmount(() => {
   border-color: rgba(16, 185, 129, 0.24);
   background-color: var(--nc-pine-soft);
   color: var(--nc-pine-dark);
+}
+
+.record-chip--direction {
+  border-color: rgba(180, 83, 9, 0.26);
+  background-color: var(--nc-amber-soft);
+  color: var(--nc-amber-dark);
+  font-weight: 600;
 }
 
 .record-chip--muted {

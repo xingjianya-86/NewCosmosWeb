@@ -74,7 +74,8 @@ public static class PrintJobEndpoints
         HttpContext context,
         ArchivePrintQueueService queue,
         CancellationToken ct,
-        string? businessType)
+        string? businessType,
+        string? direction)
     {
         if (context.GetUserId() is null)
         {
@@ -85,7 +86,11 @@ public static class PrintJobEndpoints
         if (!string.IsNullOrWhiteSpace(businessType))
         {
             var domain = businessType.Trim();
-            categories = ArchiveCategoryResolver.GetReprintDomainCategories(domain) ?? [domain];
+            var normalizedDirection = ReprintDirections.Normalize(direction);
+            categories = string.Equals(domain, PrintBusinessTypes.ElderlyBenefits, StringComparison.OrdinalIgnoreCase)
+                         && normalizedDirection is not null
+                ? ArchiveCategoryResolver.GetRecordCategories(domain, normalizedDirection)
+                : ArchiveCategoryResolver.GetReprintDomainCategories(domain) ?? [domain];
         }
 
         var result = await queue.ListTemplatesAsync(categories, ct);

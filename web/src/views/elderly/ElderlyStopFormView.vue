@@ -13,7 +13,7 @@ import { getErrorMessage } from '@/api/http'
 import NcCard from '@/components/NcCard.vue'
 import NcPageHeader from '@/components/NcPageHeader.vue'
 import type { ElderlyStopRequest } from '@/types/elderly'
-import { currentMonthText, formatAge, formatMonth, monthTextOfDate, nextMonthTextOfDate } from './display'
+import { currentMonthText, elderlyArchiveOutputRoute, formatAge, formatMonth, monthTextOfDate, nextMonthTextOfDate } from './display'
 import { useElderlyRecoverAmount } from './useElderlyRecoverAmount'
 
 const route = useRoute()
@@ -238,14 +238,22 @@ async function submit(): Promise<void> {
 
   saving.value = true
   try {
+    let stoppedId: number | null = null
     if (importedMode.value) {
-      await stopElderlyFromHistory(historyId.value, buildRequest())
+      const stopped = await stopElderlyFromHistory(historyId.value, buildRequest())
+      stoppedId = Number(stopped?.id) || null
     } else {
       await stopElderlyApplication(applicationId.value, buildRequest())
+      stoppedId = Number(applicationId.value) || null
     }
 
-    ElMessage.success('停发成功')
-    await router.push({ name: 'elderly-stops' })
+    if (stoppedId && stoppedId > 0) {
+      ElMessage.success('停发成功，正在进入档案输出')
+      await router.push(elderlyArchiveOutputRoute(stoppedId, '/elderly/stops'))
+    } else {
+      ElMessage.success('停发成功')
+      await router.push({ name: 'elderly-stops' })
+    }
   } catch (error) {
     ElMessage.error(getErrorMessage(error, '停发失败'))
   } finally {

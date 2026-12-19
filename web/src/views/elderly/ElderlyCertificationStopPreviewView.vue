@@ -28,6 +28,7 @@ import {
 } from './certificationDisplay'
 import {
   currentMonthText,
+  elderlyArchiveOutputRoute,
   formatAge,
   formatDate,
   monthTextOfDate,
@@ -392,10 +393,16 @@ async function submitStop(): Promise<void> {
 
   savingStop.value = true
   try {
+    const stoppedApplicationId = row.applicationId
+    const returnTo = route.fullPath
     await stopCertificationTask(row.id, request)
-    ElMessage.success('已办理停发并回写认证任务')
+    ElMessage.success('已办理停发并回写认证任务，正在进入档案输出')
     closeStop()
-    await load()
+    if (stoppedApplicationId && stoppedApplicationId > 0) {
+      await router.push(elderlyArchiveOutputRoute(stoppedApplicationId, returnTo))
+    } else {
+      await load()
+    }
   } catch (error) {
     ElMessage.error(getErrorMessage(error, '停发失败'))
   } finally {

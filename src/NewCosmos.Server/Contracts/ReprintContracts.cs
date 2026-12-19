@@ -38,7 +38,8 @@ public sealed record ReprintRecordDto(
     DateTime BusinessTime,
     string Extra,
     string Classification,
-    string ChainType);
+    string ChainType,
+    string? Direction = null);
 
 /// <summary>补打记录详情（含字段与表格行）。</summary>
 public sealed record ReprintRecordDetailDto(
@@ -54,7 +55,8 @@ public sealed record ReprintRecordDetailDto(
     string Extra,
     string Mode,
     Dictionary<string, string> Fields,
-    List<Dictionary<string, string>> TableRows);
+    List<Dictionary<string, string>> TableRows,
+    string? Direction = null);
 
 /// <summary>补打模板选项。</summary>
 public sealed record ReprintTemplateDto(
@@ -101,7 +103,8 @@ public sealed record ReprintJobRequest(
     bool? IsDuplex,
     List<ReprintTemplateOptionInput>? TemplateOptions,
     long? PrinterBindingId,
-    string? PrinterName);
+    string? PrinterName,
+    string? Direction = null);
 
 /// <summary>逐模板补打选项（模板级双面）。</summary>
 public sealed record ReprintTemplateOptionInput(long TemplateId, bool IsDuplex);
@@ -118,7 +121,8 @@ public sealed record ReprintBatchRequest(
     List<ReprintTemplateOptionInput>? TemplateOptions,
     long? PrinterBindingId,
     string? PrinterName,
-    string? Keyword = null);
+    string? Keyword = null,
+    string? Direction = null);
 
 /// <summary>原样补打响应（历史 PDF 由 /original 端点下载/预览）。</summary>
 public sealed record ReprintOriginalResponse(

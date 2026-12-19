@@ -65,7 +65,7 @@ public sealed class ReprintJobService(
                 targetResult.Message ?? "解析打印机失败");
         }
 
-        var dataResult = await provider.BuildPrintDataAsync(record.BusinessId, user.Id, ct);
+        var dataResult = await provider.BuildPrintDataAsync(record.BusinessId, user.Id, ct, record.Direction);
         if (dataResult.IsFailure || dataResult.Value is null)
         {
             return Result.Failure<ReprintJobCreated>(
@@ -149,18 +149,36 @@ public sealed class ReprintJobService(
         {
             ct.ThrowIfCancellationRequested();
 
-            var dataResult = await provider.BuildPrintDataAsync(record.BusinessId, user.Id, ct);
+            var dataResult = await provider.BuildPrintDataAsync(record.BusinessId, user.Id, ct, record.Direction);
             if (dataResult.IsFailure || dataResult.Value is null)
             {
                 errors.Add($"{record.Name}: {dataResult.Message ?? "打印数据装配失败"}");
                 continue;
             }
 
+            // 带业务方向的域（普惠高龄）：显式指定的模板必须适用于该记录的方向
+            // （新增档案→新增类模板，停发档案→停止类模板），防同批误用另一方向的模板。
+            HashSet<long>? applicableTemplateIds = null;
+            if (ids.Count > 0 && !string.IsNullOrEmpty(record.Direction))
+            {
+                var checkResult = await provider.GetTemplatesAsync(record.BusinessId, user.Id, ct, record.Direction);
+                if (checkResult.IsFailure || checkResult.Value is null)
+                {
+                    errors.Add($"{record.Name}: {checkResult.Message ?? "模板适用性校验失败"}");
+                    continue;
+                }
+
+                applicableTemplateIds = checkResult.Value
+                    .Where(template => template.IsApplicable && template.TemplateId > 0)
+                    .Select(template => template.TemplateId)
+                    .ToHashSet();
+            }
+
             var recordTemplateIds = ids;
             if (recordTemplateIds.Count == 0)
             {
                 // 「整份档案」批量：逐户取全部适用模板（与旧版默认模式一致）。
-                var templatesResult = await provider.GetTemplatesAsync(record.BusinessId, user.Id, ct);
+                var templatesResult = await provider.GetTemplatesAsync(record.BusinessId, user.Id, ct, record.Direction);
                 if (templatesResult.IsFailure || templatesResult.Value is null)
                 {
                     errors.Add($"{record.Name}: {templatesResult.Message ?? "模板加载失败"}");
@@ -178,6 +196,12 @@ public sealed class ReprintJobService(
                     errors.Add($"{record.Name}: 没有适用模板");
                     continue;
                 }
+            }
+            else if (applicableTemplateIds is not null
+                     && recordTemplateIds.Any(id => !applicableTemplateIds.Contains(id)))
+            {
+                errors.Add($"{record.Name}: 所选模板不适用于该记录的名单类型（新增/停发）");
+                continue;
             }
 
             var partsResult = await BuildPartsAsync(

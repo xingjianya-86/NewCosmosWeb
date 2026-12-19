@@ -11,7 +11,9 @@ namespace NewCosmos.Server.Endpoints;
 /// <para>
 /// 读 <c>ARCHIVE_VIEW</c>；生成任务 / 完成归档 <c>ARCHIVE_MANAGE</c>。
 /// 临时救助（TempRelief）复用本入口时改走 <c>TEMP_VIEW</c>（查看/打印）和
-/// <c>TEMP_EDIT</c>（完成归档），避免要求临时救助账号额外具备档案管理权限。
+/// <c>TEMP_EDIT</c>（完成归档）；普惠高龄（ElderlyBenefits）改走
+/// <c>ELDERLY_VIEW</c>（查看/模板/预览）和 <c>ELDERLY_EDIT</c>（生成任务/完成归档），
+/// 避免停发经办等业务账号额外具备档案管理权限。
 /// （打印任务按业务类型的 <c>PRINT_*</c> 权限在本期放宽为 <c>ARCHIVE_MANAGE</c>，
 /// 由档案输出统一入口承担，避免同一操作要求两套权限）。
 /// </para>
@@ -298,14 +300,25 @@ public static class ArchiveOutputEndpoints
         => string.Equals(
             businessType?.Trim(), PrintBusinessTypes.TempRelief, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>普惠高龄复用档案输出：查看 ELDERLY_VIEW，生成任务/完成归档 ELDERLY_EDIT。</summary>
+    private static bool IsElderlyBenefits(string? businessType)
+        => string.Equals(
+            businessType?.Trim(), PrintBusinessTypes.ElderlyBenefits, StringComparison.OrdinalIgnoreCase);
+
     private static string ResolveReadPermission(string? businessType)
-        => IsTempRelief(businessType) ? PermissionCodes.TEMP_VIEW : PermissionCodes.ARCHIVE_VIEW;
+        => IsTempRelief(businessType) ? PermissionCodes.TEMP_VIEW
+            : IsElderlyBenefits(businessType) ? PermissionCodes.ELDERLY_VIEW
+            : PermissionCodes.ARCHIVE_VIEW;
 
     private static string ResolvePrintPermission(string? businessType)
-        => IsTempRelief(businessType) ? PermissionCodes.TEMP_VIEW : PermissionCodes.ARCHIVE_MANAGE;
+        => IsTempRelief(businessType) ? PermissionCodes.TEMP_VIEW
+            : IsElderlyBenefits(businessType) ? PermissionCodes.ELDERLY_EDIT
+            : PermissionCodes.ARCHIVE_MANAGE;
 
     private static string ResolveCompletePermission(string? businessType)
-        => IsTempRelief(businessType) ? PermissionCodes.TEMP_EDIT : PermissionCodes.ARCHIVE_MANAGE;
+        => IsTempRelief(businessType) ? PermissionCodes.TEMP_EDIT
+            : IsElderlyBenefits(businessType) ? PermissionCodes.ELDERLY_EDIT
+            : PermissionCodes.ARCHIVE_MANAGE;
 
     private static IResult MapResult(HttpContext context, Result result)
     {

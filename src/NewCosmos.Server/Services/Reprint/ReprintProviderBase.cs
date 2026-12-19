@@ -38,35 +38,41 @@ public abstract class ReprintProviderBase(
     public abstract Task<Result<List<ReprintRecordItem>>> SearchByPersonAsync(
         string? keyword,
         int limit,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        string? direction = null);
 
     public abstract Task<Result<ReprintRecordDetail>> GetDetailAsync(
         long id,
         int userId,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        string? direction = null);
 
     public abstract Task<Result<List<ReprintTemplateOption>>> GetTemplatesAsync(
         long id,
         int userId,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        string? direction = null);
 
     public abstract Task<Result<ReprintPrintData>> BuildPrintDataAsync(
         long id,
         int userId,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        string? direction = null);
 
-    /// <summary>自然月查询（各域既有服务单月口径）。</summary>
+    /// <summary>自然月查询（各域既有服务单月口径）。direction 仅普惠高龄解释其业务方向。</summary>
     protected abstract Task<Result<List<ReprintRecordItem>>> SearchByNaturalMonthAsync(
         int year,
         int month,
         int limit,
-        CancellationToken ct);
+        CancellationToken ct,
+        string? direction = null);
 
     public async Task<Result<List<ReprintRecordItem>>> SearchByMonthAsync(
         int year,
         int month,
         int limit,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? direction = null)
     {
         if (limit <= 0) limit = 500;
 
@@ -76,7 +82,7 @@ public abstract class ReprintProviderBase(
 
         foreach (var (y, m) in SpannedMonths(from, to))
         {
-            var result = await SearchByNaturalMonthAsync(y, m, limit, ct);
+            var result = await SearchByNaturalMonthAsync(y, m, limit, ct, direction);
             if (result.IsFailure)
             {
                 lastFailure = result;
@@ -93,11 +99,12 @@ public abstract class ReprintProviderBase(
                 lastFailure.Message ?? "按月查询失败");
         }
 
+        // 业务日期须落在窗口内；同档案同月既有新增又有停发时按 (业务ID, 方向) 保留两条。
         var hiExclusive = to.Date.AddDays(1);
         var filtered = all
             .Where(x => x.BusinessTime == DateTime.MinValue
                         || (x.BusinessTime.Date >= from.Date && x.BusinessTime.Date < hiExclusive))
-            .GroupBy(x => x.BusinessId)
+            .GroupBy(x => (x.BusinessId, x.Direction ?? string.Empty))
             .Select(g => g.First())
             .OrderByDescending(x => x.BusinessTime)
             .Take(limit)

@@ -270,6 +270,16 @@
 
 ### 修复
 
+- **历史补打中心·普惠高龄看不到停发人员名单**：停发档案业务时间原先仍取登记日期（`apply_date`），
+  按月过滤时停发记录被整批滤掉；现新增/停发按方向分别取受理日期与实际停发日期，同档案同月两条事件按「档案 ID + 方向」保留。
+  按人补打与批量打印选中「普惠高龄」时新增名单类型（全部 / 新增 / 停发）：停发按实际停发日期筛选、模板取「普惠高龄/停止」，
+  全部月份批量名单与提交同取 500 人；指定模板批量仅列同方向模板，方向不一致由服务端二次校验拒绝。
+- **Web 端高龄停发成功后未进入档案输出模板页**：`ElderlyStopFormView.vue`（当前库停发、导入名册建档并停发）
+  与 `ElderlyCertificationStopPreviewView.vue`（年度认证停发预览弹窗）停发成功后原只提示并回列表，现统一跳转
+  `/archives/output`（`businessType=ElderlyBenefits`、`businessId=档案ID`、`classification=Stop`、`returnTo=来源页`），
+  默认展示「普惠高龄 / 停止」适用模板供预览/打印/保存；导入模式取建档停发接口返回的新档案 ID。
+  后端 `ArchiveOutputEndpoints` 为 `ElderlyBenefits` 补充权限映射：查看/模板/预览用 `ELDERLY_VIEW`，
+  生成打印/保存/预览任务与完成归档用 `ELDERLY_EDIT`，不再要求乡镇经办额外具备 `ARCHIVE_MANAGE`。
 - **高龄多发追缴金额未自动计算**：高龄停发办理页与年度认证停发预览弹窗的「追缴信息」原先只把追缴金额初始化为 0、仅支持手输。
   现新增 `POST /api/elderly/recover-amount/preview`，复用 Core `ElderlyPaybackCalculator.CalculateRange` 按年龄档逐月分段累计
   （区间含起止月，标准/年龄档/身份生效月变化即切段），起止月变化自动填充金额，仍支持经办手工修改覆盖，重新修改月份后重置重算；

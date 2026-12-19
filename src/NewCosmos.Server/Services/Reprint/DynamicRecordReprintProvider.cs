@@ -63,7 +63,8 @@ public sealed class DynamicRecordReprintProvider(
     public override async Task<Result<List<ReprintRecordItem>>> SearchByPersonAsync(
         string? keyword,
         int limit,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? direction = null)
     {
         if (limit <= 0) limit = 20;
 
@@ -80,7 +81,8 @@ public sealed class DynamicRecordReprintProvider(
         int year,
         int month,
         int limit,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? direction = null)
     {
         var from = new DateTime(year, month, 1);
         var to = from.AddMonths(1);
@@ -105,7 +107,8 @@ public sealed class DynamicRecordReprintProvider(
     public override async Task<Result<ReprintRecordDetail>> GetDetailAsync(
         long id,
         int userId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? direction = null)
     {
         // 详情按链尾现役档案展示与装配（历史版本在列表中以状态/链类型标识）。
         var normalizeResult = await dynamicRecords.NormalizeToLatestApplicationIdAsync(id, ct);
@@ -154,7 +157,8 @@ public sealed class DynamicRecordReprintProvider(
     public override async Task<Result<List<ReprintTemplateOption>>> GetTemplatesAsync(
         long id,
         int userId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? direction = null)
     {
         var normalizeResult = await dynamicRecords.NormalizeToLatestApplicationIdAsync(id, ct);
         if (normalizeResult.IsFailure)
@@ -228,7 +232,8 @@ public sealed class DynamicRecordReprintProvider(
     public override async Task<Result<ReprintPrintData>> BuildPrintDataAsync(
         long id,
         int userId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? direction = null)
     {
         // 打印前归一到链尾现役档案：变更记录常挂在停旧建新的旧档案上。
         var normalizeResult = await dynamicRecords.NormalizeToLatestApplicationIdAsync(id, ct);

@@ -116,3 +116,19 @@ export function reviewResultTone(result: string): ChipTone {
 export function pendingTypeTone(type: string): ChipTone {
   return type === 'Transfer' ? 'seal' : 'pine'
 }
+
+/**
+ * 高龄停发成功后的档案输出路由：进入「普惠高龄 / 停止」适用模板页，
+ * 由经办选择模板预览/打印/保存；返回时回到来源页。
+ */
+export function elderlyArchiveOutputRoute(applicationId: number | string, returnTo = '/elderly/stops') {
+  return {
+    name: 'archive-output',
+    query: {
+      businessType: 'ElderlyBenefits',
+      businessId: String(applicationId),
+      classification: 'Stop',
+      returnTo,
+    },
+  }
+}

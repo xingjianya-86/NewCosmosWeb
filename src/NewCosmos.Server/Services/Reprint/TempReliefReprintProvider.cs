@@ -31,7 +31,8 @@ public sealed class TempReliefReprintProvider(
     public override async Task<Result<List<ReprintRecordItem>>> SearchByPersonAsync(
         string? keyword,
         int limit,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? direction = null)
     {
         if (limit <= 0) limit = 20;
 
@@ -47,7 +48,8 @@ public sealed class TempReliefReprintProvider(
         int year,
         int month,
         int limit,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? direction = null)
     {
         var result = await tempRelief.GetByMonthPagedAsync(year, month, 1, limit, ct);
         return result.IsFailure
@@ -60,7 +62,8 @@ public sealed class TempReliefReprintProvider(
     public override async Task<Result<ReprintRecordDetail>> GetDetailAsync(
         long id,
         int userId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? direction = null)
     {
         var loaded = await LoadAsync(id, ct);
         if (loaded.IsFailure || loaded.Value.App is null)
@@ -89,7 +92,8 @@ public sealed class TempReliefReprintProvider(
     public override async Task<Result<List<ReprintTemplateOption>>> GetTemplatesAsync(
         long id,
         int userId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? direction = null)
     {
         var appResult = await tempRelief.GetByIdAsync(id, ct);
         if (appResult.IsFailure || appResult.Value is null)
@@ -116,7 +120,8 @@ public sealed class TempReliefReprintProvider(
     public override async Task<Result<ReprintPrintData>> BuildPrintDataAsync(
         long id,
         int userId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? direction = null)
     {
         var loaded = await LoadAsync(id, ct);
         if (loaded.IsFailure || loaded.Value.App is null)
