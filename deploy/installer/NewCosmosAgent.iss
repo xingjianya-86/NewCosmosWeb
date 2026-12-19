@@ -12,7 +12,7 @@
 
 #define AppVersion GetEnv("NC_APP_VERSION")
 #if AppVersion == ""
-  #define AppVersion "2.18.20261219"
+  #define AppVersion "2.19.20261219"
 #endif
 
 #define NumericVersion GetEnv("NC_APP_NUMERIC_VERSION")
