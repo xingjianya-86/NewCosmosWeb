@@ -41,6 +41,7 @@ public static class ElderlyEndpoints
         app.MapGet("/api/elderly/applications/{id:long}/form", GetApplicationFormAsync);
         app.MapGet("/api/elderly/evaluate", EvaluateApplicationAsync);
         app.MapPost("/api/elderly/evaluate/special", EvaluateSpecialPaybackAsync);
+        app.MapPost("/api/elderly/recover-amount/preview", PreviewRecoverAmountAsync);
         app.MapGet("/api/elderly/imported", GetImportedByCardAsync);
         app.MapGet("/api/elderly/imported/search", SearchImportedAsync);
 
@@ -391,6 +392,37 @@ public static class ElderlyEndpoints
 
         var result = await CreateWriteService(context).EvaluateSpecialPaybackAsync(
             request.IdCard, request.StartMonth, request.EndMonth, request.IdentityEffectiveMonth, ct);
+
+        return result.IsFailure
+            ? MapElderlyResult(context, result)
+            : Results.Json(result.Value);
+    }
+
+    /// <summary>
+    /// POST /api/elderly/recover-amount/preview
+    /// 高龄多发追缴金额试算：按年龄档逐月分段；去世人员死亡当月不计算（起算月不早于死亡次月）。
+    /// </summary>
+    private static async Task<IResult> PreviewRecoverAmountAsync(
+        ElderlyRecoverAmountPreviewRequest? request,
+        HttpContext context,
+        INewPermissionService permissions,
+        CancellationToken ct)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.ELDERLY_VIEW, ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        if (request is null)
+        {
+            return InvalidRequest(context, "请求体不能为空");
+        }
+
+        var result = await CreateWriteService(context).PreviewRecoverAmountAsync(
+            request.IdCard, request.StartMonth, request.EndMonth, request.DeathDate,
+            request.IdentityEffectiveMonth, ct);
 
         return result.IsFailure
             ? MapElderlyResult(context, result)
@@ -895,6 +927,15 @@ public static class ElderlyEndpoints
             if (string.CompareOrdinal(start, end) > 0)
             {
                 error = "追缴止算月不能早于起算月";
+                return false;
+            }
+
+            // 高龄多发：去世人员死亡当月不计算，追缴起算月不得早于死亡次月
+            var deathRuleError = ElderlyRecoverPeriod.ValidateRange(
+                reasonKey, request.DeathDate?.Date, start, end);
+            if (deathRuleError is not null)
+            {
+                error = deathRuleError;
                 return false;
             }
 

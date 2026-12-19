@@ -260,6 +260,14 @@ public sealed record ElderlySpecialEvaluationRequest(
     string? EndMonth,
     string? IdentityEffectiveMonth = null);
 
+/// <summary>高龄多发追缴金额试算请求（按年龄档逐月分段；去世人员死亡当月不计算）。</summary>
+public sealed record ElderlyRecoverAmountPreviewRequest(
+    string? IdCard,
+    string? StartMonth,
+    string? EndMonth,
+    string? DeathDate = null,
+    string? IdentityEffectiveMonth = null);
+
 /// <summary>身份证 OCR 识别结果：姓名/证号/性别/出生日期/住址 + 原始字段表。</summary>
 public sealed record ElderlyOcrResponse(
     string Name,

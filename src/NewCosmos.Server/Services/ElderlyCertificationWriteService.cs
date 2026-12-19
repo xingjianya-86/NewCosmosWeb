@@ -294,6 +294,15 @@ public sealed class ElderlyCertificationWriteService(
                 return false;
             }
 
+            // 高龄多发：去世人员死亡当月不计算，追缴起算月不得早于死亡次月
+            var deathRuleError = ElderlyRecoverPeriod.ValidateRange(
+                reasonKey, request.DeathDate?.Date, start, end);
+            if (deathRuleError is not null)
+            {
+                error = deathRuleError;
+                return false;
+            }
+
             amount = request.RecoverAmount ?? 0m;
             if (amount < 0)
             {

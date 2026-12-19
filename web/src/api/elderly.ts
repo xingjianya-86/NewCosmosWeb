@@ -11,6 +11,8 @@ import type {
   ElderlyMonthlyReport,
   ElderlyOperatorAddress,
   ElderlyPendingResponse,
+  ElderlyRecoverAmountPreviewRequest,
+  ElderlyRecoverAmountPreviewResult,
   ElderlyReportJobInput,
   ElderlyReportJobResult,
   ElderlyReviewListResponse,
@@ -110,6 +112,15 @@ export function evaluateElderlySpecial(
       endMonth,
       identityEffectiveMonth: identityEffectiveMonth || null,
     })
+    .then((response) => response.data)
+}
+
+/** 高龄多发追缴金额试算（按年龄档逐月分段；去世人员死亡当月不计算）。 */
+export function previewElderlyRecoverAmount(
+  request: ElderlyRecoverAmountPreviewRequest,
+): Promise<ElderlyRecoverAmountPreviewResult> {
+  return apiHttp
+    .post<ElderlyRecoverAmountPreviewResult>('/elderly/recover-amount/preview', request)
     .then((response) => response.data)
 }
 

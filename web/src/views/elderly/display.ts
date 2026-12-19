@@ -54,6 +54,27 @@ export function formatMoney(value: number | null | undefined): string {
   return moneyFormatter.format(value)
 }
 
+/** 当前月（本地时区 YYYY-MM）。 */
+export function currentMonthText(): string {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+}
+
+/** 取日期所在月（YYYY-MM）；非法入参返回空串。 */
+export function monthTextOfDate(value: string | null | undefined): string {
+  const match = /^(\d{4})-(\d{2})/.exec((value ?? '').trim())
+  return match ? `${match[1]}-${match[2]}` : ''
+}
+
+/** 取日期（YYYY-MM-DD）所在月的次月（YYYY-MM）；非法入参返回空串。 */
+export function nextMonthTextOfDate(value: string | null | undefined): string {
+  const month = monthTextOfDate(value)
+  if (!month) return ''
+  const [year, monthValue] = month.split('-').map(Number)
+  const next = new Date(year, monthValue, 1)
+  return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`
+}
+
 /** 计发年月等 YYYY-MM 字符串转「2024年10月」；非法值原样返回。 */
 export function formatMonth(value: string | null | undefined): string {
   const text = (value ?? '').trim()

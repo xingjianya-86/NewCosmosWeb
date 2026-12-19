@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft, Refresh } from '@element-plus/icons-vue'
@@ -13,7 +13,8 @@ import { getErrorMessage } from '@/api/http'
 import NcCard from '@/components/NcCard.vue'
 import NcPageHeader from '@/components/NcPageHeader.vue'
 import type { ElderlyStopRequest } from '@/types/elderly'
-import { formatAge, formatMonth } from './display'
+import { currentMonthText, formatAge, formatMonth, monthTextOfDate, nextMonthTextOfDate } from './display'
+import { useElderlyRecoverAmount } from './useElderlyRecoverAmount'
 
 const route = useRoute()
 const router = useRouter()
@@ -57,6 +58,7 @@ const candidate = reactive({
   categoryText: '',
   issueStartMonth: '',
   issueAmount: 0,
+  identityEffectiveMonth: '',
   sourceText: '',
 })
 
@@ -75,6 +77,61 @@ const form = reactive({
 const title = computed(() => (importedMode.value ? '高龄津贴建档并停发' : '高龄津贴停发办理'))
 const isDeceased = computed(() => form.stopReason === 'DECEASED')
 const isOther = computed(() => form.stopReason === 'OTHER')
+
+const {
+  loading: recoverCalcLoading,
+  hint: recoverCalcHint,
+  error: recoverCalcError,
+  markManual: markRecoverAmountManual,
+  recalculate: recalculateRecoverAmount,
+  cancel: cancelRecoverCalculation,
+} = useElderlyRecoverAmount(form, () => ({
+  idCard: candidate.idCard,
+  identityEffectiveMonth: candidate.identityEffectiveMonth,
+  deathDate: isDeceased.value ? form.deathDate : '',
+}))
+
+function monthKeyOfDate(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
+}
+
+/** 去世人员死亡当月不计算：起算月取死亡次月，止算月默认办理当月。 */
+function applyDeathRecoverMonths(): void {
+  if (!isDeceased.value || !form.deathDate) return
+  const start = nextMonthTextOfDate(form.deathDate)
+  if (!start) return
+  form.recoverStartMonth = start
+  form.recoverEndMonth = currentMonthText()
+}
+
+function disabledRecoverStartMonth(date: Date): boolean {
+  if (!isDeceased.value || !form.deathDate) return false
+  const deathMonth = monthTextOfDate(form.deathDate)
+  return !!deathMonth && monthKeyOfDate(date) <= deathMonth
+}
+
+function disabledRecoverEndMonth(date: Date): boolean {
+  if (!form.recoverStartMonth) return false
+  return monthKeyOfDate(date) < form.recoverStartMonth
+}
+
+watch(
+  () => [form.stopReason, form.deathDate] as const,
+  () => applyDeathRecoverMonths(),
+)
+
+watch(
+  () =>
+    [
+      form.isRecover,
+      form.recoverStartMonth,
+      form.recoverEndMonth,
+      isDeceased.value ? form.deathDate : '',
+    ] as const,
+  () => {
+    void recalculateRecoverAmount(true)
+  },
+)
 
 async function load(): Promise<void> {
   loading.value = true
@@ -116,6 +173,7 @@ async function load(): Promise<void> {
     candidate.categoryText = detail.categoryText
     candidate.issueStartMonth = detail.issueStartMonth
     candidate.issueAmount = detail.issueAmount
+    candidate.identityEffectiveMonth = detail.identityEffectiveMonth
     candidate.sourceText = '当前库'
     if (detail.status !== 'Confirmed') {
       loadError.value = '只有已确认（在享）人员才能停发'
@@ -140,6 +198,16 @@ function validate(): string | null {
   if (form.isRecover) {
     if (!form.recoverStartMonth) return '请选择追缴起算月'
     if (!form.recoverEndMonth) return '请选择追缴止算月'
+    if (isDeceased.value && form.deathDate) {
+      const minStart = nextMonthTextOfDate(form.deathDate)
+      if (minStart && form.recoverStartMonth < minStart) {
+        return '死亡当月不计算，追缴起算月不能早于死亡次月'
+      }
+      const deathMonth = monthTextOfDate(form.deathDate)
+      if (deathMonth && form.recoverEndMonth <= deathMonth) {
+        return '死亡当月不计算，暂无多发月份'
+      }
+    }
     if (form.recoverStartMonth > form.recoverEndMonth) return '追缴止算月不能早于起算月'
     if (form.recoverAmount < 0) return '追缴金额不能为负数'
   }
@@ -191,6 +259,10 @@ function cancel(): void {
 
 onMounted(() => {
   void load()
+})
+
+onBeforeUnmount(() => {
+  cancelRecoverCalculation()
 })
 </script>
 
@@ -276,13 +348,14 @@ onMounted(() => {
         <p class="section-note">需要追缴（多发的情况才需填写）</p>
         <el-checkbox v-model="form.isRecover">需要追缴</el-checkbox>
 
-        <div v-if="form.isRecover" class="form-grid recover-grid">
+        <div v-if="form.isRecover" class="recover-grid">
           <label class="field">
             <span class="field-label">追缴起算月 *</span>
             <el-date-picker
               v-model="form.recoverStartMonth"
               type="month"
               value-format="YYYY-MM"
+              :disabled-date="disabledRecoverStartMonth"
               style="width: 100%"
             />
           </label>
@@ -292,6 +365,7 @@ onMounted(() => {
               v-model="form.recoverEndMonth"
               type="month"
               value-format="YYYY-MM"
+              :disabled-date="disabledRecoverEndMonth"
               style="width: 100%"
             />
           </label>
@@ -304,8 +378,14 @@ onMounted(() => {
               :step="10"
               controls-position="right"
               style="width: 100%"
+              @change="markRecoverAmountManual"
             />
           </label>
+          <p v-if="recoverCalcLoading" class="recover-hint">自动计算中…</p>
+          <p v-else-if="recoverCalcError" class="recover-hint recover-hint--error">
+            {{ recoverCalcError }}
+          </p>
+          <p v-else-if="recoverCalcHint" class="recover-hint">{{ recoverCalcHint }}</p>
         </div>
 
         <label class="field remark-field">
@@ -391,7 +471,21 @@ onMounted(() => {
 }
 
 .recover-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
   margin-top: 12px;
+}
+
+.recover-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--nc-muted);
+  font-size: var(--nc-text-sm);
+}
+
+.recover-hint--error {
+  color: var(--nc-danger, #f56c6c);
 }
 
 .remark-field {

@@ -1,5 +1,5 @@
 ﻿<script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft, Edit, Refresh, Search } from '@element-plus/icons-vue'
@@ -26,7 +26,14 @@ import {
   evidenceStatusTone,
   stopDecisionTone,
 } from './certificationDisplay'
-import { formatAge, formatDate } from './display'
+import {
+  currentMonthText,
+  formatAge,
+  formatDate,
+  monthTextOfDate,
+  nextMonthTextOfDate,
+} from './display'
+import { useElderlyRecoverAmount } from './useElderlyRecoverAmount'
 
 const route = useRoute()
 const router = useRouter()
@@ -87,6 +94,62 @@ const stopForm = reactive({
   remark: '',
   otherReasonText: '',
 })
+
+const stopIsDeceased = computed(() => stopForm.stopReason === 'DECEASED')
+const {
+  loading: stopRecoverCalcLoading,
+  hint: stopRecoverCalcHint,
+  error: stopRecoverCalcError,
+  markManual: markStopRecoverAmountManual,
+  recalculate: recalculateStopRecoverAmount,
+  cancel: cancelStopRecoverCalculation,
+} = useElderlyRecoverAmount(stopForm, () => ({
+  idCard: stopRow.value?.idCard ?? '',
+  deathDate: stopIsDeceased.value ? stopForm.deathDate : '',
+}))
+
+function stopMonthKeyOfDate(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
+}
+
+/** 去世人员死亡当月不计算：起算月取死亡次月，止算月默认办理当月。 */
+function applyStopDeathRecoverMonths(): void {
+  if (!stopIsDeceased.value || !stopForm.deathDate) return
+  const start = nextMonthTextOfDate(stopForm.deathDate)
+  if (!start) return
+  stopForm.recoverStartMonth = start
+  stopForm.recoverEndMonth = currentMonthText()
+}
+
+function disabledStopRecoverStartMonth(date: Date): boolean {
+  if (!stopIsDeceased.value || !stopForm.deathDate) return false
+  const deathMonth = monthTextOfDate(stopForm.deathDate)
+  return !!deathMonth && stopMonthKeyOfDate(date) <= deathMonth
+}
+
+function disabledStopRecoverEndMonth(date: Date): boolean {
+  if (!stopForm.recoverStartMonth) return false
+  return stopMonthKeyOfDate(date) < stopForm.recoverStartMonth
+}
+
+watch(
+  () => [stopForm.stopReason, stopForm.deathDate] as const,
+  () => applyStopDeathRecoverMonths(),
+)
+
+watch(
+  () =>
+    [
+      stopRow.value?.idCard ?? '',
+      stopForm.isRecover,
+      stopForm.recoverStartMonth,
+      stopForm.recoverEndMonth,
+      stopIsDeceased.value ? stopForm.deathDate : '',
+    ] as const,
+  () => {
+    void recalculateStopRecoverAmount(true)
+  },
+)
 
 let listTicket = 0
 
@@ -267,10 +330,12 @@ function goStop(row: CertificationStopPreviewItem): void {
   stopForm.recoverAmount = 0
   stopForm.remark = row.suggestedStopNote || ''
   stopForm.otherReasonText = ''
+  applyStopDeathRecoverMonths()
   stopVisible.value = true
 }
 
 function closeStop(): void {
+  cancelStopRecoverCalculation()
   stopVisible.value = false
   stopRow.value = null
 }
@@ -294,6 +359,18 @@ async function submitStop(): Promise<void> {
     if (!stopForm.recoverStartMonth || !stopForm.recoverEndMonth) {
       ElMessage.warning('勾选追缴时请填写追缴起止月')
       return
+    }
+    if (stopIsDeceased.value && stopForm.deathDate) {
+      const minStart = nextMonthTextOfDate(stopForm.deathDate)
+      if (minStart && stopForm.recoverStartMonth < minStart) {
+        ElMessage.warning('死亡当月不计算，追缴起算月不能早于死亡次月')
+        return
+      }
+      const deathMonth = monthTextOfDate(stopForm.deathDate)
+      if (deathMonth && stopForm.recoverEndMonth <= deathMonth) {
+        ElMessage.warning('死亡当月不计算，暂无多发月份')
+        return
+      }
     }
     if (stopForm.recoverStartMonth > stopForm.recoverEndMonth) {
       ElMessage.warning('追缴止月不能早于追缴起月')
@@ -345,6 +422,10 @@ function goInfoChanges(): void {
 onMounted(async () => {
   await loadCampaigns()
   await load()
+})
+
+onBeforeUnmount(() => {
+  cancelStopRecoverCalculation()
 })
 </script>
 
@@ -746,6 +827,7 @@ onMounted(async () => {
                 v-model="stopForm.recoverStartMonth"
                 type="month"
                 value-format="YYYY-MM"
+                :disabled-date="disabledStopRecoverStartMonth"
                 placeholder="起月"
               />
               <span class="range-sep">至</span>
@@ -753,6 +835,7 @@ onMounted(async () => {
                 v-model="stopForm.recoverEndMonth"
                 type="month"
                 value-format="YYYY-MM"
+                :disabled-date="disabledStopRecoverEndMonth"
                 placeholder="止月"
               />
             </div>
@@ -763,7 +846,13 @@ onMounted(async () => {
               :min="0"
               :precision="2"
               :controls="false"
+              @change="markStopRecoverAmountManual"
             />
+            <p v-if="stopRecoverCalcLoading" class="recover-hint">自动计算中…</p>
+            <p v-else-if="stopRecoverCalcError" class="recover-hint recover-hint--error">
+              {{ stopRecoverCalcError }}
+            </p>
+            <p v-else-if="stopRecoverCalcHint" class="recover-hint">{{ stopRecoverCalcHint }}</p>
           </el-form-item>
         </template>
 
@@ -1004,6 +1093,18 @@ onMounted(async () => {
 .range-sep {
   color: var(--nc-muted);
   font-size: var(--nc-text-sm);
+}
+
+.recover-hint {
+  flex-basis: 100%;
+  margin: 6px 0 0;
+  color: var(--nc-muted);
+  font-size: var(--nc-text-sm);
+  line-height: 1.5;
+}
+
+.recover-hint--error {
+  color: var(--nc-danger, #f56c6c);
 }
 
 @media (max-width: 767px) {

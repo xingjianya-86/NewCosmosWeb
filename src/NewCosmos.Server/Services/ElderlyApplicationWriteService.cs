@@ -163,7 +163,10 @@ public sealed class ElderlyApplicationWriteService(
             : evaluatedEffectiveMonth;
 
         var standards = await LoadStandardMapAsync(ct);
-        var segments = BuildSegmentsFromRange(birthDate.Value, start, end, identityFlag, standards, effectiveMonth);
+        var preview = ElderlyPaybackCalculator.CalculateRange(
+            birthDate.Value, identityFlag, ToMonthString(start), ToMonthString(end),
+            category => standards.GetValueOrDefault(category), effectiveMonth);
+        var segments = preview.Segments;
         if (segments.Any(s => s.MonthlyAmount <= 0))
         {
             return Result.Failure<ElderlyPaybackResult>(
@@ -178,6 +181,109 @@ public sealed class ElderlyApplicationWriteService(
             TotalAmount = segments.Sum(s => s.SegmentAmount),
             Segments = segments
         });
+    }
+
+    /// <summary>
+    /// 高龄多发追缴金额试算：按追缴起止月逐月取年龄档月标准分段累计。
+    /// 传入死亡日期时按“死亡当月不计算”规则修正起算月（不早于死亡次月）。
+    /// </summary>
+    public async Task<Result<ElderlyPaybackResult>> PreviewRecoverAmountAsync(
+        string? idCard, string? startMonth, string? endMonth, string? deathDate,
+        string? identityEffectiveMonth = null, CancellationToken ct = default)
+    {
+        var normalized = (idCard ?? string.Empty).Trim();
+        if (!IdCardValidator.IsValid(normalized))
+        {
+            return Result.Failure<ElderlyPaybackResult>(
+                ErrorCodes.VALIDATION_FAILED, "身份证号码无效");
+        }
+
+        if (!TryParseMonth(startMonth, out var start))
+        {
+            return Result.Failure<ElderlyPaybackResult>(
+                ErrorCodes.VALIDATION_FAILED, "追缴起算月格式应为 yyyy-MM（如 2026-10）");
+        }
+
+        if (!TryParseMonth(endMonth, out var end))
+        {
+            return Result.Failure<ElderlyPaybackResult>(
+                ErrorCodes.VALIDATION_FAILED, "追缴止算月格式应为 yyyy-MM（如 2026-12）");
+        }
+
+        DateTime? death = null;
+        if (!string.IsNullOrWhiteSpace(deathDate))
+        {
+            if (!DateTime.TryParseExact(
+                    deathDate.Trim(),
+                    "yyyy-MM-dd",
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None,
+                    out var parsedDeath))
+            {
+                return Result.Failure<ElderlyPaybackResult>(
+                    ErrorCodes.VALIDATION_FAILED, "死亡日期格式应为 yyyy-MM-dd");
+            }
+
+            death = parsedDeath.Date;
+            var normalizedStart = ElderlyRecoverPeriod.NormalizeStartMonth(
+                ElderlyBenefitConstants.StopReasonDeceased, death, ToMonthString(start));
+            if (TryParseMonth(normalizedStart, out var adjustedStart))
+            {
+                start = adjustedStart;
+            }
+        }
+
+        if (start > end)
+        {
+            var deathRangeError = ElderlyRecoverPeriod.ValidateRange(
+                ElderlyBenefitConstants.StopReasonDeceased, death, ToMonthString(start), ToMonthString(end));
+            if (deathRangeError is not null)
+            {
+                return Result.Failure<ElderlyPaybackResult>(
+                    ErrorCodes.VALIDATION_FAILED, deathRangeError);
+            }
+
+            return Result.Failure<ElderlyPaybackResult>(
+                ErrorCodes.VALIDATION_FAILED, "追缴止算月不能早于起算月");
+        }
+
+        var identityFlag = ElderlyBenefitConstants.IdentityNone;
+        var evaluatedEffectiveMonth = string.Empty;
+        var evaluateResult = await elderlyService.EvaluateAsync(normalized, start, ct);
+        if (evaluateResult.IsSuccess && evaluateResult.Value is not null)
+        {
+            identityFlag = evaluateResult.Value.IdentityFlag;
+            evaluatedEffectiveMonth = evaluateResult.Value.IdentityEffectiveMonth;
+        }
+        else
+        {
+            logger.Warn($"高龄多发追缴试算：身份评估未成功，按无高补贴身份计算（{evaluateResult.ErrorCode}）");
+        }
+
+        var birthDate = (evaluateResult.IsSuccess ? evaluateResult.Value?.BirthDate : null)
+            ?? IdCardValidator.ExtractBirthDate(normalized);
+        if (birthDate is null)
+        {
+            return Result.Failure<ElderlyPaybackResult>(
+                ErrorCodes.VALIDATION_FAILED, "身份证号码无效，无法提取出生日期");
+        }
+
+        var manualEffectiveMonth = Trim(identityEffectiveMonth);
+        var effectiveMonth = TryParseMonth(manualEffectiveMonth, out _)
+            ? manualEffectiveMonth
+            : evaluatedEffectiveMonth;
+
+        var standards = await LoadStandardMapAsync(ct);
+        var result = ElderlyPaybackCalculator.CalculateRange(
+            birthDate.Value, identityFlag, ToMonthString(start), ToMonthString(end),
+            category => standards.GetValueOrDefault(category), effectiveMonth);
+        if (result.Segments.Any(s => s.MonthlyAmount <= 0))
+        {
+            return Result.Failure<ElderlyPaybackResult>(
+                ErrorCodes.CONFIG_NOT_FOUND, "部分年龄档位的补贴标准未配置，请先在标准配置管理中维护");
+        }
+
+        return Result.Success(result);
     }
 
     // ───────────────────────────── 导入名册 ─────────────────────────────
@@ -500,9 +606,10 @@ public sealed class ElderlyApplicationWriteService(
         }
 
         var standards = await LoadStandardMapAsync(ct);
-        var segments = BuildSegmentsFromRange(
-            birthDate.Value, start, end, evaluation.IdentityFlag, standards,
-            ResolveEffectiveMonth(request, evaluation));
+        var preview = ElderlyPaybackCalculator.CalculateRange(
+            birthDate.Value, evaluation.IdentityFlag, ToMonthString(start), ToMonthString(end),
+            category => standards.GetValueOrDefault(category), ResolveEffectiveMonth(request, evaluation));
+        var segments = preview.Segments;
         if (segments.Any(s => s.MonthlyAmount <= 0))
         {
             return Result.Failure<ElderlyPaybackResult>(
@@ -517,52 +624,6 @@ public sealed class ElderlyApplicationWriteService(
             TotalAmount = segments.Sum(s => s.SegmentAmount),
             Segments = segments
         });
-    }
-
-    /// <summary>
-    /// 逐月按年龄档取月标准并切段（与旧版 BuildSegmentsFromRange 算法一致；
-    /// 年龄/类别判定仍走 Core 的 ElderlyPaybackCalculator）。
-    /// 身份按 identityEffectiveMonth 逐月生效：该月之前的月份按普通档、当月起按命中身份档。
-    /// </summary>
-    private static List<ElderlyPaybackSegment> BuildSegmentsFromRange(
-        DateTime birthDate,
-        DateTime start,
-        DateTime end,
-        string? identityFlag,
-        IReadOnlyDictionary<string, decimal> standardMap,
-        string? identityEffectiveMonth)
-    {
-        var segments = new List<ElderlyPaybackSegment>();
-        ElderlyPaybackSegment? current = null;
-        var cursor = start;
-
-        while (cursor <= end)
-        {
-            var age = ElderlyPaybackCalculator.GetAgeAtMonth(birthDate, cursor);
-            var flagAtMonth = ElderlyPaybackCalculator.IsEffectiveAtMonth(cursor, identityEffectiveMonth)
-                ? identityFlag
-                : null;
-            var category = ElderlyPaybackCalculator.GetCategoryForAge(age, flagAtMonth);
-            var amount = standardMap.GetValueOrDefault(category);
-
-            if (current is null || current.CategoryCode != category || current.MonthlyAmount != amount)
-            {
-                current = new ElderlyPaybackSegment
-                {
-                    CategoryCode = category,
-                    MonthlyAmount = amount,
-                    SegmentStartMonth = ToMonthString(cursor)
-                };
-                segments.Add(current);
-            }
-
-            current.SegmentEndMonth = ToMonthString(cursor);
-            current.Months++;
-            current.SegmentAmount = current.MonthlyAmount * current.Months;
-            cursor = cursor.AddMonths(1);
-        }
-
-        return segments;
     }
 
     /// <summary>预取四个年龄档月标准（缺配置按 0 处理，由调用方校验实际使用段是否有效）。</summary>

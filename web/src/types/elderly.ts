@@ -444,3 +444,22 @@ export interface ElderlyStopRequest {
   recoverAmount: number
   remark: string
 }
+
+/** 高龄多发追缴金额试算请求（POST /api/elderly/recover-amount/preview）。 */
+export interface ElderlyRecoverAmountPreviewRequest {
+  idCard: string
+  startMonth: string
+  endMonth: string
+  /** 停发原因为去世时传死亡日期（yyyy-MM-dd），服务端据此排除死亡当月。 */
+  deathDate?: string
+  identityEffectiveMonth?: string
+}
+
+/** 高龄多发追缴金额试算结果：按年龄档逐月分段累计。 */
+export interface ElderlyRecoverAmountPreviewResult {
+  startMonth: string
+  endMonth: string
+  totalMonths: number
+  totalAmount: number
+  segments: ElderlyPaybackSegment[]
+}
