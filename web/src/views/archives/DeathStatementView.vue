@@ -1067,20 +1067,27 @@ async function archiveDeclaration(): Promise<void> {
 
 function linkageTarget(link: DeathStatementLinkage): string | null {
   switch (link.navKey) {
-    case 'ElderlyStop':
-      return link.elderlyApplicationId
-        ? `/elderly/stops/${link.elderlyApplicationId}`
-        : null
+    case 'ElderlyStop': {
+      if (!link.elderlyApplicationId) return null
+      const query = new URLSearchParams()
+      const deathDate = (form.deathDateTime || '').trim().slice(0, 10)
+      if (/^\d{4}-\d{2}-\d{2}$/.test(deathDate)) query.set('deathDate', deathDate)
+      if (form.deathReason?.trim()) query.set('deathReason', form.deathReason.trim())
+      const suffix = query.toString() ? `?${query.toString()}` : ''
+      return `/elderly/stops/${link.elderlyApplicationId}${suffix}`
+    }
     case 'HouseholdDeath':
       return link.applicationId
-        ? `/social-assistance/change-management/death/${link.applicationId}`
+        ? `/social-assistance/change-management/death/${link.applicationId}?linkage=1`
         : null
     case 'MemberChange':
-      return '/social-assistance/change-management'
+      return link.applicationId
+        ? `/social-assistance/change-management?applicationId=${link.applicationId}`
+        : '/social-assistance/change-management'
     case 'College':
       return '/social-assistance/college-students'
     case 'Recovery':
-      return `/recovery?keyword=${encodeURIComponent(form.idCard.trim())}`
+      return `/recovery?tab=records&keyword=${encodeURIComponent(form.idCard.trim())}`
     case 'NearRelative':
       return '/social-assistance/near-relatives'
     default:

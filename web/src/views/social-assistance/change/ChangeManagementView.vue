@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import {
@@ -41,6 +41,7 @@ const LIST_PATH = '/social-assistance/change-management'
 const DEATH_CHANGE_DOMAINS: readonly string[] = ['ArchiveHead', 'ArchiveMember']
 
 const router = useRouter()
+const route = useRoute()
 const isNarrow = useMediaQuery('(max-width: 1080px)')
 
 const keyword = ref('')
@@ -666,6 +667,13 @@ onMounted(() => {
   void loadFilters()
   void load()
   void loadDeathChangeTasks()
+  const rawId = Array.isArray(route.query.applicationId)
+    ? route.query.applicationId[0]
+    : route.query.applicationId
+  const applicationId = Number(rawId)
+  if (Number.isFinite(applicationId) && applicationId > 0) {
+    void loadDetail(applicationId)
+  }
 })
 
 /** 刷新：列表与死亡待变更任务一起重取。 */
