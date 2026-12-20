@@ -178,6 +178,15 @@ async function load(): Promise<void> {
     if (detail.status !== 'Confirmed') {
       loadError.value = '只有已确认（在享）人员才能停发'
     }
+
+    // 死亡情况说明联动待停发：带入死亡日期/原因（仍走本页校验与确认）
+    const deathDate = readQuery('deathDate')
+    const deathReason = readQuery('deathReason')
+    if (deathDate && !form.stopReason) {
+      form.stopReason = 'DECEASED'
+      form.deathDate = deathDate
+      if (!form.remark && deathReason) form.remark = deathReason
+    }
   } catch (error) {
     loadError.value = getErrorMessage(error, '停发人员信息加载失败')
   } finally {

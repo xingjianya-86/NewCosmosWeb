@@ -245,6 +245,12 @@ const router = createRouter({
           meta: { title: '高龄津贴复核' },
         },
         {
+          path: 'elderly/reviews/:id',
+          name: 'elderly-review',
+          component: () => import('@/views/elderly/ElderlyReviewView.vue'),
+          meta: { title: '高龄津贴类别复核' },
+        },
+        {
           path: 'elderly/certifications',
           name: 'elderly-certifications',
           component: () => import('@/views/elderly/ElderlyCertificationListView.vue'),

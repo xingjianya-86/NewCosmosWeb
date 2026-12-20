@@ -113,6 +113,8 @@ public sealed record ElderlyPendingItemDto(
     DateOnly? BirthDate,
     long ElderlyApplicationId,
     long ReviewId,
+    long HistoryId,
+    string IdCard,
     string SourceApplicationNo,
     string ElderlyApplicationNo);
 
@@ -151,6 +153,21 @@ public sealed record ElderlyReviewListResponse(
     int PageSize,
     long TotalCount,
     int TotalPages);
+
+/// <summary>高龄复核办理定位参数（复核记录/当前档案/导入名册/身份证任一）。</summary>
+public sealed record ElderlyReviewTargetRequest(
+    long? ReviewId,
+    long? ApplicationId,
+    string? IdCard,
+    long? HistoryId);
+
+/// <summary>高龄复核确认请求。</summary>
+public sealed record ElderlyReviewConfirmRequest(
+    long? ReviewId,
+    long? ApplicationId,
+    string? IdCard,
+    long? HistoryId,
+    string? ReviewOpinion);
 
 #endregion
 

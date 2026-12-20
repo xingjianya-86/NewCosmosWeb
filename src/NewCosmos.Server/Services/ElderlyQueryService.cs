@@ -441,7 +441,7 @@ public sealed class ElderlyQueryService(
             var category = ResolveCurrentCategory(item, applicationCategories, reviewCategories);
             var isTransfer = item.IsTransfer;
             items.Add(new ElderlyPendingItemDto(
-                DataMasker.MaskIdCard(item.IdCard),
+                DataMasker.MaskIdCard(item.IdCard ?? string.Empty),
                 item.Name ?? string.Empty,
                 item.Age,
                 item.PendingType,
@@ -455,6 +455,8 @@ public sealed class ElderlyQueryService(
                 ToDateOnly(item.BirthDate),
                 item.ElderlyApplicationId,
                 item.ReviewId,
+                item.HistoryId,
+                item.IdCard ?? string.Empty,
                 item.SourceApplicationNo ?? string.Empty,
                 item.ElderlyApplicationNo ?? string.Empty));
         }

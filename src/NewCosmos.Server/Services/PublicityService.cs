@@ -46,6 +46,7 @@ public sealed class PublicityService(
         ["特困供养"] = 2,
         ["低保边缘"] = 3,
         ["刚性支出"] = 4,
+        ["一事一议"] = 5,
     };
 
     // ───────────────────────────── 预览名单 ─────────────────────────────
@@ -135,11 +136,45 @@ public sealed class PublicityService(
         }
 
         var rows = merged.Values.ToList();
+
+        // 一事一议通过对象（长期公示标记）并入名单；已在名单中的追加标记（与 PC 同口径）
+        var longTermResult = await QueryLongTermPublicityFamiliesAsync(monthEnd, ct);
+        if (longTermResult.IsFailure)
+        {
+            return Result.Failure<PublicityListDto>(
+                longTermResult.ErrorCode!, longTermResult.Message!);
+        }
+        var longTerm = longTermResult.Value ?? [];
+        var longTermIds = new HashSet<string>(
+            longTerm.Select(family => family.ApplicantIdCard?.Trim())
+                .Where(card => !string.IsNullOrWhiteSpace(card))
+                .Select(card => card!),
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var family in longTerm)
+        {
+            if (string.IsNullOrWhiteSpace(family.ApplicantIdCard)) continue;
+            if (exitedIds.Contains(family.ApplicantIdCard)) continue;
+            merged.TryAdd(family.ApplicantIdCard, family);
+        }
+        if (longTermIds.Count > 0)
+        {
+            foreach (var family in merged.Values)
+            {
+                if (!string.IsNullOrWhiteSpace(family.ApplicantIdCard)
+                    && longTermIds.Contains(family.ApplicantIdCard.Trim()))
+                {
+                    AppendLongTermRemark(family);
+                }
+            }
+        }
+        rows = merged.Values.ToList();
+
         await MarkNearRelativeAsync(rows, ct);
 
         logger.Info(
             $"每月公示-生成取数完成: {year}-{month:D2}, " +
-            $"导入库 {imported.Count} + 当前库 {current.Count} - 退出 {exitedIds.Count} = {rows.Count} 户");
+            $"导入库 {imported.Count} + 当前库 {current.Count} + 长期公示 {longTerm.Count} " +
+            $"- 退出 {exitedIds.Count} = {rows.Count} 户");
 
         return Result.Success(new PublicityListDto
         {
@@ -472,6 +507,43 @@ public sealed class PublicityService(
 
         return await database.QueryAsync<PublicityFamilyRow>(
             sql, ct, monthEnd, ApplicationStatusCodes.APPROVED);
+    }
+
+    /// <summary>一事一议通过对象（长期公示标记）并入公示名单（与 PC 同口径，户籍地字段走严格口径）。</summary>
+    private async Task<Result<List<PublicityFamilyRow>>> QueryLongTermPublicityFamiliesAsync(
+        DateTime monthEnd,
+        CancellationToken ct)
+    {
+        const string sql = @"
+            SELECT '一事一议' AS category,
+                   a.applicant_name, a.applicant_id_card,
+                   COALESCE(a.applicant_phone, '') AS phone,
+                   COALESCE(a.address, '') AS address,
+                   COALESCE(a.community, '') AS community,
+                   COALESCE(v.village_name, '') AS hukou_village,
+                   COALESCE(a.hukou_address, '') AS hukou_address,
+                   COALESCE(NULLIF(a.confirmed_family_size, 0), a.family_size, 0) AS guarantee_size,
+                   0 AS base_amount, 0 AS family_classified, 0 AS person_classified,
+                   0 AS care_cost, 0 AS total_amount,
+                   '一事一议长期公示' AS remark
+              FROM nc_biz_special_approval_forms f
+              JOIN nc_biz_applications a ON a.id = f.application_id
+               LEFT JOIN nc_regions_villages v ON v.id = a.hukou_village_id
+             WHERE f.is_long_term_publicized = TRUE
+               AND f.deleted_at IS NULL
+               AND a.deleted_at IS NULL
+               AND a.status NOT IN ('Refused', 'Stopped')
+               AND (a.stop_date IS NULL OR a.stop_date >= $1::date)";
+
+        return await database.QueryAsync<PublicityFamilyRow>(sql, ct, monthEnd);
+    }
+
+    /// <summary>在备注列追加长期公示标记（不覆盖原申请原因）。</summary>
+    private static void AppendLongTermRemark(PublicityFamilyRow row)
+    {
+        const string marker = "一事一议长期公示";
+        if (row.Remark.Contains(marker, StringComparison.Ordinal)) return;
+        row.Remark = string.IsNullOrWhiteSpace(row.Remark) ? marker : $"{row.Remark}；{marker}";
     }
 
     /// <summary>批量标记近亲属备案（户主身份证命中 nc_biz_near_relative_links.id_card）。</summary>

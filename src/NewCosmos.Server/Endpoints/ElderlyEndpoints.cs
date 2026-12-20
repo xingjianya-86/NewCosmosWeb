@@ -1,6 +1,7 @@
 using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using NewCosmos.Constants;
+using NewCosmos.Models.Entities;
 using NewCosmos.Models.Results;
 using NewCosmos.Server.Contracts;
 using NewCosmos.Server.Infrastructure;
@@ -62,6 +63,10 @@ public static class ElderlyEndpoints
 
         app.MapGet("/api/elderly/pending", GetPendingAsync);
         app.MapGet("/api/elderly/reviews", ListReviewsAsync);
+        app.MapGet("/api/elderly/reviews/evaluate", EvaluateReviewAsync);
+        app.MapGet("/api/elderly/reviews/completion", GetReviewCompletionAsync);
+        app.MapPost("/api/elderly/reviews/history-archive", EnsureReviewHistoryArchiveAsync);
+        app.MapPost("/api/elderly/reviews/confirm", ConfirmReviewAsync);
         return app;
     }
 
@@ -314,6 +319,173 @@ public static class ElderlyEndpoints
         return result.IsFailure
             ? ApiErrors.FromResult(context, result)
             : Results.Json(result.Value);
+    }
+
+    /// <summary>GET /api/elderly/reviews/evaluate?reviewId=&amp;applicationId=&amp;idCard=&amp;historyId=</summary>
+    private static async Task<IResult> EvaluateReviewAsync(
+        HttpContext context,
+        INewPermissionService permissions,
+        CancellationToken ct,
+        long? reviewId,
+        long? applicationId,
+        string? idCard,
+        long? historyId)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.ELDERLY_EDIT, ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        var service = context.RequestServices.GetRequiredService<IElderlyApplicationService>();
+        var result = await EvaluateReviewTargetAsync(
+            service, reviewId, applicationId, idCard, historyId, ct);
+        return result.IsFailure
+            ? MapElderlyResult(context, result)
+            : Results.Json(result.Value);
+    }
+
+    /// <summary>GET /api/elderly/reviews/completion?applicationId= —— 复核前档案必填项缺口检查。</summary>
+    private static async Task<IResult> GetReviewCompletionAsync(
+        HttpContext context,
+        INewPermissionService permissions,
+        CancellationToken ct,
+        long? applicationId)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.ELDERLY_EDIT, ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        if (applicationId is not > 0)
+        {
+            return InvalidRequest(context, "applicationId 必须为正整数");
+        }
+
+        var service = context.RequestServices.GetRequiredService<IElderlyApplicationService>();
+        var result = await service.GetReviewIncompleteFieldsAsync(applicationId.Value, ct);
+        return result.IsFailure
+            ? MapElderlyResult(context, result)
+            : Results.Json(result.Value);
+    }
+
+    /// <summary>POST /api/elderly/reviews/history-archive —— 历史名册复核前补建/补全当前库档案。</summary>
+    private static async Task<IResult> EnsureReviewHistoryArchiveAsync(
+        ElderlyReviewTargetRequest? request,
+        HttpContext context,
+        INewPermissionService permissions,
+        CancellationToken ct)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.ELDERLY_EDIT, ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        if (context.GetCurrentUser() is not { } user)
+        {
+            return Unauthorized(context);
+        }
+
+        if (request is null)
+        {
+            return InvalidRequest(context, "请求体不能为空");
+        }
+
+        var service = context.RequestServices.GetRequiredService<IElderlyApplicationService>();
+        var evalResult = await EvaluateReviewTargetAsync(
+            service, request.ReviewId, request.ApplicationId, request.IdCard, request.HistoryId, ct);
+        if (evalResult.IsFailure || evalResult.Value is null)
+        {
+            return MapElderlyResult(context, evalResult);
+        }
+
+        var result = await service.EnsureReviewHistoryArchiveAsync(
+            evalResult.Value, OperatorName(user), ct);
+        return result.IsFailure
+            ? MapElderlyResult(context, result)
+            : Results.Json(new { id = result.Value });
+    }
+
+    /// <summary>POST /api/elderly/reviews/confirm —— 确认复核（无变化仅落复核记录，有变化停旧建新）。</summary>
+    private static async Task<IResult> ConfirmReviewAsync(
+        ElderlyReviewConfirmRequest? request,
+        HttpContext context,
+        INewPermissionService permissions,
+        CancellationToken ct)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.ELDERLY_EDIT, ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        if (context.GetCurrentUser() is not { } user)
+        {
+            return Unauthorized(context);
+        }
+
+        if (request is null)
+        {
+            return InvalidRequest(context, "请求体不能为空");
+        }
+
+        var service = context.RequestServices.GetRequiredService<IElderlyApplicationService>();
+        var evalResult = await EvaluateReviewTargetAsync(
+            service, request.ReviewId, request.ApplicationId, request.IdCard, request.HistoryId, ct);
+        if (evalResult.IsFailure || evalResult.Value is null)
+        {
+            return MapElderlyResult(context, evalResult);
+        }
+
+        var hasChange = evalResult.Value.HasChange;
+        var result = await service.ConfirmReviewAsync(
+            request.ReviewId,
+            request.ApplicationId,
+            request.IdCard,
+            request.HistoryId,
+            (request.ReviewOpinion ?? string.Empty).Trim(),
+            OperatorName(user),
+            ct);
+        return result.IsFailure
+            ? MapElderlyResult(context, result)
+            : Results.Json(new
+            {
+                newApplicationId = hasChange ? result.Value : 0L,
+                hasChange,
+            });
+    }
+
+    private static async Task<Result<ElderlyReviewEvaluation>> EvaluateReviewTargetAsync(
+        IElderlyApplicationService service,
+        long? reviewId,
+        long? applicationId,
+        string? idCard,
+        long? historyId,
+        CancellationToken ct)
+    {
+        if (reviewId is > 0)
+        {
+            return await service.EvaluateReviewByPendingAsync(reviewId.Value, ct);
+        }
+
+        if (applicationId is > 0 || historyId is > 0 || !string.IsNullOrWhiteSpace(idCard))
+        {
+            return await service.EvaluateReviewAsync(
+                applicationId is > 0 ? applicationId : null,
+                string.IsNullOrWhiteSpace(idCard) ? null : idCard.Trim(),
+                historyId is > 0 ? historyId : null,
+                ct);
+        }
+
+        return Result.Failure<ElderlyReviewEvaluation>(
+            ErrorCodes.VALIDATION_FAILED,
+            "请提供复核记录ID、档案ID、导入名册ID或身份证号");
     }
 
     // ───────────────────────────── 表单 / 评估 / 导入 ─────────────────────────────

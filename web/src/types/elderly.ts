@@ -124,6 +124,8 @@ export interface ElderlyPendingItem {
   birthDate: string | null
   elderlyApplicationId: number
   reviewId: number
+  historyId: number
+  idCard?: string
   sourceApplicationNo: string
   elderlyApplicationNo: string
 }
@@ -164,6 +166,57 @@ export interface ElderlyReviewListResponse {
   pageSize: number
   totalCount: number
   totalPages: number
+}
+
+/** 高龄类别复核评估结果（Core ElderlyReviewEvaluation）。 */
+export interface ElderlyReviewEvaluation {
+  isHistoryOnly: boolean
+  applicationId: number | null
+  applicationNo: string
+  historyId: number | null
+  name: string
+  idCard: string
+  gender: string
+  birthDate: string | null
+  age: number
+  oldIdentityFlag: string
+  identityFlag: string
+  identitySource: string
+  identityEffectiveMonth: string
+  oldCategory: string
+  oldMonthlyAmount: number
+  newCategory: string
+  newMonthlyAmount: number
+  hasChange: boolean
+  isUpgrade: boolean
+  adjustReasonCode: string
+  identityAdd: boolean
+  effectiveMonth: string
+  issueStartMonth: string
+  oldCategoryName: string
+  newCategoryName: string
+}
+
+/** 复核前档案完整性检查结果。 */
+export interface ElderlyReviewCompletionInfo {
+  sourceType: string
+  missingFields: string[]
+}
+
+export interface ElderlyReviewTarget {
+  reviewId?: number
+  applicationId?: number
+  idCard?: string
+  historyId?: number
+}
+
+export interface ElderlyReviewConfirmPayload extends ElderlyReviewTarget {
+  reviewOpinion?: string
+}
+
+export interface ElderlyReviewConfirmResponse {
+  newApplicationId: number
+  hasChange: boolean
 }
 
 /** 补发分段。 */

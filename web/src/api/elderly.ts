@@ -15,7 +15,12 @@ import type {
   ElderlyRecoverAmountPreviewResult,
   ElderlyReportJobInput,
   ElderlyReportJobResult,
+  ElderlyReviewCompletionInfo,
+  ElderlyReviewConfirmPayload,
+  ElderlyReviewConfirmResponse,
+  ElderlyReviewEvaluation,
   ElderlyReviewListResponse,
+  ElderlyReviewTarget,
   ElderlyStopRequest,
   ElderlyStopStats,
   ElderlySummary,
@@ -221,6 +226,57 @@ export function ensureElderlyArchiveFromHistory(
     .then((response) => ({
       id: Number(response.data?.id) || 0,
       status: response.data?.status ?? '',
+    }))
+}
+
+/** 高龄类别复核评估（复核记录/档案/名册/身份证任一）。 */
+export function getElderlyReviewEvaluation(
+  target: ElderlyReviewTarget,
+): Promise<ElderlyReviewEvaluation> {
+  return apiHttp
+    .get<ElderlyReviewEvaluation>('/elderly/reviews/evaluate', {
+      params: cleanupParams(target),
+    })
+    .then((response) => response.data)
+}
+
+function cleanupParams(target: ElderlyReviewTarget): Record<string, string | number> {
+  const params: Record<string, string | number> = {}
+  if (target.reviewId && target.reviewId > 0) params.reviewId = target.reviewId
+  if (target.applicationId && target.applicationId > 0) {
+    params.applicationId = target.applicationId
+  }
+  if (target.historyId && target.historyId > 0) params.historyId = target.historyId
+  if (target.idCard?.trim()) params.idCard = target.idCard.trim()
+  return params
+}
+
+export function getElderlyReviewCompletion(
+  applicationId: number,
+): Promise<ElderlyReviewCompletionInfo> {
+  return apiHttp
+    .get<ElderlyReviewCompletionInfo>('/elderly/reviews/completion', {
+      params: { applicationId },
+    })
+    .then((response) => response.data)
+}
+
+export function ensureElderlyReviewHistoryArchive(
+  target: ElderlyReviewTarget,
+): Promise<{ id: number }> {
+  return apiHttp
+    .post<{ id: number }>('/elderly/reviews/history-archive', target)
+    .then((response) => ({ id: Number(response.data?.id) || 0 }))
+}
+
+export function confirmElderlyReview(
+  payload: ElderlyReviewConfirmPayload,
+): Promise<ElderlyReviewConfirmResponse> {
+  return apiHttp
+    .post<ElderlyReviewConfirmResponse>('/elderly/reviews/confirm', payload)
+    .then((response) => ({
+      newApplicationId: Number(response.data?.newApplicationId) || 0,
+      hasChange: Boolean(response.data?.hasChange),
     }))
 }
 

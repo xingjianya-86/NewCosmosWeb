@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessageBox } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { listElderlyReviews } from '@/api/elderly'
 import { getErrorMessage } from '@/api/http'
@@ -18,6 +20,36 @@ import {
 } from './display'
 
 const isNarrow = useMediaQuery('(max-width: 960px)')
+const router = useRouter()
+
+function openReview(row: ElderlyReviewListItem): void {
+  void router.push({
+    name: 'elderly-review',
+    params: { id: String(row.id) },
+    query: row.status === 'Pending' ? undefined : { readonly: '1' },
+  })
+}
+
+async function reviewByIdCard(): Promise<void> {
+  try {
+    const result = await ElMessageBox.prompt('请输入需要复核的身份证号', '按身份证复核', {
+      confirmButtonText: '开始复核',
+      cancelButtonText: '取消',
+      inputPlaceholder: '18 位身份证号',
+      inputPattern: /^\d{17}[\dXx]$/,
+      inputErrorMessage: '身份证号格式不正确',
+    })
+    const idCard = String(result.value ?? '').trim().toUpperCase()
+    if (!idCard) return
+    await router.push({
+      name: 'elderly-review',
+      params: { id: '0' },
+      query: { idCard },
+    })
+  } catch {
+    // 用户取消
+  }
+}
 
 const STATUS_TABS = [
   { label: '全部', value: '' },
@@ -125,6 +157,7 @@ onMounted(() => {
       description="身份 + 年龄重评 · 停旧增新 · 停止/新增/调整三表。当前仅提供复核记录只读查询。"
     >
       <template #actions>
+        <el-button @click="reviewByIdCard()">按身份证复核</el-button>
         <el-button :icon="Refresh" :loading="loading" @click="load()">刷新</el-button>
       </template>
     </NcPageHeader>
@@ -253,6 +286,14 @@ onMounted(() => {
             <el-table-column label="复核时间" width="104">
               <template #default="{ row }">{{ formatShortDateTime(row.reviewedAt) }}</template>
             </el-table-column>
+
+            <el-table-column label="操作" width="88" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="openReview(row as ElderlyReviewListItem)">
+                  {{ row.status === 'Pending' ? '办理' : '查看' }}
+                </el-button>
+              </template>
+            </el-table-column>
           </el-table>
 
           <div v-else class="review-cards">
@@ -288,6 +329,12 @@ onMounted(() => {
                   <span>复核时间</span>
                   <strong>{{ formatDateTime(row.reviewedAt) }}</strong>
                 </div>
+              </div>
+
+              <div style="display: flex; justify-content: flex-end; margin-top: 10px">
+                <el-button size="small" type="primary" plain @click="openReview(row)">
+                  {{ row.status === 'Pending' ? '办理复核' : '查看详情' }}
+                </el-button>
               </div>
             </article>
           </div>

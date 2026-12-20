@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { ArrowRight, Refresh } from '@element-plus/icons-vue'
 import { getElderlyPending } from '@/api/elderly'
 import { getErrorMessage } from '@/api/http'
+import { listDeathLinkageTasks } from '@/api/deathStatement'
+import { getMyPermissions } from '@/api/users'
 import NcCard from '@/components/NcCard.vue'
 import NcPageHeader from '@/components/NcPageHeader.vue'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import type { ElderlyPendingItem } from '@/types/elderly'
+import type { DeathStatementLinkageTask } from '@/types/deathStatement'
 import ElderlyChip from './ElderlyChip.vue'
 import { formatAge, formatCount, formatDate, pendingTypeTone } from './display'
 
@@ -17,9 +21,11 @@ const isNarrow = useMediaQuery('(max-width: 960px)')
 const items = ref<ElderlyPendingItem[]>([])
 const pendingNew = ref<number | null>(null)
 const pendingTransfer = ref<number | null>(null)
-const activeTab = ref<'New' | 'Transfer'>('New')
+const activeTab = ref<'New' | 'Transfer' | 'Death'>('New')
 const loading = ref(false)
 const loadError = ref('')
+const deathTasks = ref<DeathStatementLinkageTask[]>([])
+const canHandleDeathStop = ref(false)
 
 let requestTicket = 0
 
@@ -29,17 +35,35 @@ const visibleItems = computed(() =>
   activeTab.value === 'Transfer' ? transferItems.value : newItems.value,
 )
 
-const emptyDescription = computed(() =>
-  activeTab.value === 'Transfer' ? '暂无需停旧增新的老人' : '暂无待新增老人',
-)
+const emptyDescription = computed(() => {
+  if (activeTab.value === 'Death') return '暂无死亡关联待停发任务'
+  return activeTab.value === 'Transfer' ? '暂无需停旧增新的老人' : '暂无待新增老人'
+})
 
 const listSubtitle = computed(() => {
   if (loadError.value) return '数据加载失败'
   if (loading.value && items.value.length === 0) return '正在读取下月待办…'
+  if (activeTab.value === 'Death') return `死亡关联待停发 ${deathTasks.value.length} 人`
   return activeTab.value === 'Transfer'
     ? `需停旧增新 ${transferItems.value.length} 人`
     : `待新增 ${newItems.value.length} 人`
 })
+
+async function loadDeathTasks(): Promise<void> {
+  deathTasks.value = []
+  try {
+    const mine = await getMyPermissions()
+    const granted =
+      Boolean(mine.isSuperAdmin) || (mine.permissions ?? []).includes('ELDERLY_EDIT')
+    canHandleDeathStop.value = granted
+    if (!granted) return
+    const tasks = await listDeathLinkageTasks(['ElderlyStop'])
+    deathTasks.value = tasks.filter((task) => !task.isDone)
+  } catch {
+    // 权限/范围/接口失败时不展示死亡待停发入口，不影响新增/转办列表
+    deathTasks.value = []
+  }
+}
 
 async function load(): Promise<void> {
   const ticket = ++requestTicket
@@ -52,6 +76,7 @@ async function load(): Promise<void> {
     items.value = response.items ?? []
     pendingNew.value = response.pendingNew ?? 0
     pendingTransfer.value = response.pendingTransfer ?? 0
+    await loadDeathTasks()
   } catch (error) {
     if (ticket !== requestTicket) return
     items.value = []
@@ -63,15 +88,57 @@ async function load(): Promise<void> {
   }
 }
 
-function selectTab(tab: 'New' | 'Transfer'): void {
+function selectTab(tab: 'New' | 'Transfer' | 'Death'): void {
   activeTab.value = tab
 }
 
 function openApplication(item: ElderlyPendingItem): void {
-  if (item.elderlyApplicationId <= 0) return
+  if (item.type === 'Transfer') {
+    if (item.reviewId > 0) {
+      void router.push({ name: 'elderly-review', params: { id: String(item.reviewId) } })
+      return
+    }
+    void router.push({
+      name: 'elderly-review',
+      params: { id: '0' },
+      query: {
+        ...(item.elderlyApplicationId > 0
+          ? { applicationId: String(item.elderlyApplicationId) }
+          : {}),
+        ...(item.historyId > 0 ? { historyId: String(item.historyId) } : {}),
+        ...(item.idCard ? { idCard: item.idCard } : {}),
+      },
+    })
+    return
+  }
+
+  // 待新增：优先带身份证/姓名进入新增登记（与 PC HandleNewAsync 同口径）
   void router.push({
-    name: 'elderly-application-detail',
-    params: { id: item.elderlyApplicationId },
+    name: 'elderly-application-new',
+    query: {
+      ...(item.idCard ? { idCard: item.idCard } : {}),
+      ...(item.name ? { name: item.name } : {}),
+    },
+  })
+}
+
+function openDeathStop(task: DeathStatementLinkageTask): void {
+  if (!canHandleDeathStop.value) {
+    ElMessage.warning('无权限办理停发，请联系管理员分配「编辑普惠高龄」权限')
+    return
+  }
+  if (!task.refElderlyId) {
+    ElMessage.warning('任务缺少关联高龄档案ID，请到死亡情况说明页处理')
+    return
+  }
+  void router.push({
+    name: 'elderly-stop',
+    params: { id: String(task.refElderlyId) },
+    query: {
+      ...(task.deathDateText ? { deathDate: task.deathDateText } : {}),
+      ...(task.deathReason ? { deathReason: task.deathReason } : {}),
+      linkage: '1',
+    },
   })
 }
 
@@ -91,7 +158,7 @@ onMounted(() => {
       </template>
     </NcPageHeader>
 
-    <div class="summary">
+    <div class="summary" :class="{ 'has-death': canHandleDeathStop }">
       <button
         type="button"
         class="stat-capsule"
@@ -110,6 +177,16 @@ onMounted(() => {
         <strong class="stat-value">{{ formatCount(pendingTransfer) }}</strong>
         <span class="stat-label">需停旧增新（人）</span>
       </button>
+      <button
+        v-if="canHandleDeathStop"
+        type="button"
+        class="stat-capsule stat-capsule--death"
+        :class="{ 'is-active': activeTab === 'Death' }"
+        @click="selectTab('Death')"
+      >
+        <strong class="stat-value">{{ formatCount(deathTasks.length) }}</strong>
+        <span class="stat-label">死亡关联待停发（人）</span>
+      </button>
     </div>
 
     <el-alert
@@ -123,7 +200,7 @@ onMounted(() => {
       <el-button link type="primary" @click="load()">重新加载</el-button>
     </el-alert>
 
-    <NcCard title="待办名单" :subtitle="listSubtitle" padding="none" class="list-card">
+    <NcCard v-if="activeTab !== 'Death'" title="待办名单" :subtitle="listSubtitle" padding="none" class="list-card">
       <div class="tab-bar" role="tablist" aria-label="待办类型">
         <button
           type="button"
@@ -196,14 +273,12 @@ onMounted(() => {
             <el-table-column label="操作" width="112" align="right">
               <template #default="{ row }">
                 <el-button
-                  v-if="row.elderlyApplicationId > 0"
                   link
                   type="primary"
                   @click="openApplication(row as ElderlyPendingItem)"
                 >
-                  在享档案
+                  {{ row.type === 'Transfer' ? '办理复核' : '新增登记' }}
                 </el-button>
-                <span v-else class="muted">下一批办理</span>
               </template>
             </el-table-column>
           </el-table>
@@ -242,20 +317,78 @@ onMounted(() => {
               <p class="card-action">建议办理：{{ item.suggestedAction || '—' }}</p>
 
               <button
-                v-if="item.elderlyApplicationId > 0"
                 type="button"
                 class="card-foot"
                 @click="openApplication(item)"
               >
-                查看在享档案
+                {{ item.type === 'Transfer' ? '办理复核' : '新增登记' }}
                 <el-icon><ArrowRight /></el-icon>
               </button>
-              <p v-else class="card-foot card-foot--muted">写流程下一批开通</p>
             </article>
           </div>
         </template>
 
         <div v-else-if="!loading && !loadError" class="empty-wrap">
+          <el-empty :description="emptyDescription" />
+        </div>
+      </div>
+    </NcCard>
+
+    <NcCard v-if="activeTab === 'Death'" title="死亡关联待停发" :subtitle="listSubtitle" padding="none" class="list-card">
+      <div v-loading="loading" class="list-area" :class="{ 'is-cards': isNarrow }">
+        <template v-if="deathTasks.length > 0">
+          <el-table v-if="!isNarrow" :data="deathTasks" class="pending-table">
+            <el-table-column label="逝者" min-width="120">
+              <template #default="{ row }">
+                <strong>{{ row.deceasedName || '—' }}</strong>
+              </template>
+            </el-table-column>
+            <el-table-column label="身份证（脱敏）" min-width="150">
+              <template #default="{ row }">
+                <span class="mono">{{ row.deceasedIdCard || '—' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="死亡日期" width="120">
+              <template #default="{ row }">{{ row.deathDateText || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="死亡原因" min-width="160">
+              <template #default="{ row }">{{ row.deathReason || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="120" align="right">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="openDeathStop(row as DeathStatementLinkageTask)">
+                  去办理停发
+                </el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div v-else class="pending-cards">
+            <article v-for="task in deathTasks" :key="task.id" class="pending-card">
+              <header class="card-head">
+                <strong>{{ task.deceasedName || '—' }}</strong>
+                <ElderlyChip :text="task.domainLabel || '高龄停发'" tone="seal" />
+              </header>
+              <div class="card-sub">
+                <span class="mono">{{ task.deceasedIdCard || '—' }}</span>
+              </div>
+              <div class="card-meta-grid">
+                <div>
+                  <span>死亡日期</span>
+                  <strong>{{ task.deathDateText || '—' }}</strong>
+                </div>
+                <div>
+                  <span>死亡原因</span>
+                  <strong>{{ task.deathReason || '—' }}</strong>
+                </div>
+              </div>
+              <button type="button" class="card-foot" @click="openDeathStop(task)">
+                去办理停发
+                <el-icon><ArrowRight /></el-icon>
+              </button>
+            </article>
+          </div>
+        </template>
+        <div v-else-if="!loading" class="empty-wrap">
           <el-empty :description="emptyDescription" />
         </div>
       </div>
@@ -274,6 +407,20 @@ onMounted(() => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+.summary.has-death {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.stat-capsule--death {
+  border-left-color: var(--nc-ink);
+}
+.stat-capsule--death .stat-value {
+  color: var(--nc-ink);
+}
+@media (max-width: 760px) {
+  .summary.has-death {
+    grid-template-columns: 1fr;
+  }
 }
 
 .stat-capsule {
