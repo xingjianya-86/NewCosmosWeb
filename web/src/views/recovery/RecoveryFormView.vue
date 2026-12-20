@@ -393,14 +393,37 @@ async function loadRecord(id: number): Promise<void> {
   }
 }
 
+function queryText(key: string): string {
+  const raw = route.query[key]
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+/** 优先从 URL 参数恢复选中停发人员，旧标签页/存量跳转再回退 sessionStorage。 */
+function readSelectedPerson(): StoppedPersonDto | null {
+  const sourceType = queryText('sourceType')
+  const idCard = queryText('idCard')
+  if (!sourceType && !idCard) return readStoppedPerson()
+  const sourceDisplay = queryText('sourceDisplay')
+  return {
+    sourceType,
+    sourceDisplay: sourceDisplay || sourceLabel(sourceType),
+    sourceId: Number(queryText('sourceId')) || 0,
+    personName: queryText('personName'),
+    idCard,
+    monthlyAmount: Number(queryText('monthlyAmount')) || 0,
+  } as StoppedPersonDto
+}
+
 onMounted(() => {
   if (recordId.value !== null) {
     void loadRecord(recordId.value)
     return
   }
 
-  const person = readStoppedPerson()
+  const person = readSelectedPerson()
   if (!person) return
+  clearStoppedPerson()
   applyPerson(person)
   void runCalculate({ apply: true })
 })

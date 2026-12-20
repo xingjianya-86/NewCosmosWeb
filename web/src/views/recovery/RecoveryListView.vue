@@ -22,7 +22,6 @@ import {
   formatDateTime,
   formatMoney,
   sourceLabel,
-  writeStoppedPerson,
 } from './display'
 import RecoveryPrintDialog from './RecoveryPrintDialog.vue'
 
@@ -190,8 +189,19 @@ function openManual(): void {
 }
 
 function selectPerson(person: StoppedPersonDto): void {
-  writeStoppedPerson(person)
-  void router.push('/recovery/form')
+  // URL 传递选中人员，刷新/新标签页/直接回退都能恢复（不再只依赖 sessionStorage）
+  clearStoppedPerson()
+  void router.push({
+    path: '/recovery/form',
+    query: {
+      sourceType: person.sourceType,
+      sourceDisplay: person.sourceDisplay,
+      sourceId: String(person.sourceId),
+      personName: person.personName,
+      idCard: person.idCard,
+      monthlyAmount: String(person.monthlyAmount),
+    },
+  })
 }
 
 async function closeRecord(record: RecoveryRecord): Promise<void> {
