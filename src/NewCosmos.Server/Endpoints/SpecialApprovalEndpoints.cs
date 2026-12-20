@@ -28,6 +28,8 @@ public static class SpecialApprovalEndpoints
         app.MapPut("/api/special-approvals/{id}", UpdateAsync);
         app.MapPost("/api/special-approvals/{id}/submit", SubmitAsync);
         app.MapPost("/api/special-approvals/{id}/review", ReviewAsync);
+        app.MapPost("/api/special-approvals/{id}/return", ReturnForCorrectionAsync);
+        app.MapPost("/api/special-approvals/{id}/file", MarkFiledAsync);
         return app;
     }
 
@@ -228,6 +230,84 @@ public static class SpecialApprovalEndpoints
         return result.IsFailure ? MapResult(context, result) : Results.Json(result.Value);
     }
 
+    /// <summary>
+    /// 退回补正：仅已上报（Submitted）可退回，申请人修改后可重新提交。
+    /// body: { reason? }
+    /// </summary>
+    private static async Task<IResult> ReturnForCorrectionAsync(
+        string id,
+        SpecialApprovalReturnRequest? request,
+        HttpContext context,
+        ISpecialApprovalService approvals,
+        DataScopeFilterBuilder dataScope,
+        IDatabaseService database,
+        INewPermissionService permissions,
+        CancellationToken ct)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.SPECIAL_APPROVAL_REVIEW, ct);
+        if (denied is not null)
+            return denied;
+
+        if (context.GetCurrentUser() is not { } user)
+            return Unauthorized(context);
+
+        if (ParseId(id) is not { } formId)
+            return InvalidRequest(context, "申报表 ID 无效");
+
+        var existing = await approvals.GetByIdAsync(formId, ct);
+        if (existing.IsFailure)
+            return MapResult(context, existing);
+
+        var scopeResult = await EnsureApplicationInScopeAsync(
+            existing.Value.ApplicationId, user.Id, dataScope, database, ct);
+        if (scopeResult.IsFailure)
+            return MapResult(context, scopeResult);
+
+        var result = await approvals.ReturnForCorrectionAsync(
+            existing.Value.ApplicationId, request?.Reason, OperatorName(user), ct);
+        return result.IsFailure ? MapResult(context, result) : Results.Json(result.Value);
+    }
+
+    /// <summary>
+    /// 登记备案：仅已返回结论（或历史通过）可备案，写入备案回执并标记长期公示。
+    /// body: { receiptFile? }
+    /// </summary>
+    private static async Task<IResult> MarkFiledAsync(
+        string id,
+        SpecialApprovalFileRequest? request,
+        HttpContext context,
+        ISpecialApprovalService approvals,
+        DataScopeFilterBuilder dataScope,
+        IDatabaseService database,
+        INewPermissionService permissions,
+        CancellationToken ct)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.SPECIAL_APPROVAL_CREATE, ct);
+        if (denied is not null)
+            return denied;
+
+        if (context.GetCurrentUser() is not { } user)
+            return Unauthorized(context);
+
+        if (ParseId(id) is not { } formId)
+            return InvalidRequest(context, "申报表 ID 无效");
+
+        var existing = await approvals.GetByIdAsync(formId, ct);
+        if (existing.IsFailure)
+            return MapResult(context, existing);
+
+        var scopeResult = await EnsureApplicationInScopeAsync(
+            existing.Value.ApplicationId, user.Id, dataScope, database, ct);
+        if (scopeResult.IsFailure)
+            return MapResult(context, scopeResult);
+
+        var result = await approvals.MarkFiledAsync(
+            existing.Value.ApplicationId, request?.ReceiptFile, OperatorName(user), ct);
+        return result.IsFailure ? MapResult(context, result) : Results.Json(result.Value);
+    }
+
     // ───────────────────────────── 数据范围 ─────────────────────────────
 
     /// <summary>
@@ -319,3 +399,9 @@ public static class SpecialApprovalEndpoints
         => ApiErrors.Write(context, StatusCodes.Status401Unauthorized,
             ApiErrorCodes.AuthRequired, "请先登录");
 }
+
+/// <summary>退回补正请求。body: { reason? }</summary>
+public sealed record SpecialApprovalReturnRequest(string? Reason);
+
+/// <summary>登记备案请求。body: { receiptFile? }</summary>
+public sealed record SpecialApprovalFileRequest(string? ReceiptFile);

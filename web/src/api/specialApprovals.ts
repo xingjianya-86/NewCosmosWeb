@@ -1,6 +1,15 @@
 import { apiHttp } from './http'
 
-export type SpecialApprovalStatus = 'Draft' | 'Submitted' | 'Approved' | 'Rejected'
+export type SpecialApprovalStatus =
+  | 'Draft'
+  | 'Submitted'
+  | 'Returned'
+  | 'NotPassed'
+  | 'Filed'
+  | 'ReturnedForCorrection'
+  | 'Approved'
+  | 'Rejected'
+  | 'NotApplicable'
 
 /** 一事一议申报表 + 最近一次会议审议结果（后端 SpecialApprovalRecord）。 */
 export interface SpecialApprovalRecord {
@@ -17,6 +26,12 @@ export interface SpecialApprovalRecord {
   formDate?: string | null
   auditResult: string
   auditDate?: string | null
+  caseType: string
+  negativeItems: string
+  filingReceipt: string
+  submittedAt?: string | null
+  filedAt?: string | null
+  isLongTermPublicized: boolean
   status: SpecialApprovalStatus
   statusText: string
   createdBy: string
@@ -36,6 +51,7 @@ export interface SpecialApprovalRecord {
 
   isSubmitted: boolean
   isReviewed: boolean
+  isFiled?: boolean
   approved?: boolean | null
 }
 
@@ -48,6 +64,9 @@ export interface SpecialApprovalSavePayload {
   formDate: string | null
   auditResult: string
   auditDate: string | null
+  caseType: string
+  negativeItems: string[]
+  filingReceipt: string
 }
 
 export interface SpecialApprovalCreatePayload extends SpecialApprovalSavePayload {
@@ -113,12 +132,32 @@ export function submitSpecialApproval(id: number | string): Promise<SpecialAppro
     .then((response) => response.data)
 }
 
-/** 会议审议（通过/驳回）。 */
+/** 会议审议（通过/不通过）。 */
 export function reviewSpecialApproval(
   id: number | string,
   payload: SpecialApprovalReviewPayload,
 ): Promise<SpecialApprovalRecord> {
   return apiHttp
     .post<SpecialApprovalRecord>(`${specialApprovalUrl(id)}/review`, payload)
+    .then((response) => response.data)
+}
+
+/** 退回补正（仅已上报状态）。 */
+export function returnSpecialApproval(
+  id: number | string,
+  reason: string,
+): Promise<SpecialApprovalRecord> {
+  return apiHttp
+    .post<SpecialApprovalRecord>(`${specialApprovalUrl(id)}/return`, { reason })
+    .then((response) => response.data)
+}
+
+/** 登记备案（写入备案回执，标记长期公示）。 */
+export function fileSpecialApproval(
+  id: number | string,
+  receiptFile: string,
+): Promise<SpecialApprovalRecord> {
+  return apiHttp
+    .post<SpecialApprovalRecord>(`${specialApprovalUrl(id)}/file`, { receiptFile })
     .then((response) => response.data)
 }

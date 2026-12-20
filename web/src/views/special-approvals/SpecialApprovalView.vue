@@ -7,8 +7,10 @@ import { getApplication } from '@/api/applications'
 import { ApiError, getErrorMessage } from '@/api/http'
 import {
   createSpecialApproval,
+  fileSpecialApproval,
   getSpecialApproval,
   getSpecialApprovalByApplication,
+  returnSpecialApproval,
   reviewSpecialApproval,
   submitSpecialApproval,
   updateSpecialApproval,
@@ -32,6 +34,28 @@ const CLASSIFICATION_OPTIONS = [
   { value: 'RuralRigidExpenditure', label: '刚性支出困难家庭' },
   { value: 'RuralDestituteScattered', label: '特困人员（分散供养）' },
   { value: 'RuralDestituteCentralized', label: '特困人员（集中供养）' },
+] as const
+
+/** 适用情形 8 类（与 Core SpecialApprovalConstants.CaseTypes 同源）。 */
+const CASE_TYPES = [
+  { value: 'PolicyUnclear', label: '现行救助政策无明确规定，实际操作中难以判定或不给予救助将造成基本生活困难的疑难事项' },
+  { value: 'DataExceedsNoEvidence', label: '家庭经济状况调查数据超出现有政策标准，但佐证材料缺失，实际生活水平明显低于当地正常水平' },
+  { value: 'MemberRelationUnclear', label: '家庭成员关系与赡养、抚养、扶养义务人难以界定' },
+  { value: 'SevereDiseaseDisability', label: '重病、重残等特殊困难需提高救助标准' },
+  { value: 'TempReliefLimitOrAbnormal', label: '临时救助达到限额或申请材料存在异常' },
+  { value: 'MultiDepartment', label: '需多部门综合施救' },
+  { value: 'RegionalCommonIssue', label: '区域内出现多起同类共性疑难救助问题' },
+  { value: 'CityDesignated', label: '市级民政部门确定的其他情形' },
+] as const
+
+/** 负面清单 6 项（命中任一项不能提交）。 */
+const NEGATIVE_ITEMS = [
+  { value: 'IncomeClearlyHigh', label: '收入明显高于当地平均水平且无重大致困情形' },
+  { value: 'ConcealOrBlacklist', label: '故意隐瞒事实、提供虚假材料、转移家庭财产，或被列入社会救助领域信用黑名单' },
+  { value: 'AbandonRights', label: '故意放弃赡养费、抚养费、扶养费或继承权' },
+  { value: 'IllegalHardship', label: '因违法违纪行为导致基本生活困难' },
+  { value: 'RepeatSameCause', label: '同一家庭、同一致困事由年度内多次重复申请且无新增重大困难' },
+  { value: 'OtherLaw', label: '法律法规规定的其他不适用情形' },
 ] as const
 
 /** 分类代码 → 中文（与 Core ClassificationConstants.CodeToDescription 同源）。 */
@@ -103,6 +127,9 @@ const form = reactive({
   formDate: todayString() as string | null,
   auditResult: '同意纳入',
   auditDate: null as string | null,
+  caseType: '',
+  negativeItems: [] as string[],
+  filingReceipt: '',
 })
 
 const meeting = reactive({
@@ -138,16 +165,52 @@ const statusText = computed(() => {
   if (!record.value) return '未保存'
   return record.value.statusText || status.value
 })
-const isReviewed = computed(() => record.value?.isReviewed ?? false)
-const canEdit = computed(() => Boolean(application.value) && !isReviewed.value)
-const canSubmit = computed(() => canEdit.value && status.value === 'Draft')
-const showReviewSection = computed(
-  () => Boolean(record.value) && (record.value?.isSubmitted || isReviewed.value),
+const EDITABLE_STATUSES = new Set(['Draft', 'Submitted', 'ReturnedForCorrection'])
+const isFiled = computed(() => status.value === 'Filed')
+const canEdit = computed(
+  () => Boolean(application.value) && !isFiled.value && EDITABLE_STATUSES.has(status.value),
 )
+const canSubmit = computed(
+  () => canEdit.value && (status.value === 'Draft' || status.value === 'ReturnedForCorrection'),
+)
+const canReview = computed(() => status.value === 'Submitted')
+const canFile = computed(() => status.value === 'Returned' || status.value === 'Approved')
+const showReviewSection = computed(() => Boolean(record.value) && status.value !== 'Draft')
+const showReviewResult = computed(() =>
+  ['Returned', 'NotPassed', 'Filed', 'Approved', 'Rejected', 'ReturnedForCorrection'].includes(
+    status.value,
+  ),
+)
+const reviewResultType = computed(() => {
+  if (['Returned', 'Filed', 'Approved'].includes(status.value)) return 'success'
+  if (status.value === 'ReturnedForCorrection') return 'warning'
+  return 'error'
+})
+const reviewResultTitle = computed(() => {
+  switch (status.value) {
+    case 'Returned':
+      return '会议审议通过（已返回结论，待备案）'
+    case 'Filed':
+      return '已登记备案'
+    case 'Approved':
+      return '历史数据：审议通过（可补备案）'
+    case 'Rejected':
+      return '历史数据：审议驳回'
+    case 'NotPassed':
+      return '会议审议不通过（终止提交）'
+    case 'ReturnedForCorrection':
+      return '已退回补正'
+    default:
+      return ''
+  }
+})
 
 const statusTagType = computed(() => {
-  if (isReviewed.value) return record.value?.approved ? 'success' : 'danger'
-  if (status.value === 'Submitted') return 'warning'
+  if (status.value === 'Approved' || status.value === 'Returned' || status.value === 'Filed') {
+    return 'success'
+  }
+  if (status.value === 'Rejected' || status.value === 'NotPassed') return 'danger'
+  if (status.value === 'Submitted' || status.value === 'ReturnedForCorrection') return 'warning'
   return 'info'
 })
 
@@ -176,7 +239,8 @@ const familyAddress = computed(() => {
 })
 
 const reviewResultDescription = computed(() => {
-  if (!record.value?.isReviewed) return ''
+  if (!record.value) return ''
+  if (status.value === 'ReturnedForCorrection') return '已退回补正，请修改申报内容后重新提交。'
   const parts = [
     record.value.approverName ? `审批人 ${record.value.approverName}` : '',
     record.value.approverTitle ? `职务 ${record.value.approverTitle}` : '',
@@ -185,7 +249,13 @@ const reviewResultDescription = computed(() => {
       ? `指定分类 ${classificationName(record.value.overrideClassification)}`
       : '',
   ].filter(Boolean)
-  return parts.join(' · ') || '会议审议已完成。'
+  const base = parts.join(' · ') || '会议审议已完成。'
+  if (status.value === 'Filed') {
+    const filed = record.value.filedAt ? `备案日期 ${String(record.value.filedAt).slice(0, 10)}` : '已登记备案'
+    const receipt = record.value.filingReceipt ? `，回执 ${record.value.filingReceipt}` : ''
+    return `${base}；${filed}${receipt}`
+  }
+  return base
 })
 
 function text(value: string | null | undefined): string {
@@ -202,6 +272,9 @@ function applyDefaults(app: ApplicationDetail): void {
   form.formDate = todayString()
   form.auditResult = '同意纳入'
   form.auditDate = null
+  form.caseType = ''
+  form.negativeItems = []
+  form.filingReceipt = ''
 
   meeting.meetingDate = todayString()
   meeting.attendees = ''
@@ -220,6 +293,12 @@ function applyRecord(next: SpecialApprovalRecord): void {
   form.formDate = toDateInput(next.formDate) || todayString()
   form.auditResult = next.auditResult || '同意纳入'
   form.auditDate = toDateInput(next.auditDate) || null
+  form.caseType = next.caseType ?? ''
+  form.negativeItems = (next.negativeItems ?? '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0)
+  form.filingReceipt = next.filingReceipt ?? ''
 
   meeting.meetingDate = toDateInput(next.meetingDate) || todayString()
   meeting.attendees = next.meetingMembers ?? ''
@@ -293,6 +372,9 @@ function buildPayload(): SpecialApprovalSavePayload {
     formDate: form.formDate || null,
     auditResult: form.auditResult.trim(),
     auditDate: form.auditDate || null,
+    caseType: form.caseType,
+    negativeItems: form.negativeItems,
+    filingReceipt: form.filingReceipt.trim(),
   }
 }
 
@@ -324,6 +406,21 @@ function ensureSpecialMatters(): boolean {
   return false
 }
 
+function ensureCaseSelection(): boolean {
+  if (!form.caseType) {
+    ElMessage.warning('请选择适用的「一事一议」情形')
+    return false
+  }
+  if (form.negativeItems.length > 0) {
+    const hits = NEGATIVE_ITEMS.filter((item) => form.negativeItems.includes(item.value))
+    ElMessage.warning(
+      `命中不适用情形（负面清单），不能提交一事一议：${hits.map((item) => item.label).join('；')}`,
+    )
+    return false
+  }
+  return true
+}
+
 async function saveDraft(): Promise<void> {
   if (!ensureSpecialMatters()) return
   saving.value = true
@@ -339,6 +436,7 @@ async function saveDraft(): Promise<void> {
 
 async function submitApplication(): Promise<void> {
   if (!ensureSpecialMatters()) return
+  if (!ensureCaseSelection()) return
 
   try {
     await ElMessageBox.confirm(
@@ -372,12 +470,12 @@ async function review(approved: boolean): Promise<void> {
     return
   }
 
-  const action = approved ? '通过' : '驳回'
+  const action = approved ? '通过' : '不通过'
   try {
     await ElMessageBox.confirm(
       approved
-        ? '通过后该申请按指定分类施保，确定审议通过？'
-        : '驳回后该申请将不予救助，确定审议驳回？',
+        ? '登记通过结论后，申报表进入“已返回结论（可备案）”，该申请按指定分类施保，确定继续？'
+        : '登记不通过结论后，申报表进入“不通过（终止提交）”，申请本身状态不变，确定继续？',
       `确认审议${action}`,
       { confirmButtonText: '确定', cancelButtonText: '取消', type: approved ? 'warning' : 'error' },
     )
@@ -403,12 +501,92 @@ async function review(approved: boolean): Promise<void> {
       application.value.classificationResult = next.overrideClassification
     }
     await router.replace({ name: 'special-approval-detail', params: { id: next.id } })
-    ElMessage.success(`一事一议审议${action}`)
+    ElMessage.success(`一事一议审议结论已登记：${action}`)
   } catch (error) {
     ElMessage.error(getErrorMessage(error, `审议${action}失败`))
   } finally {
     reviewing.value = false
   }
+}
+
+async function returnForCorrection(): Promise<void> {
+  if (!record.value) return
+  let reason = ''
+  try {
+    const result = await ElMessageBox.prompt(
+      '请填写退回补正原因（可选）；退回后申报表回到“退回补正”，修改后可重新提交。',
+      '退回补正',
+      {
+        confirmButtonText: '退回补正',
+        cancelButtonText: '取消',
+        inputPlaceholder: '例如：材料不完整，请补充说明',
+      },
+    )
+    reason = (result.value ?? '').trim()
+  } catch {
+    return
+  }
+
+  reviewing.value = true
+  try {
+    const saved = await persist(false)
+    const next = await returnSpecialApproval(saved.id, reason)
+    record.value = next
+    applyRecord(next)
+    ElMessage.success('申报表已退回补正，修改后可重新提交')
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '退回补正失败'))
+  } finally {
+    reviewing.value = false
+  }
+}
+
+async function markFiled(): Promise<void> {
+  if (!record.value) return
+  let receipt = form.filingReceipt.trim()
+  try {
+    const result = await ElMessageBox.prompt(
+      '确认后申报表状态变为“已备案”，写入备案回执并标记长期公示。可修改备案回执（文件路径或编号，可留空）。',
+      '登记备案',
+      {
+        confirmButtonText: '确认备案',
+        cancelButtonText: '取消',
+        inputValue: receipt,
+        inputPlaceholder: '备案回执文件路径或编号（可留空）',
+      },
+    )
+    receipt = (result.value ?? '').trim()
+  } catch {
+    return
+  }
+
+  reviewing.value = true
+  try {
+    const next = await fileSpecialApproval(record.value.id, receipt)
+    record.value = next
+    applyRecord(next)
+    ElMessage.success('一事一议已登记备案')
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '登记备案失败'))
+  } finally {
+    reviewing.value = false
+  }
+}
+
+function openSpecialApprovalOutput(): void {
+  const applicationId = currentApplicationId.value
+  if (!applicationId) {
+    ElMessage.warning('缺少申请编号，无法输出文书')
+    return
+  }
+  void router.push({
+    path: '/archives/output',
+    query: {
+      businessType: 'FamilyApplication',
+      businessId: String(applicationId),
+      docTypes: '一事一议申报表,一事一议申请表,一事一议备案表',
+    },
+  })
 }
 
 function goBack(): void {
@@ -534,6 +712,48 @@ onMounted(() => {
             />
           </el-form-item>
 
+          <el-form-item label="适用情形（8 选 1）" required>
+            <el-select
+              v-model="form.caseType"
+              placeholder="请选择适用的一事一议情形"
+              :disabled="!canEdit"
+              style="width: 100%"
+            >
+              <el-option
+                v-for="item in CASE_TYPES"
+                :key="item.value"
+                :label="item.label"
+                :value="item.value"
+              />
+            </el-select>
+          </el-form-item>
+
+          <el-form-item label="不适用情形（负面清单，命中任一项不能提交）">
+            <el-checkbox-group
+              v-model="form.negativeItems"
+              class="negative-grid"
+              :disabled="!canEdit"
+            >
+              <el-checkbox
+                v-for="item in NEGATIVE_ITEMS"
+                :key="item.value"
+                :value="item.value"
+              >
+                {{ item.label }}
+              </el-checkbox>
+            </el-checkbox-group>
+          </el-form-item>
+
+          <el-form-item label="备案回执（文件路径或编号，可选）">
+            <el-input
+              v-model="form.filingReceipt"
+              maxlength="500"
+              clearable
+              placeholder="登记备案时可填写备案回执文件路径或编号"
+              :disabled="!canEdit"
+            />
+          </el-form-item>
+
           <el-form-item label="预案（可选）">
             <el-input
               v-model="form.templateKey"
@@ -603,10 +823,10 @@ onMounted(() => {
         </template>
 
         <el-alert
-          v-if="isReviewed"
+          v-if="showReviewResult"
           class="review-result"
-          :type="record?.approved ? 'success' : 'error'"
-          :title="record?.approved ? '会议审议通过' : '会议审议驳回'"
+          :type="reviewResultType"
+          :title="reviewResultTitle"
           :description="reviewResultDescription"
           :closable="false"
           show-icon
@@ -620,7 +840,7 @@ onMounted(() => {
                 type="date"
                 value-format="YYYY-MM-DD"
                 placeholder="选择会议日期"
-                :disabled="isReviewed"
+                :disabled="!canReview"
                 style="width: 100%"
               />
             </el-form-item>
@@ -629,7 +849,7 @@ onMounted(() => {
                 v-model="meeting.classification"
                 clearable
                 placeholder="请选择指定救助分类"
-                :disabled="isReviewed"
+                :disabled="!canReview"
                 style="width: 100%"
               >
                 <el-option
@@ -648,7 +868,7 @@ onMounted(() => {
               type="textarea"
               :rows="4"
               placeholder="每行一人"
-              :disabled="isReviewed"
+              :disabled="!canReview"
             />
           </el-form-item>
 
@@ -659,7 +879,7 @@ onMounted(() => {
                 maxlength="100"
                 clearable
                 placeholder="请输入审批人姓名"
-                :disabled="isReviewed"
+                :disabled="!canReview"
               />
             </el-form-item>
             <el-form-item label="审批人职务">
@@ -668,7 +888,7 @@ onMounted(() => {
                 maxlength="100"
                 clearable
                 placeholder="请输入审批人职务"
-                :disabled="isReviewed"
+                :disabled="!canReview"
               />
             </el-form-item>
             <el-form-item label="审批人单位">
@@ -677,25 +897,45 @@ onMounted(() => {
                 maxlength="200"
                 clearable
                 placeholder="请输入审批人单位"
-                :disabled="isReviewed"
+                :disabled="!canReview"
               />
             </el-form-item>
           </div>
         </el-form>
 
-        <div v-if="!isReviewed" class="review-actions">
+        <div v-if="canReview" class="review-actions">
+          <el-button type="warning" plain :loading="reviewing" @click="returnForCorrection">
+            退回补正
+          </el-button>
           <el-button type="success" :loading="reviewing" @click="review(true)">
-            审议通过
+            登记通过结论
           </el-button>
           <el-button type="danger" plain :loading="reviewing" @click="review(false)">
-            审议驳回
+            登记不通过
+          </el-button>
+        </div>
+
+        <div v-if="canFile" class="review-actions">
+          <el-button type="success" :loading="reviewing" @click="markFiled">
+            登记备案
           </el-button>
         </div>
       </NcCard>
 
-      <div v-if="canEdit || canSubmit" class="form-actions">
+      <div v-if="canEdit || canSubmit || record" class="form-actions">
         <div class="form-actions__inner">
           <el-button :icon="ArrowLeft" @click="goBack">返回</el-button>
+          <el-button v-if="record" plain @click="openSpecialApprovalOutput">
+            输出申报/备案文书
+          </el-button>
+          <el-button
+            v-if="canFile"
+            type="success"
+            :loading="reviewing"
+            @click="markFiled"
+          >
+            登记备案
+          </el-button>
           <el-button
             v-if="canEdit"
             type="primary"
@@ -819,6 +1059,12 @@ onMounted(() => {
 
 .field-grid--three {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.negative-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px 12px;
 }
 
 .review-result {

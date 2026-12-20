@@ -6,9 +6,8 @@ namespace NewCosmos.Services.Domain.SpecialApproval;
 /// <summary>
 /// 一事一议 / 特殊审批服务。
 /// <para>
-/// 数据落点沿用旧版两张既有表，不新增列：
-/// 申报内容写 <c>nc_biz_special_approval_forms</c>；会议审议结果写
-/// <c>nc_biz_special_approvals</c>，并把申请主表的
+/// 数据落点沿用两张既有表：申报内容写 <c>nc_biz_special_approval_forms</c>；
+/// 会议审议结果写 <c>nc_biz_special_approvals</c>，并把申请主表的
 /// <c>is_special_approval / special_approval_id</c> 回写。
 /// </para>
 /// <para>
@@ -30,26 +29,41 @@ public interface ISpecialApprovalService
     /// <summary>按申请 id 读取最近一份申报表（含会议审议结果）。</summary>
     Task<Result<SpecialApprovalRecord>> GetByApplicationIdAsync(long applicationId, CancellationToken ct = default);
 
-    /// <summary>更新草稿/已提交未审议的申报内容。</summary>
+    /// <summary>更新草稿/已提交未审议/退回补正状态的申报内容。</summary>
     Task<Result<SpecialApprovalRecord>> UpdateAsync(
         long id,
         SpecialApprovalSaveRequest request,
         string operatorName,
         CancellationToken ct = default);
 
-    /// <summary>提交申报（Draft → Submitted）。</summary>
+    /// <summary>提交申报（Draft/ReturnedForCorrection → Submitted），提交前校验案件类型与负面清单。</summary>
     Task<Result<SpecialApprovalRecord>> SubmitAsync(
         long id,
         string operatorName,
         CancellationToken ct = default);
 
     /// <summary>
-    /// 会议审议（通过/驳回）：写 <c>nc_biz_special_approvals</c>，更新申报表状态；
-    /// 通过时回写申请分类与一事一议标记，驳回时按申请状态机转 Refused。
+    /// 会议审议（通过/不通过）：仅 Submitted 可登记结论。
+    /// 通过 → 申报表 Returned（可备案）并回写申请分类与一事一议标记；
+    /// 不通过 → 申报表 NotPassed，仅登记结论，不迁移申请状态。
     /// </summary>
     Task<Result<SpecialApprovalRecord>> ReviewAsync(
         long id,
         SpecialApprovalReviewRequest request,
+        string operatorName,
+        CancellationToken ct = default);
+
+    /// <summary>退回补正（Submitted → ReturnedForCorrection），修改后可重新提交。</summary>
+    Task<Result<SpecialApprovalRecord>> ReturnForCorrectionAsync(
+        long applicationId,
+        string? reason,
+        string operatorName,
+        CancellationToken ct = default);
+
+    /// <summary>登记备案（Returned/历史 Approved → Filed），写入备案回执并标记长期公示。</summary>
+    Task<Result<SpecialApprovalRecord>> MarkFiledAsync(
+        long applicationId,
+        string? receiptFile,
         string operatorName,
         CancellationToken ct = default);
 
@@ -77,6 +91,12 @@ public sealed class SpecialApprovalRecord
     public string AuditResult { get; set; } = string.Empty;
     public DateTime? AuditDate { get; set; }
     public string Status { get; set; } = string.Empty;
+    public string CaseType { get; set; } = string.Empty;
+    public string NegativeItems { get; set; } = string.Empty;
+    public string FilingReceipt { get; set; } = string.Empty;
+    public DateTime? SubmittedAt { get; set; }
+    public DateTime? FiledAt { get; set; }
+    public bool IsLongTermPublicized { get; set; }
     public string CreatedBy { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
@@ -96,11 +116,20 @@ public sealed class SpecialApprovalRecord
     public string StatusText => SpecialApprovalConstants.GetStatusDescription(Status);
     public bool IsSubmitted => Status == SpecialApprovalConstants.StatusSubmitted;
     public bool IsReviewed =>
-        Status is SpecialApprovalConstants.StatusApproved
+        Status is SpecialApprovalConstants.StatusReturned
+            or SpecialApprovalConstants.StatusNotPassed
+            or SpecialApprovalConstants.StatusApproved
             or SpecialApprovalConstants.StatusRejected;
-    public bool? Approved => IsReviewed
-        ? Status == SpecialApprovalConstants.StatusApproved
-        : null;
+    public bool IsFiled => Status == SpecialApprovalConstants.StatusFiled;
+    public bool? Approved => Status switch
+    {
+        SpecialApprovalConstants.StatusReturned
+            or SpecialApprovalConstants.StatusApproved
+            or SpecialApprovalConstants.StatusFiled => true,
+        SpecialApprovalConstants.StatusNotPassed
+            or SpecialApprovalConstants.StatusRejected => false,
+        _ => null
+    };
 }
 
 /// <summary>申报表保存请求（新建/更新共用）。</summary>
@@ -117,6 +146,9 @@ public sealed class SpecialApprovalSaveRequest
     public DateTime? FormDate { get; set; }
     public string AuditResult { get; set; } = string.Empty;
     public DateTime? AuditDate { get; set; }
+    public string CaseType { get; set; } = string.Empty;
+    public List<string>? NegativeItems { get; set; }
+    public string FilingReceipt { get; set; } = string.Empty;
 }
 
 /// <summary>会议审议请求（与前端 review 请求体一一对应）。</summary>
