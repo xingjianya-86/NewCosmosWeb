@@ -44,6 +44,7 @@ public static class ElderlyEndpoints
         app.MapPost("/api/elderly/recover-amount/preview", PreviewRecoverAmountAsync);
         app.MapGet("/api/elderly/imported", GetImportedByCardAsync);
         app.MapGet("/api/elderly/imported/search", SearchImportedAsync);
+        app.MapPost("/api/elderly/imported/{historyId:long}/archive", EnsureArchiveFromHistoryAsync);
 
         // 写接口
         app.MapPost("/api/elderly/applications", CreateApplicationAsync);
@@ -799,6 +800,44 @@ public static class ElderlyEndpoints
         return result.IsFailure
             ? MapElderlyResult(context, result)
             : Results.NoContent();
+    }
+
+    /// <summary>
+    /// 导入名册「建档并停发」第一步：仅从导入名册建高龄档案（幂等，已建档返回现有档案 id），不停发。
+    /// 前端拿到 id 后进入档案补全模式（ElderlyApplicationFormView mode=stop-completion），
+    /// 补全保存后再进停发表单，对齐桌面端「先建档补全、保存后进入停发」流程。
+    /// </summary>
+    private static async Task<IResult> EnsureArchiveFromHistoryAsync(
+        long historyId,
+        HttpContext context,
+        INewPermissionService permissions,
+        CancellationToken ct)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.ELDERLY_EDIT, ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        if (context.GetCurrentUser() is not { } user)
+        {
+            return Unauthorized(context);
+        }
+
+        var service = context.RequestServices.GetRequiredService<IElderlyApplicationService>();
+        var migrateResult = await service.MigrateFromHistoryAsync(historyId, OperatorName(user), ct);
+        if (migrateResult.IsFailure)
+        {
+            return MapElderlyResult(context, migrateResult);
+        }
+
+        var applicationId = migrateResult.Value;
+        var appResult = await service.GetByIdAsync(applicationId, ct);
+        var status = appResult.IsSuccess && appResult.Value is not null
+            ? appResult.Value.Status
+            : string.Empty;
+        return Results.Json(new { id = applicationId, status });
     }
 
     /// <summary>导入名册“建档并停发”：先迁移建档，再按同一停发参数停发。</summary>

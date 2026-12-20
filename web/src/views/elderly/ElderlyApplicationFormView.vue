@@ -130,6 +130,8 @@ const form = reactive<FormState>(createEmptyForm())
  * 入口：年度认证名单「信息变更」→ 本页带 mode=info-change&taskId=…。
  * 只放行白名单字段可编辑，保存时不写申请主表，改为比对差异提交 Pending 变更单。 */
 const isInfoChange = computed(() => route.query.mode === 'info-change')
+/** 档案补全模式（导入名册「建档并停发」入口）：补全保存后进入停发登记。 */
+const isStopCompletion = computed(() => route.query.mode === 'stop-completion')
 const infoChangeTaskId = computed(() => {
   const raw = route.query.taskId
   const value = Array.isArray(raw) ? raw[0] : raw
@@ -306,7 +308,9 @@ const categoryText = computed(
 )
 const monthlyAmount = computed(() => evaluation.value?.monthlyAmount ?? 0)
 const isSavable = computed(() => !isView.value && form.status !== 'Stopped')
-const showSaveAndConfirm = computed(() => isSavable.value && activeSection.value === 2)
+const showSaveAndConfirm = computed(
+  () => isSavable.value && activeSection.value === 2 && !isStopCompletion.value,
+)
 
 function createEmptyForm(): FormState {
   return {
@@ -800,6 +804,17 @@ async function save(confirm: boolean): Promise<void> {
       await updateElderlyApplication(id, buildRequest())
     }
 
+    // 档案补全模式（建档并停发入口）：保存后自动进入该档案的停发办理页（对齐桌面端 NavigateToStopAfterSave）；
+    // 仅草稿档需补一次确认（迁移建档/正常档案已是 Confirmed，不重复确认）。
+    if (isStopCompletion.value) {
+      if (form.status !== 'Confirmed') {
+        await confirmElderlyApplication(id)
+      }
+      ElMessage.success('保存成功，正在进入停发登记')
+      await router.push({ name: 'elderly-stop', params: { id } })
+      return
+    }
+
     if (confirm) {
       await confirmElderlyApplication(id)
       ElMessage.success('保存并确认成功')
@@ -1058,11 +1073,15 @@ onMounted(() => {
 <template>
   <div class="nc-page elderly-form-page">
     <NcPageHeader
-      :title="isInfoChange ? '信息变更登记' : '高龄津贴申请登记'"
+      :title="
+        isInfoChange ? '信息变更登记' : isStopCompletion ? '高龄津贴档案补全' : '高龄津贴申请登记'
+      "
       :description="
         isInfoChange
           ? '在档案表单中修改白名单字段；提交后生成待审批变更单，审批通过才写入申请档案'
-          : '输入身份证自动评估享受类别与补发金额'
+          : isStopCompletion
+            ? '数据补全模式：补全建档缺失信息，保存后进入停发登记'
+            : '输入身份证自动评估享受类别与补发金额'
       "
     >
       <template #actions>
@@ -1125,13 +1144,29 @@ onMounted(() => {
     </NcCard>
 
     <template v-else>
-      <div v-if="!isCreate && applicationNo" class="mode-banner" :class="{ 'is-info-change': isInfoChange }">
-        <span>{{ isInfoChange ? '信息变更模式' : isView ? '查看模式' : '编辑模式' }}</span>
+      <div
+        v-if="!isCreate && applicationNo"
+        class="mode-banner"
+        :class="{ 'is-info-change': isInfoChange, 'is-stop-completion': isStopCompletion }"
+      >
+        <span>{{
+          isInfoChange
+            ? '信息变更模式'
+            : isStopCompletion
+              ? '数据补全模式'
+              : isView
+                ? '查看模式'
+                : '编辑模式'
+        }}</span>
         <strong>{{ applicationNo }}</strong>
         <span v-if="form.status === 'Confirmed'">已确认</span>
         <span v-else-if="form.status === 'Stopped'">已停发</span>
         <span v-else>草稿</span>
         <span v-if="isInfoChange && infoTask" class="mono">任务 #{{ infoTask.id }}</span>
+      </div>
+
+      <div v-if="isStopCompletion" class="info-change-note">
+        数据补全模式：请补全建档缺失信息，点击「保存并进入停发」后自动进入停发登记；停发完成后进入档案输出。
       </div>
 
       <div v-if="isInfoChange" class="info-change-note">
@@ -1563,21 +1598,34 @@ onMounted(() => {
           </template>
           <template v-else>
             <el-button v-if="isView" @click="backToList">返回列表</el-button>
-            <el-button
-              v-if="isSavable"
-              :loading="saving"
-              @click="save(false)"
-            >
-              保存草稿
-            </el-button>
-            <el-button
-              v-if="showSaveAndConfirm"
-              type="primary"
-              :loading="saving"
-              @click="save(true)"
-            >
-              保存并确认
-            </el-button>
+            <template v-if="isStopCompletion">
+              <el-button @click="backToList">取消</el-button>
+              <el-button
+                type="primary"
+                :loading="saving"
+                :disabled="!isSavable"
+                @click="save(false)"
+              >
+                保存并进入停发
+              </el-button>
+            </template>
+            <template v-else>
+              <el-button
+                v-if="isSavable"
+                :loading="saving"
+                @click="save(false)"
+              >
+                保存草稿
+              </el-button>
+              <el-button
+                v-if="showSaveAndConfirm"
+                type="primary"
+                :loading="saving"
+                @click="save(true)"
+              >
+                保存并确认
+              </el-button>
+            </template>
           </template>
         </div>
       </div>

@@ -501,6 +501,17 @@ public sealed class ElderlyApplicationWriteService(
             ("ApplicationId", id),
             ("ApplicationNo", entity.ApplicationNo));
 
+        // 导入名册建档后的档案补全保存：名册行 Active→Stopped（保留历史发放金额），
+        // 避免补全后导入名册仍显示待建档；失败只记日志不阻断保存（与桌面端同口径）。
+        if (string.Equals(existing.SourceType, "ElderlySubsidyHistory", StringComparison.OrdinalIgnoreCase))
+        {
+            var markResult = await elderlyService.MarkHistoryMigratedAsync(existing.IdCard, ct);
+            if (markResult.IsFailure)
+            {
+                logger.Error($"导入名册标记已并入当前库失败（不影响保存）: ApplicationId={id}, {markResult.Message}");
+            }
+        }
+
         return Result.Success();
     }
 

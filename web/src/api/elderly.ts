@@ -207,7 +207,24 @@ export function stopElderlyApplication(
     .then(() => undefined)
 }
 
-/** 导入名册建档并停发。 */
+/**
+ * 导入名册「建档并停发」第一步：仅建档（幂等，已建档返回现有档案 id），不停发；
+ * 成功后进入档案补全模式，补全保存后再进停发表单。
+ */
+export function ensureElderlyArchiveFromHistory(
+  historyId: number | string,
+): Promise<{ id: number; status: string }> {
+  return apiHttp
+    .post<{ id: number; status?: string }>(
+      `/elderly/imported/${encodeURIComponent(String(historyId))}/archive`,
+    )
+    .then((response) => ({
+      id: Number(response.data?.id) || 0,
+      status: response.data?.status ?? '',
+    }))
+}
+
+/** 导入名册建档并停发（旧一步式接口，保留兼容；Web 列表入口已改为先建档补全再停发）。 */
 export function stopElderlyFromHistory(
   historyId: number | string,
   request: ElderlyStopRequest,

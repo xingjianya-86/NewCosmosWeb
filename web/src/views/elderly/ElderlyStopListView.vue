@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import {
+  ensureElderlyArchiveFromHistory,
   getElderlyStopStats,
   listElderlyApplications,
   searchElderlyImported,
@@ -172,17 +173,42 @@ function handlePageChange(value: number): void {
   void load()
 }
 
+/** 正在建档并整备补全页面的导入名册行 id（防重复点击）。 */
+const preparingHistoryId = ref<number | null>(null)
+
+/**
+ * 导入名册「建档并停发」：先调用后端幂等建档（仅建档、不停发），
+ * 成功后进入档案补全模式（ElderlyApplicationFormView mode=stop-completion），
+ * 补全保存后由表单自动进入该档案的停发办理页（对齐桌面端流程）。
+ */
+async function prepareImportedStop(row: StopRow): Promise<void> {
+  if (preparingHistoryId.value !== null) return
+  preparingHistoryId.value = row.id
+  try {
+    const archive = await ensureElderlyArchiveFromHistory(row.id)
+    if (!archive.id || archive.id <= 0) {
+      ElMessage.error('建档失败：未返回档案编号')
+      return
+    }
+    if (archive.status === 'Stopped') {
+      ElMessage.warning('该人员的高龄档案已停发，无需重复办理')
+      return
+    }
+    await router.push({
+      name: 'elderly-application-edit',
+      params: { id: String(archive.id) },
+      query: { mode: 'stop-completion', returnTo: '/elderly/stops' },
+    })
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '建档失败，无法进入档案补全'))
+  } finally {
+    preparingHistoryId.value = null
+  }
+}
+
 function openStop(row: StopRow): void {
   if (row.kind === 'imported') {
-    void router.push({
-      path: `/elderly/stops/history/${row.id}`,
-      query: {
-        idCard: row.idCard,
-        name: row.name,
-        age: row.age === null ? undefined : String(row.age),
-        category: row.categoryText,
-      },
-    })
+    void prepareImportedStop(row)
     return
   }
 
