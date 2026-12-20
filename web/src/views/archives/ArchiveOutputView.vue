@@ -151,6 +151,8 @@ const resolvedOperationOverride = computed(
 
 /** 是否为异地协助模式（docTypes 过滤时隐藏完成归档按钮） */
 const isRemoteMode = computed(() => (context.value?.docTypes.length ?? 0) > 0)
+/** 近亲属备案为独立输出（无归档完成动作），隐藏完成归档按钮 */
+const isStandaloneOutput = computed(() => context.value?.businessType === 'NearRelative')
 
 /* ───────────────────────── 模板 ───────────────────────── */
 
@@ -1323,7 +1325,7 @@ onBeforeUnmount(() => {
           预览选中
         </el-button>
         <el-button
-          v-if="!isRemoteMode"
+          v-if="!isRemoteMode && !isStandaloneOutput"
           type="warning"
           :icon="Finished"
           :loading="completing"

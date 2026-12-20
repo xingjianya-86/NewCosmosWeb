@@ -2,12 +2,14 @@ using System.Globalization;
 using NewCosmos.Constants;
 using NewCosmos.Helpers;
 using NewCosmos.Models.Entities;
+using NewCosmos.Models.Enums;
 using NewCosmos.Models.Results;
 using NewCosmos.Server.Contracts;
 using NewCosmos.Services.Core;
 using NewCosmos.Services.Database;
 using NewCosmos.Services.Domain.ChangeManagement;
 using NewCosmos.Services.Domain.ElderlyBenefits;
+using NewCosmos.Services.Domain.NearRelative;
 using NewCosmos.Services.Domain.Recovery;
 using NewCosmos.Services.Domain.SocialAssistance;
 using NewCosmos.Services.Domain.TempRelief;
@@ -45,6 +47,7 @@ public sealed partial class ArchiveProductionDataService(
     IRecoveryService recovery,
     RecoveryPrintDataService recoveryPrintData,
     IElderlyApplicationService elderly,
+    INearRelativeService nearRelative,
     IBusinessTimelineService timeline,
     IHouseholdSurveyService householdSurveys,
     IChangeService changes,
@@ -85,9 +88,102 @@ public sealed partial class ArchiveProductionDataService(
             PrintBusinessTypes.AssetVerification => await BuildAssetProductionAsync(businessId, ct),
             PrintBusinessTypes.TempRelief => await BuildTempReliefProductionAsync(businessId, ct),
             PrintBusinessTypes.Recovery => await BuildRecoveryProductionAsync(businessId, ct),
+            PrintBusinessTypes.NearRelative => await BuildNearRelativeProductionAsync(businessId, ct),
             _ => Result.Failure<ArchiveProductionResponse>(
                 ErrorCodes.VALIDATION_FAILED, $"不支持的业务类型: {businessType}")
         };
+    }
+
+    private async Task<Result<ArchiveProductionResponse>> BuildNearRelativeProductionAsync(
+        long staffId,
+        CancellationToken ct)
+    {
+        var entryResult = await nearRelative.GetByIdAsync(staffId, ct);
+        if (entryResult.IsFailure || entryResult.Value is null)
+        {
+            return Result.Failure<ArchiveProductionResponse>(
+                entryResult.ErrorCode ?? ErrorCodes.RECORD_NOT_FOUND,
+                entryResult.Message ?? "近亲属备案不存在");
+        }
+
+        var entry = entryResult.Value;
+        var staff = entry.Staff;
+        var summary = new List<ArchiveProductionSummaryItem>
+        {
+            new("业务类型", "近亲属备案"),
+            new("备案人员", staff.StaffName ?? string.Empty),
+            new("身份证号", staff.StaffIdCard ?? string.Empty),
+            new("工作单位", staff.WorkUnit ?? string.Empty),
+            new("职务职级", staff.Position ?? string.Empty),
+            new("备案近亲属", $"{entry.Links.Count} 人")
+        };
+        var groups = new List<ArchiveProductionSidebarGroup>
+        {
+            CreateGroup("备案人员信息",
+                ("姓名", staff.StaffName ?? string.Empty),
+                ("身份证号", staff.StaffIdCard ?? string.Empty),
+                ("联系电话", staff.StaffPhone ?? string.Empty),
+                ("工作单位", staff.WorkUnit ?? string.Empty),
+                ("职务职级", staff.Position ?? string.Empty),
+                ("乡镇（街道）", staff.Town ?? string.Empty)),
+            CreateGroup("备案近亲属",
+                entry.Links.Select((link, index) => (
+                    Label: $"近亲属 {index + 1}",
+                    Value: (string?)$"{link.Name}（{link.Relation}，{link.IdCard}）")).ToArray())
+        };
+
+        return Result.Success(new ArchiveProductionResponse(
+            PrintBusinessTypes.NearRelative,
+            staffId,
+            "近亲属备案",
+            string.Empty,
+            summary,
+            groups,
+            string.Empty,
+            string.Empty,
+            staff.StaffIdCard ?? string.Empty));
+    }
+
+    private async Task<Result<BusinessOutputContext>> BuildNearRelativeOutputContextAsync(
+        long staffId,
+        CancellationToken ct)
+    {
+        var entryResult = await nearRelative.GetByIdAsync(staffId, ct);
+        if (entryResult.IsFailure || entryResult.Value is null)
+        {
+            return Result.Failure<BusinessOutputContext>(
+                entryResult.ErrorCode ?? ErrorCodes.RECORD_NOT_FOUND,
+                entryResult.Message ?? "近亲属备案不存在");
+        }
+
+        var entry = entryResult.Value;
+        var pairs = NearRelativePrintDataBuilder.FlattenPairs([entry]);
+        if (pairs.Count == 0)
+        {
+            return Result.Failure<BusinessOutputContext>(
+                ErrorCodes.VALIDATION_FAILED, "该备案没有近亲属，无法输出归档");
+        }
+
+        var auditTime = timeline
+            .GetTimelineForDate(DateTime.Today, TimelineType.BusinessProcess)
+            .AuditDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var tableRows = pairs
+            .Select(pair => NearRelativePrintDataBuilder.BuildArchivePairFields(pair, auditTime))
+            .ToList();
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [FieldKeys.NEAR_RELATIVE_HAS_DATA] = "1",
+            [FieldKeys.APPLICANT_NAME] = entry.Staff.StaffName ?? string.Empty,
+            [FieldKeys.APPLICANT_ID_CARD] = entry.Staff.StaffIdCard ?? string.Empty,
+        };
+
+        return Result.Success(new BusinessOutputContext(
+            fields,
+            tableRows,
+            entry.Staff.StaffName ?? string.Empty,
+            entry.Staff.StaffIdCard ?? string.Empty,
+            string.Empty,
+            PrintBusinessTypes.NearRelative));
     }
 
     private async Task<Result<ArchiveProductionResponse>> BuildFamilyProductionAsync(
@@ -644,7 +740,9 @@ public sealed partial class ArchiveProductionDataService(
         var groups = ArchiveTemplateCatalog.ResolveGroups(
             normalized, resolvedClassification, operationOverride: null, resolvedStatus);
 
-        var templatesResult = await queue.ListTemplatesAsync(groups.All, ct);
+        var templatesResult = normalized == PrintBusinessTypes.NearRelative
+            ? await queue.ListTemplatesByDocTypeAsync(TemplateDocTypes.NearRelative, ct)
+            : await queue.ListTemplatesAsync(groups.All, ct);
         if (templatesResult.IsFailure)
         {
             return Result.Failure<List<ApplicableTemplateRow>>(
@@ -713,7 +811,9 @@ public sealed partial class ArchiveProductionDataService(
 
         // 分类命中集合 → 再过两层适用性（变动文书事实门 + 字段事实门）。
         // 任一层查询失败即该层降级放行，宁多打不漏打。
-        var templatesResult = await queue.ListTemplatesAsync(categories, ct);
+        var templatesResult = normalized == PrintBusinessTypes.NearRelative
+            ? await queue.ListTemplatesByDocTypeAsync(TemplateDocTypes.NearRelative, ct)
+            : await queue.ListTemplatesAsync(categories, ct);
         if (templatesResult.IsFailure)
         {
             return Result.Failure<List<PrintTemplateMetaRow>>(
@@ -1354,6 +1454,8 @@ public sealed partial class ArchiveProductionDataService(
                 await BuildFamilyOutputContextAsync(businessId, classification, user.Id, ct),
             PrintBusinessTypes.ElderlyBenefits =>
                 await BuildElderlyOutputContextAsync(businessId, classification, operationOverride, ct),
+            PrintBusinessTypes.NearRelative =>
+                await BuildNearRelativeOutputContextAsync(businessId, ct),
             _ => Result.Failure<BusinessOutputContext>(
                 ErrorCodes.VALIDATION_FAILED, $"不支持的业务类型: {businessType}")
         };

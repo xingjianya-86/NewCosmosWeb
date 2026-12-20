@@ -305,19 +305,26 @@ public static class ArchiveOutputEndpoints
         => string.Equals(
             businessType?.Trim(), PrintBusinessTypes.ElderlyBenefits, StringComparison.OrdinalIgnoreCase);
 
+    private static bool IsNearRelative(string? businessType)
+        => string.Equals(
+            businessType?.Trim(), PrintBusinessTypes.NearRelative, StringComparison.OrdinalIgnoreCase);
+
     private static string ResolveReadPermission(string? businessType)
         => IsTempRelief(businessType) ? PermissionCodes.TEMP_VIEW
             : IsElderlyBenefits(businessType) ? PermissionCodes.ELDERLY_VIEW
+            : IsNearRelative(businessType) ? PermissionCodes.NEAR_RELATIVE_MANAGE
             : PermissionCodes.ARCHIVE_VIEW;
 
     private static string ResolvePrintPermission(string? businessType)
         => IsTempRelief(businessType) ? PermissionCodes.TEMP_VIEW
             : IsElderlyBenefits(businessType) ? PermissionCodes.ELDERLY_EDIT
+            : IsNearRelative(businessType) ? PermissionCodes.NEAR_RELATIVE_MANAGE
             : PermissionCodes.ARCHIVE_MANAGE;
 
     private static string ResolveCompletePermission(string? businessType)
         => IsTempRelief(businessType) ? PermissionCodes.TEMP_EDIT
             : IsElderlyBenefits(businessType) ? PermissionCodes.ELDERLY_EDIT
+            : IsNearRelative(businessType) ? PermissionCodes.NEAR_RELATIVE_MANAGE
             : PermissionCodes.ARCHIVE_MANAGE;
 
     private static IResult MapResult(HttpContext context, Result result)

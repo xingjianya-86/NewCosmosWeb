@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   ArrowLeft,
   Delete,
+  Document,
   Edit,
   Plus,
   Refresh,
@@ -199,6 +200,21 @@ function createEntry(): void {
   void router.push(`${LIST_PATH}/new`)
 }
 
+function outputArchive(row: NearRelativeListItem): void {
+  if (!row.linkCount) {
+    ElMessage.warning('该备案没有近亲属，无法输出归档')
+    return
+  }
+  void router.push({
+    path: '/archives/output',
+    query: {
+      businessType: 'NearRelative',
+      businessId: String(row.id),
+      returnTo: LIST_PATH,
+    },
+  })
+}
+
 function editEntry(row: { id: number }): void {
   void router.push(`${LIST_PATH}/${row.id}/edit`)
 }
@@ -358,6 +374,14 @@ onMounted(() => {
                   <el-button
                     link
                     type="primary"
+                    :icon="Document"
+                    @click="outputArchive(row as NearRelativeListItem)"
+                  >
+                    归档输出
+                  </el-button>
+                  <el-button
+                    link
+                    type="primary"
                     :icon="Edit"
                     @click="editEntry(row as NearRelativeListItem)"
                   >
@@ -407,6 +431,9 @@ onMounted(() => {
 
               <div class="card-actions">
                 <el-button :icon="View" size="small" @click="openDetail(row)">查看详情</el-button>
+                <el-button :icon="Document" size="small" type="primary" plain @click="outputArchive(row)">
+                  归档输出
+                </el-button>
                 <el-button :icon="Edit" size="small" type="primary" plain @click="editEntry(row)">
                   编辑
                 </el-button>
