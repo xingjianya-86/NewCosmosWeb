@@ -403,6 +403,30 @@ function resolvePreviewKind(contentType: string, ...names: string[]): 'pdf' | 'i
   return 'none'
 }
 
+/** 在浏览器新标签打开/打印指定版本的核查报告（下载原始字节→Blob URL）。 */
+async function openReportFile(reportId: number | null | undefined): Promise<void> {
+  if (!reportId) {
+    ElMessage.warning('请先选择报告版本')
+    return
+  }
+  try {
+    const content = await fetchCheckReportContent(reportId)
+    const url = URL.createObjectURL(content.blob)
+    const opened = window.open(url, '_blank', 'noopener,noreferrer')
+    if (!opened) {
+      const link = document.createElement('a')
+      link.href = url
+      link.download = content.fileName || `核查报告_${reportId}`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+    }
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '打开/打印报告失败'))
+  }
+}
+
 async function loadPreview(reportId: number | null): Promise<void> {
   const ticket = ++previewTicket
   releasePreviewUrl()
@@ -750,9 +774,14 @@ onMounted(() => {
                 保存报告
               </el-button>
             </span>
-            <span class="pending-wrap" title="PDF 报告打印待接入">
-              <el-button size="small" :icon="Printer" title="PDF 报告打印待接入" disabled>
-                打印报告
+            <span class="pending-wrap" :title="activeReport ? '在浏览器打开/打印当前报告' : '请先选择报告版本'">
+              <el-button
+                size="small"
+                :icon="Printer"
+                :disabled="!activeReport"
+                @click="openReportFile(activeReport?.id)"
+              >
+                打开/打印报告
               </el-button>
             </span>
           </template>
@@ -986,8 +1015,13 @@ onMounted(() => {
               </span>
               <span class="preview-actions">
                 <span v-if="activeReport?.isCurrent" class="preview-current">当前版本</span>
-                <span class="pending-wrap" title="PDF 报告打印待接入">
-                  <el-button size="small" :icon="Printer" title="PDF 报告打印待接入" disabled>
+                <span class="pending-wrap" :title="activeReport ? '在浏览器打开/打印当前报告' : '请先选择报告版本'">
+                  <el-button
+                    size="small"
+                    :icon="Printer"
+                    :disabled="!activeReport"
+                    @click="openReportFile(activeReport?.id)"
+                  >
                     打印报告
                   </el-button>
                 </span>
@@ -1083,9 +1117,14 @@ onMounted(() => {
 
           <div class="versions-foot">
             <span class="card-note">预览默认显示当前版本；切换版本会重新读取文件。</span>
-            <span class="pending-wrap" title="PDF 报告打印待接入">
-              <el-button size="small" :icon="Printer" title="PDF 报告打印待接入" disabled>
-                打印此版本
+            <span class="pending-wrap" :title="activeReport ? '在浏览器打开/打印当前版本' : '请先选择报告版本'">
+              <el-button
+                size="small"
+                :icon="Printer"
+                :disabled="!activeReport"
+                @click="openReportFile(activeReport?.id)"
+              >
+                打开/打印此版本
               </el-button>
             </span>
           </div>
