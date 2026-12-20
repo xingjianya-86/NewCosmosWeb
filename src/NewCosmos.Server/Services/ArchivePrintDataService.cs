@@ -1221,6 +1221,28 @@ public sealed class ArchivePrintQueueService(IDatabaseService database, ILoggerS
         return Result.Success(result.Value ?? []);
     }
 
+    /// <summary>
+    /// 按文档类型精确列出模板元数据（不读 file_data）。
+    /// 用于变动事实命中后补挂《档案_变更告知书》等不依赖分类命中的模板（与桌面端 GetByDocTypeAsync 同口径）。
+    /// </summary>
+    public async Task<Result<List<PrintTemplateMetaRow>>> ListTemplatesByDocTypeAsync(
+        string docType,
+        CancellationToken ct = default)
+    {
+        const string sql = @"SELECT id, name, doc_type, file_type, sort_order, categories
+                            FROM nc_biz_templates
+                            WHERE doc_type = $1
+                            ORDER BY sort_order ASC, name ASC";
+
+        var result = await database.QueryAsync<PrintTemplateMetaRow>(sql, ct, docType);
+        if (result.IsFailure)
+        {
+            return Result.Failure<List<PrintTemplateMetaRow>>(result.ErrorCode!, result.Message!);
+        }
+
+        return Result.Success(result.Value ?? []);
+    }
+
     private static string Truncate(string? value, int max)
         => string.IsNullOrEmpty(value) ? string.Empty : (value.Length <= max ? value : value[..max]);
 }

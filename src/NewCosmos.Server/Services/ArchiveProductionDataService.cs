@@ -655,6 +655,8 @@ public sealed partial class ArchiveProductionDataService(
         var applicable = await FilterApplicableTemplatesAsync(
             normalized, businessId, resolvedClassification, operationOverride: null, user,
             templatesResult.Value ?? [], ct);
+        applicable = await AppendChangeNoticeIfApplicableAsync(
+            normalized, businessId, resolvedClassification, applicable, ct);
 
         var rows = applicable
             .Select(template =>
@@ -722,14 +724,81 @@ public sealed partial class ArchiveProductionDataService(
         var applicable = await FilterApplicableTemplatesAsync(
             normalized, businessId, resolvedClassification, operationOverride, user,
             templatesResult.Value ?? [], ct);
+        applicable = await AppendChangeNoticeIfApplicableAsync(
+            normalized, businessId, resolvedClassification, applicable, ct);
 
         return Result.Success(SortTemplates(applicable));
     }
 
     /// <summary>
+    /// 变动事实命中后补挂《档案_变更告知书》（模板全库按 doc_type 定位，不依赖分类命中）。
+    /// 口径对齐桌面端 ArchiveOutputViewModel：仅 FamilyApplication / EconomicReview；
+    /// 基础分类已带出则去重跳过；事实查询失败不追加（沿用降级语义，清单不误杀）。
+    /// 典型场景：低保户主死亡整户停保，档案分类仍为 UrbanSubsistence，分类集不含变动叶子，
+    /// 但 ChangeDocumentFacts.NoticeApplicable 为 true，必须补挂 241 号模板。
+    /// </summary>
+    private async Task<List<PrintTemplateMetaRow>> AppendChangeNoticeIfApplicableAsync(
+        string businessType,
+        long? businessId,
+        string? classification,
+        IReadOnlyCollection<PrintTemplateMetaRow> templates,
+        CancellationToken ct)
+    {
+        var list = templates.ToList();
+        if (list.Count > 0
+            && list.Any(template => string.Equals(
+                template.DocType, TemplateDocTypes.ChangeNotice, StringComparison.Ordinal)))
+        {
+            return list;
+        }
+
+        if (businessId is not > 0
+            || (businessType != PrintBusinessTypes.FamilyApplication
+                && businessType != PrintBusinessTypes.EconomicReview))
+        {
+            return list;
+        }
+
+        var factsResult = await changeDocs.GetFactsAsync(businessId.Value, classification, ct);
+        if (factsResult.IsFailure)
+        {
+            logger.Warn($"变动文书事实查询失败，不追加变更告知书: Id={businessId}, {factsResult.Message}");
+            return list;
+        }
+
+        if (!factsResult.Value.NoticeApplicable)
+        {
+            return list;
+        }
+
+        var noticeResult = await queue.ListTemplatesByDocTypeAsync(TemplateDocTypes.ChangeNotice, ct);
+        if (noticeResult.IsFailure)
+        {
+            logger.Warn($"读取变更告知书模板失败，清单不追加: Id={businessId}, {noticeResult.Message}");
+            return list;
+        }
+
+        var notice = noticeResult.Value?.FirstOrDefault();
+        if (notice is null)
+        {
+            logger.Warn($"模板不存在，告知书无法追加: doc_type={TemplateDocTypes.ChangeNotice}");
+            return list;
+        }
+
+        // 与桌面端追加口径一致：追加的告知书排在整档材料之后（sort_order=800），
+        // 避免模板库 sort_order=0 让它跑到登记表/须知之前。
+        notice.SortOrder = 800;
+        list.Add(notice);
+        logger.LogBusiness("告知书已追加入输出清单",
+            ("ApplicationId", businessId.Value),
+            ("BusinessType", businessType));
+        return list;
+    }
+
+    /// <summary>
     /// ① 变动文书事实门 <see cref="IChangeDocumentApplicabilityService.IsTemplateApplicable"/>：
     /// 按档案事实判定告知书/增减员表/渐退审批/定期复核等变动文书出不出。
-    /// 降级：无业务主键、非 FamilyApplication、或事实查询失败 → **放行**（宁多打不漏打）。
+    /// 降级：无业务主键、非 FamilyApplication/EconomicReview、或事实查询失败 → **放行**（宁多打不漏打）。
     /// </summary>
     private async Task<List<PrintTemplateMetaRow>> FilterByChangeFactsAsync(
         string businessType,
@@ -740,7 +809,8 @@ public sealed partial class ArchiveProductionDataService(
     {
         if (templates.Count == 0
             || businessId is not > 0
-            || businessType != PrintBusinessTypes.FamilyApplication)
+            || (businessType != PrintBusinessTypes.FamilyApplication
+                && businessType != PrintBusinessTypes.EconomicReview))
         {
             return templates.ToList();
         }
