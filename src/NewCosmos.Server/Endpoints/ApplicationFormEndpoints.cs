@@ -1,6 +1,7 @@
 using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using NewCosmos.Constants;
+using NewCosmos.Models.Entities;
 using NewCosmos.Models.Results;
 using NewCosmos.Server.Contracts;
 using NewCosmos.Server.Infrastructure;
@@ -34,6 +35,8 @@ public static class ApplicationFormEndpoints
         // 复核模式 Step5 分类判定试算（事务内试算后回滚，不修改旧档）
         app.MapPost("/api/applications/{id}/review-classify-preview", PreviewReviewClassificationAsync);
         app.MapPost("/api/applications/{id}/support-mode", UpdateSupportModeAsync);
+        app.MapGet("/api/applications/{id}/capability-assessment", GetCapabilityAssessmentAsync);
+        app.MapPut("/api/applications/{id}/capability-assessment", SaveCapabilityAssessmentAsync);
         app.MapGet("/api/applications/support-institutions", GetSupportInstitutionsAsync);
         app.MapPost("/api/applications/{id}/application-date", ChangeApplicationDateAsync);
         app.MapPost("/api/applications/{id}/complete", CompleteAsync);
@@ -412,6 +415,176 @@ public static class ApplicationFormEndpoints
     /// 更新特困供养方式/供养机构（Step5）。body：{ supportType: "Centralized|Scattered", institutionId? }。
     /// 写主表 destitute_support_type / support_institution_id 后立即重新判定，返回最新 classification。
     /// </summary>
+    /// <summary>
+    /// 读取申请人的生活自理能力评估（Step5 供养信息）。无记录时按 PC 口径返回默认值。
+    /// </summary>
+    private static async Task<IResult> GetCapabilityAssessmentAsync(
+        string id,
+        HttpContext context,
+        ApplicationFormService forms,
+        ICapabilityAssessmentService assessments,
+        INewPermissionService permissions,
+        CancellationToken ct)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.INCOME_VIEW, ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        if (context.GetCurrentUser() is not { } user)
+        {
+            return Unauthorized(context);
+        }
+
+        if (ParseId(id) is not { } applicationId)
+        {
+            return InvalidId(context);
+        }
+
+        // 复用表单读取做数据范围校验（越权统一 404，不泄露存在性）。
+        var scopeResult = await forms.GetFormAsync(applicationId, user.Id, ct);
+        if (scopeResult.IsFailure)
+        {
+            return MapResult(context, scopeResult);
+        }
+
+        var result = await assessments.GetByApplicationIdAsync(applicationId, ct);
+        if (result.IsFailure)
+        {
+            return MapResult(context, result);
+        }
+
+        var assessment = result.Value;
+        if (assessment is null)
+        {
+            var defaultName = string.IsNullOrWhiteSpace(user.FullName) ? user.Username : user.FullName;
+            var fallback = new CapabilityAssessment
+            {
+                ApplicationId = applicationId,
+                AssessmentDate = DateTime.Today,
+                AssessorName = defaultName ?? string.Empty,
+            };
+            return Results.Json(ToCapabilityAssessmentDto(fallback));
+        }
+
+        return Results.Json(ToCapabilityAssessmentDto(assessment));
+    }
+
+    /// <summary>
+    /// 保存申请人的生活自理能力评估。完成项目数与自理等级由 6 项标志计算，
+    /// 落库复用 Core ICapabilityAssessmentService。
+    /// </summary>
+    private static async Task<IResult> SaveCapabilityAssessmentAsync(
+        string id,
+        CapabilityAssessmentSaveRequest? request,
+        HttpContext context,
+        ApplicationFormService forms,
+        ICapabilityAssessmentService assessments,
+        INewPermissionService permissions,
+        CancellationToken ct)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.INCOME_EDIT, ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        if (context.GetCurrentUser() is not { } user)
+        {
+            return Unauthorized(context);
+        }
+
+        if (ParseId(id) is not { } applicationId)
+        {
+            return InvalidId(context);
+        }
+
+        if (request is null)
+        {
+            return InvalidRequest(context, "请求体不能为空");
+        }
+
+        var dateText = (request.AssessmentDate ?? string.Empty).Trim();
+        if (!DateTime.TryParseExact(
+                dateText,
+                "yyyy-MM-dd",
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out var assessmentDate))
+        {
+            return InvalidRequest(context, "评估日期格式应为 YYYY-MM-DD");
+        }
+
+        var scopeResult = await forms.GetFormAsync(applicationId, user.Id, ct);
+        if (scopeResult.IsFailure)
+        {
+            return MapResult(context, scopeResult);
+        }
+
+        var existingResult = await assessments.GetByApplicationIdAsync(applicationId, ct);
+        if (existingResult.IsFailure)
+        {
+            return MapResult(context, existingResult);
+        }
+
+        var assessment = new CapabilityAssessment
+        {
+            Id = existingResult.Value?.Id ?? 0,
+            ApplicationId = applicationId,
+            AssessmentDate = assessmentDate,
+            AssessorName = (request.AssessorName ?? string.Empty).Trim(),
+            Eating = request.Eating ? 1 : 0,
+            Dressing = request.Dressing ? 1 : 0,
+            GettingInOutOfBed = request.GettingInOutOfBed ? 1 : 0,
+            UsingToilet = request.UsingToilet ? 1 : 0,
+            IndoorWalking = request.IndoorWalking ? 1 : 0,
+            Bathing = request.Bathing ? 1 : 0,
+            Remark = (request.Remark ?? string.Empty).Trim(),
+        };
+
+        var saved = await assessments.SaveAsync(assessment, ct);
+        if (saved.IsFailure)
+        {
+            return MapResult(context, saved);
+        }
+
+        var savedAssessment = new CapabilityAssessment
+        {
+            Id = saved.Value,
+            ApplicationId = assessment.ApplicationId,
+            AssessmentDate = assessment.AssessmentDate,
+            AssessorName = assessment.AssessorName,
+            Eating = assessment.Eating,
+            Dressing = assessment.Dressing,
+            GettingInOutOfBed = assessment.GettingInOutOfBed,
+            UsingToilet = assessment.UsingToilet,
+            IndoorWalking = assessment.IndoorWalking,
+            Bathing = assessment.Bathing,
+            Remark = assessment.Remark,
+        };
+        return Results.Json(ToCapabilityAssessmentDto(savedAssessment));
+    }
+
+    private static CapabilityAssessmentDto ToCapabilityAssessmentDto(CapabilityAssessment assessment)
+        => new(
+            assessment.Id,
+            assessment.ApplicationId,
+            assessment.AssessmentDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            assessment.AssessorName ?? string.Empty,
+            assessment.Eating != 0,
+            assessment.Dressing != 0,
+            assessment.GettingInOutOfBed != 0,
+            assessment.UsingToilet != 0,
+            assessment.IndoorWalking != 0,
+            assessment.Bathing != 0,
+            assessment.CompletedItems,
+            assessment.SelfCareLevel,
+            assessment.CareLevel,
+            assessment.Remark ?? string.Empty);
+
     private static async Task<IResult> UpdateSupportModeAsync(
         string id,
         ApplicationFormSupportModeRequest? request,
@@ -913,3 +1086,32 @@ public static class ApplicationFormEndpoints
 
 /// <summary>修改申请日期请求体（契约：{ "newDate": "yyyy-MM-dd" }）。</summary>
 public sealed record ApplicationDateChangeRequest(string? NewDate);
+
+/// <summary>生活自理能力评估视图（Step5 供养信息）。</summary>
+public sealed record CapabilityAssessmentDto(
+    long Id,
+    long ApplicationId,
+    string AssessmentDate,
+    string AssessorName,
+    bool Eating,
+    bool Dressing,
+    bool GettingInOutOfBed,
+    bool UsingToilet,
+    bool IndoorWalking,
+    bool Bathing,
+    int CompletedItems,
+    string SelfCareLevel,
+    string CareLevel,
+    string Remark);
+
+/// <summary>保存生活自理能力评估请求体。</summary>
+public sealed record CapabilityAssessmentSaveRequest(
+    string? AssessmentDate,
+    string? AssessorName,
+    bool Eating,
+    bool Dressing,
+    bool GettingInOutOfBed,
+    bool UsingToilet,
+    bool IndoorWalking,
+    bool Bathing,
+    string? Remark);

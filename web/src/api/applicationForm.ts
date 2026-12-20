@@ -228,3 +228,52 @@ export function changeApplicationDate(
     .post<ChangeApplicationDateResult>(url, { newDate })
     .then((response) => response.data)
 }
+
+/** 生活自理能力评估（Step5 供养信息）。 */
+export interface CapabilityAssessment {
+  id: number
+  applicationId: number
+  assessmentDate: string
+  assessorName: string
+  eating: boolean
+  dressing: boolean
+  gettingInOutOfBed: boolean
+  usingToilet: boolean
+  indoorWalking: boolean
+  bathing: boolean
+  completedItems: number
+  selfCareLevel: string
+  careLevel: string
+  remark: string
+}
+
+export interface CapabilityAssessmentSavePayload {
+  assessmentDate: string
+  assessorName: string
+  eating: boolean
+  dressing: boolean
+  gettingInOutOfBed: boolean
+  usingToilet: boolean
+  indoorWalking: boolean
+  bathing: boolean
+  remark: string
+}
+
+/** 读取申请人的生活自理能力评估；无记录时返回默认值。 */
+export function getCapabilityAssessment(
+  id: number | string,
+): Promise<CapabilityAssessment> {
+  const url = `/applications/${encodeURIComponent(String(id))}/capability-assessment`
+  return apiHttp.get<CapabilityAssessment>(url).then((response) => response.data)
+}
+
+/** 保存申请人的生活自理能力评估。 */
+export function saveCapabilityAssessment(
+  id: number | string,
+  payload: CapabilityAssessmentSavePayload,
+): Promise<CapabilityAssessment> {
+  const url = `/applications/${encodeURIComponent(String(id))}/capability-assessment`
+  return apiHttp
+    .put<CapabilityAssessment>(url, payload)
+    .then((response) => response.data)
+}

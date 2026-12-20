@@ -664,6 +664,12 @@ async function handleResumeGuarantee(): Promise<void> {
 }
 
 onMounted(() => {
+  const rawKeyword = Array.isArray(route.query.keyword)
+    ? route.query.keyword[0]
+    : route.query.keyword
+  if (typeof rawKeyword === 'string' && rawKeyword.trim()) {
+    keyword.value = rawKeyword.trim()
+  }
   void loadFilters()
   void load()
   void loadDeathChangeTasks()

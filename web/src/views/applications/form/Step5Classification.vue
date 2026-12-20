@@ -7,7 +7,12 @@ import NcStat from '@/components/NcStat.vue'
 import CaregiverList from './CaregiverList.vue'
 import { formatDate } from '../format'
 import { apiHttp, getErrorMessage } from '@/api/http'
-import type { ApplicationFormMode } from '@/api/applicationForm'
+import {
+  getCapabilityAssessment,
+  saveCapabilityAssessment,
+  type ApplicationFormMode,
+  type CapabilityAssessmentSavePayload,
+} from '@/api/applicationForm'
 import type {
   ApplicationFormClassification,
   ApplicationFormModel,
@@ -271,6 +276,166 @@ const capabilityCompletedText = computed(() => {
 const capabilityLevelText = computed(
   () => extras.value.capabilitySelfCareLevel?.trim() || '—',
 )
+
+function openGraceDocuments(): void {
+  if (props.form.id <= 0) {
+    ElMessage.warning('请先保存申请，再输出变动文书')
+    return
+  }
+  void router.push({
+    path: '/archives/production',
+    query: {
+      businessType: 'FamilyApplication',
+      businessId: String(props.form.id),
+      operationOverride: '人员变动',
+      docTypes: '变更告知书,渐退期审批表,增员减员调整表',
+    },
+  })
+}
+
+/* ── 生活自理能力评估（Step5 供养信息） ───────────────────────────── */
+
+interface CapabilityFormState {
+  assessmentDate: string
+  assessorName: string
+  eating: boolean
+  dressing: boolean
+  gettingInOutOfBed: boolean
+  usingToilet: boolean
+  indoorWalking: boolean
+  bathing: boolean
+  remark: string
+}
+
+type CapabilityKey =
+  | 'eating'
+  | 'dressing'
+  | 'gettingInOutOfBed'
+  | 'usingToilet'
+  | 'indoorWalking'
+  | 'bathing'
+
+const CAPABILITY_ITEMS: { key: CapabilityKey; label: string }[] = [
+  { key: 'eating', label: '进食' },
+  { key: 'dressing', label: '穿衣' },
+  { key: 'gettingInOutOfBed', label: '上下床' },
+  { key: 'usingToilet', label: '如厕' },
+  { key: 'indoorWalking', label: '室内行走' },
+  { key: 'bathing', label: '洗澡' },
+]
+
+const capabilityDialogVisible = ref(false)
+const capabilityLoading = ref(false)
+const capabilitySaving = ref(false)
+const capabilityError = ref('')
+const capabilityForm = reactive<CapabilityFormState>({
+  assessmentDate: '',
+  assessorName: '',
+  eating: true,
+  dressing: true,
+  gettingInOutOfBed: true,
+  usingToilet: true,
+  indoorWalking: true,
+  bathing: true,
+  remark: '',
+})
+
+const capabilityDialogDisabled = computed(
+  () => locked.value || props.form.id <= 0,
+)
+
+const capabilityDialogCount = computed(
+  () => CAPABILITY_ITEMS.filter((item) => capabilityForm[item.key]).length,
+)
+
+const capabilityDialogLevel = computed(() => {
+  switch (capabilityDialogCount.value) {
+    case 6:
+      return '完全自理'
+    case 5:
+      return '轻度失能'
+    case 3:
+    case 4:
+      return '中度失能'
+    case 1:
+    case 2:
+      return '重度失能'
+    default:
+      return '完全失能'
+  }
+})
+
+function localTodayString(): string {
+  const date = new Date()
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+async function openCapabilityDialog(): Promise<void> {
+  if (props.form.id <= 0) {
+    ElMessage.warning('请先保存申请，再维护能力评估')
+    return
+  }
+  capabilityDialogVisible.value = true
+  capabilityLoading.value = true
+  capabilityError.value = ''
+  try {
+    const data = await getCapabilityAssessment(props.form.id)
+    capabilityForm.assessmentDate = data.assessmentDate || localTodayString()
+    capabilityForm.assessorName = data.assessorName ?? ''
+    capabilityForm.eating = data.eating
+    capabilityForm.dressing = data.dressing
+    capabilityForm.gettingInOutOfBed = data.gettingInOutOfBed
+    capabilityForm.usingToilet = data.usingToilet
+    capabilityForm.indoorWalking = data.indoorWalking
+    capabilityForm.bathing = data.bathing
+    capabilityForm.remark = data.remark ?? ''
+  } catch (error) {
+    capabilityError.value = getErrorMessage(error, '读取能力评估失败')
+  } finally {
+    capabilityLoading.value = false
+  }
+}
+
+async function saveCapability(): Promise<void> {
+  if (capabilitySaving.value) return
+  if (!capabilityForm.assessmentDate) {
+    ElMessage.warning('请选择评估日期')
+    return
+  }
+  capabilitySaving.value = true
+  capabilityError.value = ''
+  try {
+    const payload: CapabilityAssessmentSavePayload = {
+      assessmentDate: capabilityForm.assessmentDate,
+      assessorName: capabilityForm.assessorName.trim(),
+      eating: capabilityForm.eating,
+      dressing: capabilityForm.dressing,
+      gettingInOutOfBed: capabilityForm.gettingInOutOfBed,
+      usingToilet: capabilityForm.usingToilet,
+      indoorWalking: capabilityForm.indoorWalking,
+      bathing: capabilityForm.bathing,
+      remark: capabilityForm.remark.trim(),
+    }
+    const saved = await saveCapabilityAssessment(props.form.id, payload)
+    Object.assign(props.form.classification, {
+      capabilityEating: saved.eating,
+      capabilityDressing: saved.dressing,
+      capabilityGettingInOutOfBed: saved.gettingInOutOfBed,
+      capabilityUsingToilet: saved.usingToilet,
+      capabilityIndoorWalking: saved.indoorWalking,
+      capabilityBathing: saved.bathing,
+      capabilityCompletedItems: saved.completedItems,
+      capabilitySelfCareLevel: saved.selfCareLevel,
+    })
+    capabilityDialogVisible.value = false
+    ElMessage.success('能力评估已保存')
+  } catch (error) {
+    capabilityError.value = getErrorMessage(error, '保存能力评估失败')
+  } finally {
+    capabilitySaving.value = false
+  }
+}
 
 /* ── 特困供养方式（Step5 可编辑，保存后重新判定） ───────────────── */
 
@@ -623,8 +788,13 @@ async function saveSupportMode(): Promise<void> {
         </div>
       </dl>
 
-      <!-- 旧版「输出文书（增减员表 / 渐退审批表）」位置保留；Web 端文书端点尚未接入，先禁用。 -->
-      <el-button class="grace-document" disabled title="文书输出待接入">
+      <!-- 变动文书输出：进入档案制作/输出页，仅预印告知书/渐退期审批表/增员减员调整表。 -->
+      <el-button
+        class="grace-document"
+        :disabled="props.form.id <= 0"
+        :title="props.form.id <= 0 ? '请先保存申请，再输出文书' : '前往档案制作页输出变动文书'"
+        @click="openGraceDocuments"
+      >
         输出文书（增减员表 / 渐退审批表）
       </el-button>
     </NcCard>
@@ -671,7 +841,19 @@ async function saveSupportMode(): Promise<void> {
     <!-- 卡6：能力鉴定（仅特困显示） -->
     <NcCard v-if="isDestitute" title="📋 能力鉴定">
       <template #actions>
-        <el-button disabled title="能力鉴定编辑待接入">编辑</el-button>
+        <el-button
+          :disabled="capabilityDialogDisabled"
+          :title="
+            props.form.id <= 0
+              ? '请先保存申请，再维护能力评估'
+              : locked
+                ? '当前为只读状态，不可编辑'
+                : '编辑生活自理能力评估'
+          "
+          @click="openCapabilityDialog"
+        >
+          编辑
+        </el-button>
       </template>
       <div class="capability-grid">
         <div
@@ -701,6 +883,98 @@ async function saveSupportMode(): Promise<void> {
         </div>
       </div>
     </NcCard>
+
+    <el-dialog
+      v-model="capabilityDialogVisible"
+      title="生活自理能力评估"
+      width="560px"
+      :close-on-click-modal="false"
+      append-to-body
+    >
+      <div v-loading="capabilityLoading" class="capability-dialog">
+        <el-alert
+          v-if="capabilityError"
+          class="capability-alert"
+          type="error"
+          :title="capabilityError"
+          :closable="false"
+          show-icon
+        />
+
+        <div class="capability-dialog__grid">
+          <label class="capability-field">
+            <span class="capability-field__label">评估日期</span>
+            <el-date-picker
+              v-model="capabilityForm.assessmentDate"
+              type="date"
+              value-format="YYYY-MM-DD"
+              placeholder="选择评估日期"
+              :disabled="capabilitySaving"
+              style="width: 100%"
+            />
+          </label>
+          <label class="capability-field">
+            <span class="capability-field__label">评估人</span>
+            <el-input
+              v-model="capabilityForm.assessorName"
+              maxlength="100"
+              clearable
+              placeholder="可填写评估人姓名"
+              :disabled="capabilitySaving"
+            />
+          </label>
+        </div>
+
+        <div class="capability-dialog__section">
+          <span class="capability-field__label">生活自理能力（勾选能独立完成的项）</span>
+          <div class="capability-dialog__checks">
+            <label
+              v-for="item in CAPABILITY_ITEMS"
+              :key="item.key"
+              class="capability-check"
+            >
+              <el-checkbox
+                v-model="capabilityForm[item.key]"
+                :disabled="capabilitySaving"
+              />
+              <span>{{ item.label }}</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="capability-dialog__summary">
+          <span>已完成项目：<strong>{{ capabilityDialogCount }}/6 项</strong></span>
+          <span>生活自理等级：<strong>{{ capabilityDialogLevel }}</strong></span>
+        </div>
+
+        <label class="capability-field">
+          <span class="capability-field__label">备注</span>
+          <el-input
+            v-model="capabilityForm.remark"
+            type="textarea"
+            :rows="3"
+            maxlength="500"
+            show-word-limit
+            placeholder="可填写评估说明或特殊情况"
+            :disabled="capabilitySaving"
+          />
+        </label>
+      </div>
+
+      <template #footer>
+        <el-button :disabled="capabilitySaving" @click="capabilityDialogVisible = false">
+          取消
+        </el-button>
+        <el-button
+          type="primary"
+          :loading="capabilitySaving"
+          :disabled="capabilityLoading || capabilitySaving"
+          @click="saveCapability"
+        >
+          保存
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -997,5 +1271,67 @@ async function saveSupportMode(): Promise<void> {
 .special-approval-entry span {
   color: var(--nc-muted);
   font-size: var(--nc-text-sm);
+}
+
+.capability-alert {
+  margin-bottom: 12px;
+}
+
+.capability-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.capability-dialog__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.capability-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.capability-field__label {
+  color: var(--nc-ink-2);
+  font-size: var(--nc-text-sm);
+  font-weight: 600;
+}
+
+.capability-dialog__checks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin-top: 8px;
+}
+
+.capability-check {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--nc-ink-2);
+  font-size: var(--nc-text-sm);
+}
+
+.capability-dialog__summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--nc-line-faint);
+  border-radius: var(--nc-radius-xs);
+  background-color: var(--nc-paper-2);
+  color: var(--nc-ink-2);
+  font-size: var(--nc-text-sm);
+}
+
+@media (max-width: 767px) {
+  .capability-dialog__grid,
+  .capability-dialog__checks {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

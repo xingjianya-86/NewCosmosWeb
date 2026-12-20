@@ -4,6 +4,8 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft, CircleCheck, Delete, Edit, Refresh, Search } from '@element-plus/icons-vue'
 import { getErrorMessage } from '@/api/http'
+import { listDeathLinkageTasks } from '@/api/deathStatement'
+import type { DeathStatementLinkageTask } from '@/types/deathStatement'
 import {
   createCollegeStudent,
   deleteCollegeStudent,
@@ -438,6 +440,35 @@ async function handleDelete(row: CollegeStudentListItem): Promise<void> {
   }
 }
 
+/* 死亡人员高校学生待处理（与 PC 端 LoadDeathCollegeAsync 同口径，按 College 域拉取联动任务） */
+const deathCollegeTasks = ref<DeathStatementLinkageTask[]>([])
+const deathCollegeLoading = ref(false)
+
+async function loadDeathCollegeTasks(): Promise<void> {
+  deathCollegeLoading.value = true
+  try {
+    const list = await listDeathLinkageTasks(['College'])
+    deathCollegeTasks.value = list
+  } catch {
+    // 权限不足或接口失败时不打扰主列表；不显示待处理横幅即可。
+    deathCollegeTasks.value = []
+  } finally {
+    deathCollegeLoading.value = false
+  }
+}
+
+function handleDeathCollegeTask(task: DeathStatementLinkageTask): void {
+  const idCard = (task.deceasedIdCard ?? '').trim()
+  if (!idCard) {
+    ElMessage.warning('该任务缺少死亡人员身份证号，无法定位动态管理档案')
+    return
+  }
+  void router.push({
+    path: '/social-assistance/change-management',
+    query: { keyword: idCard },
+  })
+}
+
 watch(activeTab, () => {
   page.value = 1
 })
@@ -448,6 +479,7 @@ watch(associatedFilter, () => {
 
 onMounted(() => {
   void loadAll()
+  void loadDeathCollegeTasks()
 })
 </script>
 
@@ -461,9 +493,33 @@ onMounted(() => {
         <el-button :icon="ArrowLeft" @click="router.push('/social-assistance')">
           返回低收入人口救助帮扶
         </el-button>
-        <el-button :icon="Refresh" :loading="loading" @click="loadAll">刷新</el-button>
+        <el-button :icon="Refresh" :loading="loading" @click="loadAll(); loadDeathCollegeTasks()">刷新</el-button>
       </template>
     </NcPageHeader>
+
+    <NcCard
+      v-if="deathCollegeTasks.length > 0"
+      padding="sm"
+      class="death-college-card"
+      :title="`死亡人员高校学生待处理（${deathCollegeTasks.length} 人）`"
+      subtitle="死亡申报涉及在读/高校学生，请前往动态管理办理学生退出登记"
+    >
+      <div v-loading="deathCollegeLoading" class="death-college-list">
+        <div
+          v-for="task in deathCollegeTasks"
+          :key="task.id"
+          class="death-college-item"
+        >
+          <div class="death-college-item__info">
+            <strong>{{ task.deceasedName || '未登记姓名' }}</strong>
+            <span>{{ task.deceasedIdCard || '无身份证号' }}</span>
+          </div>
+          <el-button type="warning" size="small" @click="handleDeathCollegeTask(task)">
+            去办理
+          </el-button>
+        </div>
+      </div>
+    </NcCard>
 
     <div class="summary">
       <NcStat label="可关联成员" :value="eligibleMembers.length" tone="ink" compact />
@@ -1377,6 +1433,43 @@ onMounted(() => {
     width: 100%;
     text-align: center;
   }
+}
+
+.death-college-card {
+  border-left: 3px solid var(--el-color-warning);
+}
+
+.death-college-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.death-college-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--nc-line-faint);
+  border-radius: var(--nc-radius-xs);
+  background-color: var(--nc-paper-2);
+}
+
+.death-college-item__info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  color: var(--nc-ink-2);
+  font-size: var(--nc-text-sm);
+}
+
+.death-college-item__info span {
+  color: var(--nc-muted);
+  font-family: var(--nc-font-mono);
 }
 
 @media (max-width: 420px) {
