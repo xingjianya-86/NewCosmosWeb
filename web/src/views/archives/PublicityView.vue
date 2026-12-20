@@ -318,7 +318,7 @@ onMounted(() => {
           </div>
         </NcCard>
 
-        <NcCard title="按村分组">
+        <NcCard title="按户籍地（村）分组">
           <el-skeleton v-if="loading" :rows="5" animated />
 
           <p v-else-if="villages.length === 0" class="village-empty">
@@ -356,7 +356,7 @@ onMounted(() => {
         <NcCard title="公示名单预览" padding="none">
           <template #actions>
             <span v-if="selectedVillage" class="village-badge">
-              {{ selectedVillage.village }} 村
+              {{ selectedVillage.village }}
             </span>
           </template>
 
@@ -428,12 +428,12 @@ onMounted(() => {
 
         <NcCard
           title="输出公示文档"
-          subtitle="按村逐份生成《公共_每月公示名单》（每页 22 户，超出自动拆页）"
+          subtitle="按户籍地（村）逐份生成《公共_每月公示名单》（每页 22 户，超出自动拆页；户籍缺失归入「未分组」）"
         >
           <div class="output-bar">
             <div class="output-copy">
               <p class="output-hint">保存到本机输出目录并打开（由本机 Agent 执行）</p>
-              <p class="output-note">生成范围：全部村，按导入库 + 当前库在保合并口径输出。</p>
+              <p class="output-note">生成范围：全部户籍地（村），按导入库 + 当前库在保合并口径输出；当前库户籍缺失归入「未分组」。</p>
             </div>
             <el-button
               type="primary"

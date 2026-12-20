@@ -324,8 +324,11 @@ public sealed class PublicityService(
     /// <summary>5 个导入库全量在保家庭 UNION（表名全部来自本服务白名单，禁止外部传入）。</summary>
     private async Task<Result<List<PublicityFamilyRow>>> QueryImportedFamiliesAsync(CancellationToken ct)
     {
+        // 导入台账无独立户籍列：以 community（所属社区/村）作为台账村级归属来源，
+        // address 作为户籍地址文本来源（与当前库按户籍地归组共用 ResolveByHukou 严格口径）。
         const string sql = @"
                 SELECT '农村低保' AS category, applicant_name, applicant_id_card, phone, address, community,
+                       address AS hukou_address, community AS hukou_village,
                        COALESCE(NULLIF(guarantee_size, 0), family_size, 0) AS guarantee_size,
                        COALESCE(monthly_guarantee_amount, 0) AS base_amount,
                        COALESCE(family_classified_amount, 0) AS family_classified,
@@ -336,6 +339,7 @@ public sealed class PublicityService(
                   FROM nc_biz_rural_subsistence_families
                 UNION ALL
                 SELECT '城市低保' AS category, applicant_name, applicant_id_card, phone, address, community,
+                       address AS hukou_address, community AS hukou_village,
                        COALESCE(NULLIF(guarantee_size, 0), family_size, 0) AS guarantee_size,
                        COALESCE(monthly_guarantee_amount, 0) AS base_amount,
                        COALESCE(family_classified_amount, 0) AS family_classified,
@@ -346,6 +350,7 @@ public sealed class PublicityService(
                   FROM nc_biz_urban_subsistence_families
                 UNION ALL
                 SELECT '低保边缘' AS category, applicant_name, applicant_id_card, phone, address, community,
+                       address AS hukou_address, community AS hukou_village,
                        COALESCE(guarantee_size, 0) AS guarantee_size,
                        0 AS base_amount, 0 AS family_classified, 0 AS person_classified, 0 AS care_cost,
                        0 AS total_amount,
@@ -353,6 +358,7 @@ public sealed class PublicityService(
                   FROM nc_biz_low_income_edge_families
                 UNION ALL
                 SELECT '特困供养' AS category, applicant_name, applicant_id_card, phone, hukou_address AS address, community,
+                       hukou_address AS hukou_address, community AS hukou_village,
                        COALESCE(NULLIF(destitute_count, 0), family_size, 0) AS guarantee_size,
                        COALESCE(basic_living_cost, 0) AS base_amount,
                        COALESCE(family_classified_amount, 0) AS family_classified,
@@ -363,6 +369,7 @@ public sealed class PublicityService(
                   FROM nc_biz_destitute_families
                 UNION ALL
                 SELECT '刚性支出' AS category, applicant_name, applicant_id_card, phone, address, community,
+                       address AS hukou_address, community AS hukou_village,
                        COALESCE(guarantee_size, 0) AS guarantee_size,
                        0 AS base_amount, 0 AS family_classified, 0 AS person_classified, 0 AS care_cost,
                        0 AS total_amount,
@@ -430,7 +437,7 @@ public sealed class PublicityService(
     {
         const string sql = @"
                 SELECT
-                    CASE classification_result
+                    CASE a.classification_result
                         WHEN 'RuralSubsistence' THEN '农村低保'
                         WHEN 'UrbanSubsistence' THEN '城市低保'
                         WHEN 'RuralLowIncome' THEN '低保边缘'
@@ -443,21 +450,25 @@ public sealed class PublicityService(
                         WHEN 'UrbanDestituteCentralized' THEN '特困供养'
                         WHEN 'RuralRigidExpenditure' THEN '刚性支出'
                         WHEN 'UrbanRigidExpenditure' THEN '刚性支出'
-                        ELSE COALESCE(classification_result, '')
+                        ELSE COALESCE(a.classification_result, '')
                     END AS category,
-                    applicant_name, applicant_id_card, COALESCE(applicant_phone, '') AS phone,
-                    COALESCE(address, '') AS address, COALESCE(community, '') AS community,
-                    COALESCE(NULLIF(confirmed_family_size, 0), family_size, 0) AS guarantee_size,
-                    COALESCE(household_monthly_guarantee_amount, 0) AS base_amount,
-                    COALESCE(classified_subsidy_amount, 0) AS family_classified,
-                    COALESCE(person_category_protection_total_amount, 0) AS person_classified,
-                    COALESCE(caregiver_subsidy_amount, 0) AS care_cost,
-                    COALESCE(total_guarantee_amount, 0) AS total_amount,
-                    COALESCE(application_reason, '') AS remark
-                  FROM nc_biz_applications
-                 WHERE status = $2
-                   AND (stop_date IS NULL OR stop_date >= $1::date)
-                   AND deleted_at IS NULL";
+                    a.applicant_name, a.applicant_id_card, COALESCE(a.applicant_phone, '') AS phone,
+                    COALESCE(a.address, '') AS address, COALESCE(a.community, '') AS community,
+                    -- 公示按户籍地区分（严格口径）：仅取区划村名与户籍地址；缺失时由 ResolveByHukou 归入未分组
+                    COALESCE(v.village_name, '') AS hukou_village,
+                    COALESCE(a.hukou_address, '') AS hukou_address,
+                    COALESCE(NULLIF(a.confirmed_family_size, 0), a.family_size, 0) AS guarantee_size,
+                    COALESCE(a.household_monthly_guarantee_amount, 0) AS base_amount,
+                    COALESCE(a.classified_subsidy_amount, 0) AS family_classified,
+                    COALESCE(a.person_category_protection_total_amount, 0) AS person_classified,
+                    COALESCE(a.caregiver_subsidy_amount, 0) AS care_cost,
+                    COALESCE(a.total_guarantee_amount, 0) AS total_amount,
+                    COALESCE(a.application_reason, '') AS remark
+                  FROM nc_biz_applications a
+                  LEFT JOIN nc_regions_villages v ON v.id = a.hukou_village_id
+                 WHERE a.status = $2
+                   AND (a.stop_date IS NULL OR a.stop_date >= $1::date)
+                   AND a.deleted_at IS NULL";
 
         return await database.QueryAsync<PublicityFamilyRow>(
             sql, ct, monthEnd, ApplicationStatusCodes.APPROVED);
@@ -511,7 +522,8 @@ public sealed class PublicityService(
         bool includeNearRelative)
     {
         return families
-            .GroupBy(family => PublicityVillageResolver.Resolve(family.Address, family.Community))
+            .GroupBy(family => PublicityVillageResolver.ResolveByHukou(
+                family.HukouVillage, family.HukouAddress))
             .Select(group => new PublicityVillageDto
             {
                 Village = group.Key,
@@ -664,6 +676,12 @@ public sealed class PublicityService(
         public string Phone { get; set; } = string.Empty;
         public string Address { get; set; } = string.Empty;
         public string Community { get; set; } = string.Empty;
+
+        /// <summary>户籍村/社区（当前库取区划 village_name；导入台账取 community）。</summary>
+        public string HukouVillage { get; set; } = string.Empty;
+
+        /// <summary>户籍地址（当前库取 hukou_address；导入台账取 address）。</summary>
+        public string HukouAddress { get; set; } = string.Empty;
         public int GuaranteeSize { get; set; }
         public decimal BaseAmount { get; set; }
         public decimal FamilyClassified { get; set; }
