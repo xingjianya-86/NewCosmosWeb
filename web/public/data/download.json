@@ -1,6 +1,6 @@
 {
-    "generatedAt":  "2026-12-20T08:32:02+08:00",
-    "webVersion":  "2.23.20261220",
+    "generatedAt":  "2026-12-20T21:02:44+08:00",
+    "webVersion":  "2.24.20261220",
     "codeVersion":  "2.24.20261220",
     "pageUrl":  "https://cosmos.sua17.cn/",
     "entries":  [
@@ -19,8 +19,8 @@
                         "terminal":  "T5",
                         "name":  "玉衡 · 星阁",
                         "platform":  "Windows",
-                        "version":  "2.23.20261220",
-                        "url":  "https://cosmos-static.sua17.cn:20000/downloads/windows/NewCosmosShellSetup_2.23.20261220.exe",
+                        "version":  "2.24.20261220",
+                        "url":  "https://cosmos-static.sua17.cn:20000/downloads/windows/NewCosmosShellSetup_2.24.20261220.exe",
                         "isDownload":  true,
                         "note":  "桌面壳 · 托盘常驻 · 打印代理随装"
                     },
@@ -29,8 +29,8 @@
                         "terminal":  "",
                         "name":  "打印代理 Agent",
                         "platform":  "Windows",
-                        "version":  "2.23.20261220",
-                        "url":  "https://cosmos-static.sua17.cn:20000/downloads/windows/NewCosmosAgentSetup_2.23.20261220.exe",
+                        "version":  "2.24.20261220",
+                        "url":  "https://cosmos-static.sua17.cn:20000/downloads/windows/NewCosmosAgentSetup_2.24.20261220.exe",
                         "isDownload":  true,
                         "note":  "固定 PC 打印 / 文书代理（可选组件）"
                     },
@@ -39,8 +39,8 @@
                         "terminal":  "T6",
                         "name":  "开阳 · 星使",
                         "platform":  "Android",
-                        "version":  "2.23.20261220",
-                        "url":  "https://cosmos-static.sua17.cn:20000/downloads/android/newcosmos-2.23.20261220.apk",
+                        "version":  "2.24.20261220",
+                        "url":  "https://cosmos-static.sua17.cn:20000/downloads/android/newcosmos-2.24.20261220.apk",
                         "isDownload":  true,
                         "note":  "移动壳 · 装机即用"
                     },
