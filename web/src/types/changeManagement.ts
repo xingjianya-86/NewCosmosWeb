@@ -199,8 +199,12 @@ export interface ImportedArchiveItem {
   matchedPersonInfo: string
   derivedClassificationCode: string
   derivedClassificationName: string
-  /** 已建档则为当前库档案 ID。 */
+  /** 已建档（来源行或同身份证命中）则为当前库档案 ID。 */
   existingApplicationId: number | null
+  /** 匹配到的当前库档案状态码（Draft/Approved/Completed/Stopped/Refused 等）；未建档为 null。 */
+  existingApplicationStatus: string | null
+  /** 匹配到的当前库档案状态中文。 */
+  existingApplicationStatusText: string | null
 }
 
 export interface ImportedArchiveSearchResponse {

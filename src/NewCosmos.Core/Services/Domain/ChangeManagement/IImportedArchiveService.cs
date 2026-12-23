@@ -12,6 +12,15 @@ namespace NewCosmos.Services.Domain.ChangeManagement;
 public sealed record ImportedMigrationResult(long ApplicationId, bool AlreadyExisted, int MigratedMemberCount, List<long>? AutoCreatedElderlyIds = null);
 
 /// <summary>
+/// 导入库记录对应的当前库已有档案（来源行命中或同身份证命中）。
+/// </summary>
+public sealed record ImportedArchiveMatch(
+    long ApplicationId,
+    string Status,
+    DateTime UpdatedAt,
+    bool MatchedBySource);
+
+/// <summary>
 /// 导入库成员详情（供补全表单初始化展示）
 /// </summary>
 public class ImportedMemberDetail
@@ -103,6 +112,15 @@ public interface IImportedArchiveService
     /// <param name="item">搜索选中的导入库记录</param>
     /// <param name="classificationCode">分类认定等级代码；null 表示暂不设置（后续重新判定）</param>
     Task<Result<ImportedMigrationResult>> MigrateToCurrentAsync(ArchiveSearchResultItem item, string? classificationCode, CancellationToken ct = default);
+
+    /// <summary>
+    /// 批量解析导入库记录是否已在当前库建档：来源行命中（source_table + source_id）
+    /// 或同身份证命中均视为已有档案；同人多条档案按在享 &gt; 草稿 &gt; 已停保 &gt; 其他择优。
+    /// </summary>
+    Task<Result<IReadOnlyDictionary<(string SourceTable, long SourceId), ImportedArchiveMatch>>>
+        ResolveExistingArchivesAsync(
+            IReadOnlyList<ArchiveSearchResultItem> items,
+            CancellationToken ct = default);
 
     /// <summary>
     /// 数据补全并写入数据库后：按档案ID删除其对应的导入库家庭行及同户人员行。

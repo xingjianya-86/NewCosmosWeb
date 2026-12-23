@@ -60,6 +60,7 @@ function handleScopeChange(): void {
   selectedId.value = null
   closeDetail()
   void load()
+  void loadImported()
 }
 const pageSize = ref(20)
 
@@ -103,38 +104,68 @@ interface DisplayRow extends ChangeManagementListItem {
   imported?: ImportedArchiveItem
 }
 
+/** 已建档的导入库行：覆盖在享列表的当前库行或已停保对象不再作为“待建档”展示。 */
+const HIDDEN_IMPORTED_STATUSES = new Set(['Approved', 'Completed', 'Stopped'])
+
+/** 在享页实际展示的导入库行：已停保从在享隐藏（只在「已停保」标签展示），在享/已完成由当前库列表展示。 */
+const visibleImportedItems = computed<ImportedArchiveItem[]>(() => {
+  if (listScope.value === 'stopped') return []
+  return importedItems.value.filter(
+    (item) => !HIDDEN_IMPORTED_STATUSES.has(item.existingApplicationStatus ?? ''),
+  )
+})
+
+const hiddenStoppedImportedCount = computed(() => {
+  if (listScope.value === 'stopped') return 0
+  // 同一人可能残留在多个导入库，按身份证/来源行去重后按户提示
+  return new Set(
+    importedItems.value
+      .filter((item) => item.existingApplicationStatus === 'Stopped')
+      .map((item) => item.applicantIdCardMasked || `${item.sourceTable}#${item.sourceId}`),
+  ).size
+})
+
+const hiddenStoppedHint = computed(() => {
+  if (hiddenStoppedImportedCount.value === 0) return ''
+  return `匹配到 ${hiddenStoppedImportedCount.value} 户已停保对象，已从「在享对象」隐藏，请切换到「已停保」查看。`
+})
+
 const displayRows = computed<DisplayRow[]>(() => {
   // 「已停保」标签页只列停保档：待建档/已建档的导入库行与本页语义无关，
   // 混进来会让经办人误以为停保档还能从导入库建档。
   const importedRows: DisplayRow[] =
     listScope.value === 'stopped'
       ? []
-      : importedItems.value.map((item) => ({
-    applicationId: item.existingApplicationId ?? 0,
-    applicationNo: '',
-    applicantName: item.applicantName,
-    applicantIdCardMasked: item.applicantIdCardMasked,
-    town: '',
-    village: item.address,
-    classification: item.derivedClassificationCode,
-    classificationName: item.derivedClassificationName || item.sourceDisplay,
-    familySize: item.familySize,
-    householdMonthlyGuaranteeAmount: 0,
-    totalGuaranteeAmount: item.totalAmount,
-    perCapitaAnnualIncome: 0,
-    status: item.existingApplicationId ? 'ImportedArchived' : 'ImportedPending',
-    statusText: item.existingApplicationId ? '已建档' : '待建档',
-    gracePeriodEndDate: null,
-    gracePeriodMonths: null,
-    graceDaysLeft: null,
-    isImported: true,
-    imported: item,
-  }))
+      : visibleImportedItems.value.map((item) => {
+          const existing = Boolean(item.existingApplicationId)
+          const isDraft = existing && item.existingApplicationStatus === 'Draft'
+          return {
+            applicationId: item.existingApplicationId ?? 0,
+            applicationNo: '',
+            applicantName: item.applicantName,
+            applicantIdCardMasked: item.applicantIdCardMasked,
+            town: '',
+            village: item.address,
+            classification: item.derivedClassificationCode,
+            classificationName: item.derivedClassificationName || item.sourceDisplay,
+            familySize: item.familySize,
+            householdMonthlyGuaranteeAmount: 0,
+            totalGuaranteeAmount: item.totalAmount,
+            perCapitaAnnualIncome: 0,
+            status: !existing ? 'ImportedPending' : isDraft ? 'ImportedDraft' : 'ImportedArchived',
+            statusText: !existing ? '待建档' : '已建档',
+            gracePeriodEndDate: null,
+            gracePeriodMonths: null,
+            graceDaysLeft: null,
+            isImported: true,
+            imported: item,
+          }
+        })
 
   return [...items.value.map((row) => ({ ...row, isImported: false })), ...importedRows]
 })
 
-const importedCount = computed(() => importedItems.value.length)
+const importedCount = computed(() => visibleImportedItems.value.length)
 
 function rowKeyFor(row: DisplayRow): string {
   return row.isImported && row.imported
@@ -160,14 +191,19 @@ const listSubtitle = computed(() => {
   const suffix = hasFilters.value ? ' · 已应用筛选' : ''
   const importedText =
     !stopped && importedCount.value > 0 ? ` · 导入库 ${importedCount.value} 户` : ''
+  const stoppedHiddenText =
+    !stopped && hiddenStoppedImportedCount.value > 0
+      ? ` · 另有 ${hiddenStoppedImportedCount.value} 户已停保（请切换「已停保」查看）`
+      : ''
   return stopped
     ? `共 ${totalCount.value} 户已停保对象${suffix}`
-    : `共 ${totalCount.value} 户在享对象${importedText}${suffix}`
+    : `共 ${totalCount.value} 户在享对象${importedText}${stoppedHiddenText}${suffix}`
 })
 
 const emptyDescription = computed(() => {
   if (importedError.value) return '历史导入库检索失败，可点「重新检索」重试'
   if (importedLoading.value) return '正在检索历史导入库…'
+  if (hiddenStoppedHint.value) return hiddenStoppedHint.value
   return hasFilters.value
     ? '没有找到匹配的在享保障对象或历史导入库记录'
     : '暂无已审批/已完成的在享保障对象'
@@ -296,7 +332,12 @@ async function handleMigrateImported(item: ImportedArchiveItem): Promise<void> {
     )
     importedItems.value = importedItems.value.map((row) =>
       row.sourceTable === item.sourceTable && row.sourceId === item.sourceId
-        ? { ...row, existingApplicationId: result.applicationId }
+        ? {
+            ...row,
+            existingApplicationId: result.applicationId,
+            existingApplicationStatus: row.existingApplicationStatus ?? 'Draft',
+            existingApplicationStatusText: row.existingApplicationStatusText ?? '草稿',
+          }
         : row,
     )
 
@@ -362,9 +403,21 @@ async function loadHistory(applicationId: number, ticket: number): Promise<void>
   }
 }
 
-/** 导入库行点击：已建档 → 看档案；未建档 → 确认后建档并引导五步表单补全。 */
+/** 导入库已建档草稿：继续五步表单补全，不再重复建档。 */
+function continueImportedDraft(applicationId: number): void {
+  void router.push({
+    path: `/applications/${applicationId}/edit`,
+    query: { returnTo: LIST_PATH },
+  })
+}
+
+/** 导入库行点击：草稿 → 继续补全；其他已建档 → 看档案；未建档 → 确认后建档并引导五步表单补全。 */
 async function handleImportedRow(item: ImportedArchiveItem): Promise<void> {
   if (item.existingApplicationId) {
+    if (item.existingApplicationStatus === 'Draft') {
+      continueImportedDraft(item.existingApplicationId)
+      return
+    }
     await openImportedExisting(item.existingApplicationId)
     return
   }
@@ -573,7 +626,7 @@ async function handleHouseholdMoveOutStop(): Promise<void> {
         : '整户停保已登记，请查看变更历史确认结果',
     )
     closeDetail()
-    await load()
+    await Promise.all([load(), loadImported()])
   } catch (error) {
     ElMessage.error(getErrorMessage(error, '整户停保（户籍迁出）失败'))
   } finally {
@@ -608,7 +661,7 @@ async function handleVerifyStop(): Promise<void> {
         : '核验停止已办理，请查看变更历史确认结果。',
     )
     closeDetail()
-    await load()
+    await Promise.all([load(), loadImported()])
   } catch (error) {
     ElMessage.error(getErrorMessage(error, '核验停止失败'))
   } finally {
@@ -651,7 +704,7 @@ async function handleResumeGuarantee(): Promise<void> {
         : '恢复保障成功，档案已恢复为在保，可继续办理变更业务。',
     )
     // 与核验停止不同：恢复后档案重新回到在享列表，详情保持打开并刷新状态徽标
-    await load()
+    await Promise.all([load(), loadImported()])
     const id = selectedId.value
     if (id) {
       await loadDetail(id)
@@ -685,6 +738,7 @@ onMounted(() => {
 /** 刷新：列表与死亡待变更任务一起重取。 */
 function handleRefresh(): void {
   void load()
+  void loadImported()
   void loadDeathChangeTasks()
 }
 </script>
@@ -833,6 +887,15 @@ function handleRefresh(): void {
               <el-button link type="primary" @click="loadImported()">重新检索</el-button>
             </el-alert>
 
+            <el-alert
+              v-if="hiddenStoppedHint"
+              class="imported-error"
+              type="info"
+              :title="hiddenStoppedHint"
+              :closable="false"
+              show-icon
+            />
+
             <el-table
               v-if="!isNarrow"
               :data="displayRows"
@@ -936,6 +999,16 @@ function handleRefresh(): void {
                   >
                     建档并补全
                   </el-button>
+                  <el-button
+                    v-else-if="
+                      row.isImported && row.imported?.existingApplicationStatus === 'Draft'
+                    "
+                    link
+                    type="primary"
+                    @click.stop="handleImportedRow(row.imported as ImportedArchiveItem)"
+                  >
+                    继续补全
+                  </el-button>
                   <el-button v-else link type="primary" @click.stop="selectRow(row as DisplayRow)">
                     查看
                   </el-button>
@@ -991,7 +1064,11 @@ function handleRefresh(): void {
                   </div>
                 </div>
                 <div
-                  v-if="row.isImported && !row.imported?.existingApplicationId"
+                  v-if="
+                    row.isImported &&
+                    (!row.imported?.existingApplicationId ||
+                      row.imported?.existingApplicationStatus === 'Draft')
+                  "
                   class="change-card__action"
                 >
                   <el-button
@@ -1000,7 +1077,7 @@ function handleRefresh(): void {
                     :loading="importingKey === `${row.imported?.sourceTable}#${row.imported?.sourceId}`"
                     @click.stop="handleImportedRow(row.imported as ImportedArchiveItem)"
                   >
-                    建档并补全
+                    {{ row.imported?.existingApplicationId ? '继续补全' : '建档并补全' }}
                   </el-button>
                 </div>
               </article>

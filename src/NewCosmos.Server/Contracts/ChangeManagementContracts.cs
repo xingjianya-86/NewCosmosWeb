@@ -180,7 +180,7 @@ public sealed record ChangeHistoryResponse(IReadOnlyList<ChangeHistoryItemDto> I
 /// <summary>
 /// 历史导入库检索结果项（变更页双源搜索的"导入库"半边，口径同桌面版
 /// IImportedArchiveService.SearchAsync）。身份证统一脱敏；
-/// 已建档的来源行会返回 ExistingApplicationId，前端可直接跳转。
+/// 已建档（来源行或同身份证命中）会返回 ExistingApplicationId 与状态，前端据此避免重复待建档。
 /// </summary>
 public sealed record ImportedArchiveItemDto(
     int Source,
@@ -196,7 +196,9 @@ public sealed record ImportedArchiveItemDto(
     string MatchedPersonInfo,
     string DerivedClassificationCode,
     string DerivedClassificationName,
-    long? ExistingApplicationId);
+    long? ExistingApplicationId,
+    string? ExistingApplicationStatus,
+    string? ExistingApplicationStatusText);
 
 public sealed record ImportedArchiveSearchResponse(IReadOnlyList<ImportedArchiveItemDto> Items);
 

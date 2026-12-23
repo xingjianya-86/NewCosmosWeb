@@ -268,9 +268,20 @@ public static class ChangeManagementQueryService
                 return Result.Success(new ImportedArchiveSearchResponse([]));
             }
 
-            var existing = await LoadExistingApplicationIdsAsync(database, items, logger, ct);
+            var existingResult = await importedArchives.ResolveExistingArchivesAsync(items, ct);
+            if (existingResult.IsFailure)
+            {
+                logger.Warn($"动态管理导入库建档状态解析失败: {existingResult.ErrorCode} {existingResult.Message}");
+                return Result.Failure<ImportedArchiveSearchResponse>(
+                    existingResult.ErrorCode!, existingResult.Message!);
+            }
+            var existing = existingResult.Value
+                ?? new Dictionary<(string SourceTable, long SourceId), ImportedArchiveMatch>();
 
-            var dtos = items.Select(item => new ImportedArchiveItemDto(
+            var dtos = items.Select(item =>
+            {
+                existing.TryGetValue((item.SourceTable.Trim(), item.SourceId), out var match);
+                return new ImportedArchiveItemDto(
                     (int)item.Source,
                     item.SourceDisplay,
                     item.SourceTable,
@@ -284,8 +295,10 @@ public static class ChangeManagementQueryService
                     item.MatchedPersonInfo ?? string.Empty,
                     item.DerivedClassificationCode ?? string.Empty,
                     item.DerivedClassificationName ?? string.Empty,
-                    existing.TryGetValue((item.SourceTable, item.SourceId), out var appId) ? appId : null))
-                .ToList();
+                    match?.ApplicationId,
+                    match?.Status,
+                    match is null ? null : ApplicationQueryService.ToStatusText(match.Status));
+            }).ToList();
 
             return Result.Success(new ImportedArchiveSearchResponse(dtos));
         }
@@ -339,49 +352,6 @@ public static class ChangeManagementQueryService
         }
 
         return result.Value is not null;
-    }
-
-    private static async Task<Dictionary<(string Table, long Id), long>> LoadExistingApplicationIdsAsync(
-        IDatabaseService database,
-        IReadOnlyList<ArchiveSearchResultItem> items,
-        ILoggerService logger,
-        CancellationToken ct)
-    {
-        var conditions = new List<string>(items.Count);
-        var parameters = new List<object?>(items.Count * 2);
-        foreach (var item in items)
-        {
-            parameters.Add(item.SourceTable);
-            var tableIndex = parameters.Count;
-            parameters.Add(item.SourceId);
-            var idIndex = parameters.Count;
-            conditions.Add($"(source_table = ${tableIndex} AND source_id = ${idIndex})");
-        }
-
-        var sql =
-            "SELECT source_table, source_id, id AS application_id FROM nc_biz_applications " +
-            "WHERE source_type = 'ImportedArchive' AND deleted_at IS NULL AND (" +
-            string.Join(" OR ", conditions) + ")";
-
-        var result = await database.QueryAsync<ExistingApplicationRow>(sql, ct, parameters.ToArray());
-        if (result.IsFailure)
-        {
-            // 只影响"已建档"角标，不影响检索本身。
-            logger.Warn($"查询导入库建档状态失败（降级为未建档展示）: {result.ErrorCode} {result.Message}");
-            return new Dictionary<(string, long), long>();
-        }
-
-        var map = new Dictionary<(string, long), long>();
-        foreach (var row in result.Value ?? [])
-        {
-            var table = (row.SourceTable ?? string.Empty).Trim();
-            if (table.Length > 0)
-            {
-                map[(table, row.SourceId)] = row.ApplicationId;
-            }
-        }
-
-        return map;
     }
 
     // ───────────────────────────── 选中户详情 ─────────────────────────────
@@ -1022,12 +992,4 @@ public sealed class ChangeDictRow
     public string? ItemKey { get; set; }
     public string? ItemValue { get; set; }
     public int SortOrder { get; set; }
-}
-
-/// <summary>导入库来源行 → 当前库档案 ID（建档状态角标用）。</summary>
-public sealed class ExistingApplicationRow
-{
-    public string? SourceTable { get; set; }
-    public long SourceId { get; set; }
-    public long ApplicationId { get; set; }
 }

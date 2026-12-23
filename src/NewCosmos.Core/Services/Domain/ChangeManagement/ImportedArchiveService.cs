@@ -443,6 +443,173 @@ public class ImportedArchiveService : BaseService, IImportedArchiveService
 
     #endregion
 
+    #region 已有档案匹配（跨导入库同人 + 建档防重）
+
+    /// <inheritdoc />
+    public async Task<Result<IReadOnlyDictionary<(string SourceTable, long SourceId), ImportedArchiveMatch>>>
+        ResolveExistingArchivesAsync(
+            IReadOnlyList<ArchiveSearchResultItem> items,
+            CancellationToken ct = default)
+    {
+        var resolved = new Dictionary<(string SourceTable, long SourceId), ImportedArchiveMatch>();
+        if (items == null || items.Count == 0)
+            return Result.Success<IReadOnlyDictionary<(string, long), ImportedArchiveMatch>>(resolved);
+
+        try
+        {
+            // ① 来源行精确命中（保持原幂等口径）
+            var provenance = new Dictionary<(string Table, long SourceId), List<ImportedArchiveMatch>>();
+            var pairs = items
+                .Where(i => !string.IsNullOrWhiteSpace(i.SourceTable) && i.SourceId > 0)
+                .Select(i => (Table: i.SourceTable.Trim().ToLowerInvariant(), i.SourceId))
+                .Distinct()
+                .ToList();
+            if (pairs.Count > 0)
+            {
+                var parameters = new List<object?>(pairs.Count * 2);
+                var conditions = new List<string>(pairs.Count);
+                foreach (var (table, sourceId) in pairs)
+                {
+                    parameters.Add(table);
+                    var tableIndex = parameters.Count;
+                    parameters.Add(sourceId);
+                    var idIndex = parameters.Count;
+                    conditions.Add($"(source_table = ${tableIndex} AND source_id = ${idIndex})");
+                }
+
+                var provenanceResult = await _db.QueryAsync<ExistingArchiveRow>(
+                    "SELECT id, status, source_table, source_id, applicant_id_card, updated_at " +
+                    "FROM nc_biz_applications " +
+                    "WHERE source_type = 'ImportedArchive' AND deleted_at IS NULL AND (" +
+                    string.Join(" OR ", conditions) + ")",
+                    ct, parameters.ToArray());
+                if (provenanceResult.IsFailure)
+                {
+                    LogWarn($"导入库建档状态查询失败: {provenanceResult.ErrorCode} {provenanceResult.Message}");
+                    return Result.Failure<IReadOnlyDictionary<(string, long), ImportedArchiveMatch>>(
+                        provenanceResult.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
+                        provenanceResult.Message ?? "读取导入库建档状态失败");
+                }
+
+                foreach (var row in provenanceResult.Value ?? [])
+                {
+                    var table = (row.SourceTable ?? string.Empty).Trim().ToLowerInvariant();
+                    if (table.Length == 0 || row.SourceId is not > 0) continue;
+                    var key = (table, row.SourceId.Value);
+                    if (!provenance.TryGetValue(key, out var list))
+                    {
+                        list = new List<ImportedArchiveMatch>();
+                        provenance[key] = list;
+                    }
+                    list.Add(ToMatch(row, matchedBySource: true));
+                }
+            }
+
+            // ② 身份证命中（同一人可能在多个导入库，或当前库为原生/其他来源档案）
+            var identity = new Dictionary<string, List<ImportedArchiveMatch>>(StringComparer.Ordinal);
+            var idCards = items
+                .Select(i => ImportedArchiveMatchResolver.NormalizeIdCardKey(i.ApplicantIdCard))
+                .Where(k => k.Length > 0)
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            if (idCards.Count > 0)
+            {
+                var identityResult = await _db.QueryAsync<ExistingArchiveRow>(
+                    "SELECT id, status, source_table, source_id, applicant_id_card, updated_at " +
+                    "FROM nc_biz_applications " +
+                    "WHERE deleted_at IS NULL " +
+                    "AND UPPER(BTRIM(COALESCE(applicant_id_card, ''))) = ANY($1::text[])",
+                    ct, new object[] { idCards.ToArray() });
+                if (identityResult.IsFailure)
+                {
+                    LogWarn($"导入库同人建档状态查询失败: {identityResult.ErrorCode} {identityResult.Message}");
+                    return Result.Failure<IReadOnlyDictionary<(string, long), ImportedArchiveMatch>>(
+                        identityResult.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
+                        identityResult.Message ?? "读取同人建档状态失败");
+                }
+
+                foreach (var row in identityResult.Value ?? [])
+                {
+                    var key = ImportedArchiveMatchResolver.NormalizeIdCardKey(row.ApplicantIdCard);
+                    if (key.Length == 0) continue;
+                    if (!identity.TryGetValue(key, out var list))
+                    {
+                        list = new List<ImportedArchiveMatch>();
+                        identity[key] = list;
+                    }
+                    list.Add(ToMatch(row, matchedBySource: false));
+                }
+            }
+
+            // ③ 每条导入库行：来源命中 + 身份证命中合并，按优先级择一
+            foreach (var item in items)
+            {
+                var table = (item.SourceTable ?? string.Empty).Trim();
+                var candidates = new List<ImportedArchiveMatch>(2);
+                if (provenance.TryGetValue((table.ToLowerInvariant(), item.SourceId), out var sourceMatches))
+                    candidates.AddRange(sourceMatches);
+                var idKey = ImportedArchiveMatchResolver.NormalizeIdCardKey(item.ApplicantIdCard);
+                if (idKey.Length > 0 && identity.TryGetValue(idKey, out var idMatches))
+                    candidates.AddRange(idMatches);
+
+                var best = ImportedArchiveMatchResolver.PickBest(candidates);
+                if (best is not null)
+                    resolved[(table, item.SourceId)] = best;
+            }
+
+            return Result.Success<IReadOnlyDictionary<(string, long), ImportedArchiveMatch>>(resolved);
+        }
+        catch (Exception ex)
+        {
+            LogException(ex, "ResolveExistingArchivesAsync");
+            return Result.FromException<IReadOnlyDictionary<(string, long), ImportedArchiveMatch>>(ex);
+        }
+    }
+
+    private static ImportedArchiveMatch ToMatch(ExistingArchiveRow row, bool matchedBySource)
+        => new(row.Id, row.Status ?? string.Empty, row.UpdatedAt, matchedBySource);
+
+    /// <summary>按身份证查当前库已有档案（同一人多条时按优先级选一条）。</summary>
+    private async Task<Result<ImportedArchiveMatch?>> FindExistingByIdCardAsync(
+        string? idCard,
+        CancellationToken ct)
+    {
+        var key = ImportedArchiveMatchResolver.NormalizeIdCardKey(idCard);
+        if (key.Length == 0)
+            return Result.Success<ImportedArchiveMatch?>(null);
+
+        var result = await _db.QueryAsync<ExistingArchiveRow>(
+            "SELECT id, status, source_table, source_id, applicant_id_card, updated_at " +
+            "FROM nc_biz_applications " +
+            "WHERE deleted_at IS NULL " +
+            "AND UPPER(BTRIM(COALESCE(applicant_id_card, ''))) = $1 " +
+            "ORDER BY updated_at DESC, id DESC LIMIT 20",
+            ct, key);
+        if (result.IsFailure)
+            return Result.Failure<ImportedArchiveMatch?>(
+                result.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
+                result.Message ?? "读取同人档案失败");
+
+        var best = ImportedArchiveMatchResolver.PickBest(
+            (result.Value ?? []).Select(row => ToMatch(row, matchedBySource: false)));
+        return Result.Success(best);
+    }
+
+    private static string BuildExistingArchiveMessage(string? status) => status switch
+    {
+        ApplicationStatusCodes.APPROVED or ApplicationStatusCodes.COMPLETED
+            => "该身份证号在当前库已有在享档案，无需重复建档",
+        ApplicationStatusCodes.DRAFT
+            => "该身份证号在当前库已有草稿档案，请从档案列表继续补全，不能重复建档",
+        ApplicationStatusCodes.STOPPED
+            => "该身份证号在当前库已有已停保档案，请到「已停保」标签查看或恢复保障，不能重复建档",
+        ApplicationStatusCodes.REFUSED
+            => "该身份证号在当前库已有不予受理档案，不能重复建档",
+        _ => "该身份证号在当前库已有档案，不能重复建档"
+    };
+
+    #endregion
+
     #region 迁移建档
 
     /// <inheritdoc />
@@ -504,6 +671,25 @@ public class ImportedArchiveService : BaseService, IImportedArchiveService
                 return Result.Failure<ImportedMigrationResult>(ErrorCodes.RECORD_NOT_FOUND, "导入库家庭记录不存在或已被清理");
 
             var f = familyResult.Value;
+
+            // 同人防重：同一人可能同时存在于多个导入库（如低保库已建档停保，其他困难库仍有残留行）。
+            // 只按来源行幂等会放任跨来源重复建档；已有任何未删除档案一律拦截，按状态提示去向。
+            var samePerson = await FindExistingByIdCardAsync(f.ApplicantIdCard, ct);
+            if (samePerson.IsFailure)
+                return Result.Failure<ImportedMigrationResult>(
+                    samePerson.ErrorCode ?? ErrorCodes.DB_QUERY_ERROR,
+                    samePerson.Message ?? "读取同人档案失败");
+            if (samePerson.Value is { } existingByPerson)
+            {
+                Logger.LogBusiness("导入库建档被同人档案拦截",
+                    ("SourceTable", item.SourceTable), ("SourceId", item.SourceId),
+                    ("ApplicantIdCard", DataMasker.MaskIdCard(f.ApplicantIdCard)),
+                    ("ExistingApplicationId", existingByPerson.ApplicationId),
+                    ("ExistingStatus", existingByPerson.Status));
+                return Result.Failure<ImportedMigrationResult>(
+                    ErrorCodes.DUPLICATE_ID_CARD,
+                    BuildExistingArchiveMessage(existingByPerson.Status));
+            }
 
             // 建档时间依据导入库纳入月份（first_receive_month，如 "2026-03" → 当月1日）；
             // 无纳入时间（edge/rigid 库）回退当前时间
@@ -682,6 +868,17 @@ public class ImportedArchiveService : BaseService, IImportedArchiveService
             LogException(ex, "DeleteImportedFamilyByApplicationAsync");
             return Result.FromException(ex);
         }
+    }
+
+    /// <summary>当前库已有档案行（建档状态解析 / 同人防重）。</summary>
+    private sealed class ExistingArchiveRow
+    {
+        public long Id { get; set; }
+        public string? Status { get; set; }
+        public string? SourceTable { get; set; }
+        public long? SourceId { get; set; }
+        public string? ApplicantIdCard { get; set; }
+        public DateTime UpdatedAt { get; set; }
     }
 
     /// <summary>档案溯源行（snake_case 列自动映射 PascalCase 属性）</summary>
