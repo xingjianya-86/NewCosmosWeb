@@ -1745,6 +1745,30 @@ onUnmounted(() => {
             <el-button link type="primary" @click="loadSummary()">重新加载</el-button>
           </el-alert>
 
+          <el-alert
+            v-if="summary?.lateReports?.length"
+            class="card-alert late-report-alert"
+            type="warning"
+            :closable="false"
+            show-icon
+          >
+            <template #title>
+              本月含补报归属 {{ summary.lateReports.length }} 人（仅调整月报归集周期，真实死亡/停保日期不变）
+            </template>
+            <ul class="late-report-list">
+              <li v-for="item in summary.lateReports" :key="item.applicationId">
+                <strong>{{ item.applicantName }}</strong>
+                <span class="mono">{{ item.idCardMasked }}</span>
+                <span>{{ item.category || '—' }}</span>
+                <span>实际死亡 {{ item.deathDate || '—' }}</span>
+                <span>归属 {{ item.reportDate || '—' }}（补报）</span>
+                <el-button link type="primary" size="small" @click="router.push(`/applications/${item.applicationId}`)">
+                  查看档案
+                </el-button>
+              </li>
+            </ul>
+          </el-alert>
+
           <div v-loading="summaryLoading" class="stat-grid">
             <div class="stat-tile tone-ink">
               <span>新增</span>
@@ -3298,6 +3322,19 @@ onUnmounted(() => {
   .preview-card__row {
     grid-template-columns: 88px minmax(0, 1fr);
   }
+}
+
+.late-report-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  line-height: 1.9;
+}
+
+.late-report-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 @media (max-width: 480px) {

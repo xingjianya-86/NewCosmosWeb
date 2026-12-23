@@ -44,7 +44,20 @@ public sealed record MonthlyReportSummaryResponse(
     int DeathCount,
     int TotalArchives,
     decimal TotalAmount,
-    MonthlyReportHistoryItemDto? Generated);
+    MonthlyReportHistoryItemDto? Generated,
+    IReadOnlyList<MonthlyLateReportDto> LateReports);
+
+/// <summary>月报补报归属名单行（report_date 非空且归属本周期）。</summary>
+public sealed record MonthlyLateReportDto(
+    long ApplicationId,
+    string ApplicantName,
+    string IdCardMasked,
+    string ClassificationResult,
+    string Category,
+    string StopReason,
+    string StopDate,
+    string DeathDate,
+    string ReportDate);
 
 /// <summary>新增救助明细行（字段顺序对齐旧版打印模板）。</summary>
 public sealed record MonthlyAddedRowDto(

@@ -27,3 +27,27 @@ export function getApplication(id: number | string): Promise<ApplicationDetail> 
     .get<ApplicationDetail>(`/applications/${encodeURIComponent(String(id))}`)
     .then((response) => response.data)
 }
+
+export interface ReportAttributionResponse {
+  applicationId: number
+  reportDate: string | null
+  stopDate: string | null
+  deathDate: string | null
+  status: string
+}
+
+/**
+ * 设置/清除月报补报归属（report_date）；year/month 为空表示恢复按实际业务日期归属。
+ * 仅调整月报归集周期，不改真实死亡/停保/变更日期。需 CHANGE_MANAGE 权限。
+ */
+export function updateReportAttribution(
+  id: number | string,
+  payload: { year?: number | null; month?: number | null },
+): Promise<ReportAttributionResponse> {
+  return apiHttp
+    .post<ReportAttributionResponse>(
+      `/applications/${encodeURIComponent(String(id))}/report-attribution`,
+      payload,
+    )
+    .then((response) => response.data)
+}

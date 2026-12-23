@@ -89,6 +89,15 @@
     <None Update="Migrations\028_rollback_yangzhiwu_member_change_1340.sql"
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Migrations\029_fix_hukou_zhumu_default.sql"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Migrations\030_fix_hukou_batch3_zhumu_default.sql"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Migrations\031_report_date_late_report.sql"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
     <!-- 数据中心 Schema 状态/修复的权威表定义（来自 PC Resources/Schema）。 -->
     <Content Include="Resources\Schema\**\*.yaml">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

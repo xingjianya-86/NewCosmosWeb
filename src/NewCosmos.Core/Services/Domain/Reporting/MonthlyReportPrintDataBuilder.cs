@@ -515,7 +515,7 @@ public sealed class MonthlyReportPrintDataBuilder(
                                 ["HEAD_ID_CARD"] = r.HeadIdCard,
                                 ["HEAD_ADDRESS"] = r.Address,
                                 ["DECEASED_NAME"] = r.DeceasedName,
-                                ["DECEASED_DATE"] = r.DeceasedDate,
+                                ["DECEASED_DATE"] = r.IsLateReport ? $"{r.DeceasedDate}（补报）" : r.DeceasedDate,
                                 ["ENJOY_DATE"] = r.EnjoyDate
                             })
                             .ToList();
@@ -554,7 +554,7 @@ public sealed class MonthlyReportPrintDataBuilder(
                         ["HEAD_ID_CARD"] = r.HeadIdCard,
                         ["HEAD_ADDRESS"] = r.Address,
                         ["DECEASED_NAME"] = r.DeceasedName,
-                        ["DECEASED_DATE"] = r.DeceasedDate,
+                        ["DECEASED_DATE"] = r.IsLateReport ? $"{r.DeceasedDate}（补报）" : r.DeceasedDate,
                         ["ENJOY_DATE"] = r.EnjoyDate
                     });
                 }

@@ -64,7 +64,14 @@ public sealed record ApplicationDetailDto(
     DateTime? SubmitAt,
     DateTime CreatedAt,
     DateTime UpdatedAt,
-    IReadOnlyList<ApplicationMemberDto> Members);
+    IReadOnlyList<ApplicationMemberDto> Members,
+    DateTime? StopDate = null,
+    string? StopReason = null,
+    DateTime? ReportDate = null,
+    DateTime? DeathDate = null);
+
+/// <summary>设置/清除月报补报归属请求体；Year/Month 缺省或 ≤0 表示清除（恢复按实际业务日期）。</summary>
+public sealed record ReportAttributionRequest(int? Year, int? Month);
 
 /// <summary>家庭成员；birthDate 只输出日期部分，age 由 birthDate 计算周岁。</summary>
 public sealed record ApplicationMemberDto(

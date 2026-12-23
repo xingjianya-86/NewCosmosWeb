@@ -1,6 +1,8 @@
 using NewCosmos.Constants;
+using NewCosmos.Server.Contracts;
 using NewCosmos.Server.Infrastructure;
 using NewCosmos.Server.Services;
+using NewCosmos.Services.Domain.Reporting;
 using NewCosmos.Services.UserManagement;
 
 namespace NewCosmos.Server.Endpoints;
@@ -16,6 +18,7 @@ public static class ApplicationEndpoints
         app.MapGet("/api/applications", ListAsync);
         app.MapGet("/api/applications/remote-assistance", ListRemoteAsync);
         app.MapGet("/api/applications/{id}", GetDetailAsync);
+        app.MapPost("/api/applications/{id}/report-attribution", UpdateReportAttributionAsync);
         return app;
     }
 
@@ -143,6 +146,67 @@ public static class ApplicationEndpoints
         return result.IsFailure
             ? ApiErrors.FromResult(context, result)
             : Results.Json(result.Value);
+    }
+
+    /// <summary>
+    /// 设置/清除月报补报归属（report_date）。仅 CHANGE_MANAGE 权限 + 数据范围内可操作；
+    /// 仅调整月报归属，不改 death_date/stop_date/change_date。
+    /// </summary>
+    private static async Task<IResult> UpdateReportAttributionAsync(
+        string id,
+        ReportAttributionRequest? request,
+        HttpContext context,
+        ApplicationQueryService applications,
+        DataScopeFilterBuilder dataScope,
+        INewPermissionService permissions,
+        IMonthlyReportService reports,
+        CancellationToken ct)
+    {
+        var denied = await EndpointSecurity.RequirePermissionAsync(
+            context, permissions, PermissionCodes.CHANGE_MANAGE, ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        if (context.GetCurrentUser() is not { } user)
+        {
+            return Unauthorized(context);
+        }
+
+        if (!long.TryParse(id, out var applicationId) || applicationId <= 0)
+        {
+            return ApiErrors.Write(context, StatusCodes.Status400BadRequest,
+                ApiErrorCodes.ValidationError, "申请 ID 无效");
+        }
+
+        if (request is null)
+        {
+            return ApiErrors.Write(context, StatusCodes.Status400BadRequest,
+                ApiErrorCodes.ValidationError, "请求体不能为空");
+        }
+
+        // 数据范围闸门：占用 id 固定 $1，scope 参数从 $2 开始
+        var scope = await dataScope.BuildAsync(
+            user.Id, DataScopeTarget.Applications, "a", 2, ct);
+        var detailResult = await applications.GetDetailAsync(applicationId, scope, ct);
+        if (detailResult.IsFailure)
+        {
+            return ApiErrors.FromResult(context, detailResult);
+        }
+
+        var result = await reports.AdjustReportAttributionAsync(
+            applicationId, request.Year, request.Month, user.FullName ?? user.Username, ct);
+        return result.IsFailure
+            ? ApiErrors.FromResult(context, result)
+            : Results.Json(new
+            {
+                applicationId = result.Value.ApplicationId,
+                reportDate = result.Value.ReportDate?.ToString("yyyy-MM-dd"),
+                stopDate = result.Value.StopDate?.ToString("yyyy-MM-dd"),
+                deathDate = result.Value.DeathDate?.ToString("yyyy-MM-dd"),
+                status = result.Value.Status
+            });
     }
 
     private static IResult Unauthorized(HttpContext context)

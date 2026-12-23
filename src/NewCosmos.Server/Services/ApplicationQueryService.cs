@@ -28,7 +28,11 @@ public sealed class ApplicationQueryService(IDatabaseService database)
                  a.town, a.community AS village, a.address, a.family_size, a.classification_result, a.total_annual_income,
                  a.per_capita_annual_income, a.total_family_income, a.per_capita_income,
                  a.household_monthly_guarantee_amount, a.application_reason, a.application_reason_detail,
-                 a.submit_at, a.created_at, a.updated_at
+                 a.submit_at, a.created_at, a.updated_at,
+                 a.stop_date, a.stop_reason, a.report_date,
+                 (SELECT d.death_date FROM nc_biz_death_records d
+                   WHERE d.application_id = a.id AND d.is_household_head = TRUE
+                   ORDER BY d.id DESC LIMIT 1) AS death_date
           FROM nc_biz_applications a
           WHERE a.id = $1 AND a.deleted_at IS NULL";
 
@@ -311,7 +315,11 @@ public sealed class ApplicationQueryService(IDatabaseService database)
             detail.SubmitAt,
             detail.CreatedAt ?? DateTime.MinValue,
             detail.UpdatedAt ?? DateTime.MinValue,
-            members));
+            members,
+            detail.StopDate,
+            detail.StopReason ?? string.Empty,
+            detail.ReportDate,
+            detail.DeathDate));
     }
 
     /// <summary>status 映射为中文；未知状态保留数据库原值。</summary>
@@ -453,6 +461,10 @@ public sealed class ApplicationDetailRow
     public DateTime? SubmitAt { get; set; }
     public DateTime? CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
+    public DateTime? StopDate { get; set; }
+    public string? StopReason { get; set; }
+    public DateTime? ReportDate { get; set; }
+    public DateTime? DeathDate { get; set; }
 }
 
 /// <summary>家庭成员行；birth_date 由 Npgsql 返回 DateOnly，Core 映射统一转为 DateTime。</summary>

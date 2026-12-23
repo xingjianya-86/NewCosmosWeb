@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft, Edit, Refresh } from '@element-plus/icons-vue'
-import { getApplication } from '@/api/applications'
+import { getApplication, updateReportAttribution } from '@/api/applications'
+import { getMyPermissions } from '@/api/users'
 import { getErrorMessage } from '@/api/http'
 import NcCard from '@/components/NcCard.vue'
 import NcPageHeader from '@/components/NcPageHeader.vue'
@@ -86,6 +88,89 @@ function backToList(): void {
   void router.push({ name: 'applications' })
 }
 
+/* ── 月报补报归属（仅已停保档案，权限 CHANGE_MANAGE；不改真实业务日期） ── */
+const canAdjustReportDate = ref(false)
+const reportDialogVisible = ref(false)
+const reportMonth = ref('')
+const reportSaving = ref(false)
+
+const reportMonthText = computed(() => {
+  if (!detail.value?.reportDate) return '按实际业务日期归属'
+  const [year, month] = detail.value.reportDate.split('-')
+  return `${year}年${Number(month)}月`
+})
+
+async function loadPermissions(): Promise<void> {
+  try {
+    const result = await getMyPermissions()
+    canAdjustReportDate.value =
+      Boolean(result.isSuperAdmin) || (result.permissions ?? []).includes('CHANGE_MANAGE')
+  } catch {
+    canAdjustReportDate.value = false
+  }
+}
+
+function openReportDialog(): void {
+  if (!detail.value) return
+  const now = new Date()
+  reportMonth.value = detail.value.reportDate
+    ? detail.value.reportDate.slice(0, 7)
+    : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+  reportDialogVisible.value = true
+}
+
+async function submitReportAttribution(): Promise<void> {
+  if (!detail.value || !reportMonth.value) {
+    ElMessage.warning('请选择月报归属月份')
+    return
+  }
+  const [year, month] = reportMonth.value.split('-').map(Number)
+  try {
+    await ElMessageBox.confirm(
+      `仅调整月报归集周期，不改真实死亡/停保/变更日期。确认将月报归属设为 ${year}年${month}月（补报）？`,
+      '设置月报补报归属',
+      { type: 'warning', confirmButtonText: '确认设置', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  reportSaving.value = true
+  try {
+    await updateReportAttribution(detail.value.id, { year, month })
+    ElMessage.success(`已设置月报补报归属：${year}年${month}月`)
+    reportDialogVisible.value = false
+    await load()
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '设置月报补报归属失败'))
+  } finally {
+    reportSaving.value = false
+  }
+}
+
+async function clearReportAttribution(): Promise<void> {
+  if (!detail.value?.reportDate) return
+  try {
+    await ElMessageBox.confirm(
+      '将清除补报归属，恢复按实际业务日期归集月报；真实死亡/停保/变更日期不变。',
+      '恢复按实际日期归属',
+      { type: 'warning', confirmButtonText: '确认恢复', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  reportSaving.value = true
+  try {
+    await updateReportAttribution(detail.value.id, { year: null, month: null })
+    ElMessage.success('已恢复按实际业务日期归属')
+    reportDialogVisible.value = false
+    await load()
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '恢复月报归属失败'))
+  } finally {
+    reportSaving.value = false
+  }
+}
+
 function editDraft(): void {
   if (!detail.value) return
   void router.push(`/applications/${detail.value.id}/edit`)
@@ -100,6 +185,7 @@ watch(
 
 onMounted(() => {
   void load()
+  void loadPermissions()
 })
 </script>
 
@@ -238,6 +324,30 @@ onMounted(() => {
             <dt>提交时间</dt>
             <dd>{{ detail.submitAt ? formatDateTime(detail.submitAt) : '尚未提交' }}</dd>
           </div>
+          <div v-if="detail.stopDate">
+            <dt>实际停保日期</dt>
+            <dd>{{ formatDate(detail.stopDate) }}<span v-if="detail.stopReason"> · {{ detail.stopReason }}</span></dd>
+          </div>
+          <div v-if="detail.deathDate">
+            <dt>实际死亡日期</dt>
+            <dd>{{ formatDate(detail.deathDate) }}<span class="report-attr-note">（真实日期不变）</span></dd>
+          </div>
+          <div>
+            <dt>月报归属</dt>
+            <dd class="report-attr-cell">
+              <span>{{ reportMonthText }}</span>
+              <el-tag v-if="detail.reportDate" size="small" type="warning" effect="plain">补报</el-tag>
+              <el-button
+                v-if="canAdjustReportDate && detail.status === 'Stopped'"
+                link
+                type="primary"
+                size="small"
+                @click="openReportDialog"
+              >
+                设置补报归属
+              </el-button>
+            </dd>
+          </div>
         </dl>
       </NcCard>
 
@@ -340,6 +450,46 @@ onMounted(() => {
         </div>
       </NcCard>
     </template>
+
+    <el-dialog
+      v-model="reportDialogVisible"
+      title="设置月报补报归属"
+      width="480px"
+      append-to-body
+    >
+      <div class="report-attr-dialog-tip">
+        <p>仅调整月报归集周期（漏报补报），<strong>不改真实死亡日期、停保日期与变更日期</strong>。</p>
+        <p>
+          实际停保日期：{{ detail?.stopDate ? formatDate(detail.stopDate) : '—' }}
+          · 实际死亡日期：{{ detail?.deathDate ? formatDate(detail.deathDate) : '—' }}
+        </p>
+      </div>
+      <el-form label-width="96px">
+        <el-form-item label="归属月份">
+          <el-date-picker
+            v-model="reportMonth"
+            type="month"
+            value-format="YYYY-MM"
+            format="YYYY年M月"
+            placeholder="选择月报归属月份"
+            style="width: 100%"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button
+          v-if="detail?.reportDate"
+          :loading="reportSaving"
+          @click="clearReportAttribution"
+        >
+          恢复按实际日期
+        </el-button>
+        <el-button @click="reportDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="reportSaving" @click="submitReportAttribution">
+          确认设置
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -355,6 +505,34 @@ onMounted(() => {
 }
 
 .load-error {
+  margin: 0;
+}
+
+.report-attr-note {
+  margin-left: 4px;
+  color: var(--nc-muted);
+  font-size: 12px;
+}
+
+.report-attr-cell {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.report-attr-dialog-tip {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--nc-line);
+  border-radius: var(--nc-radius-xs);
+  background: var(--nc-paper-3);
+  color: var(--nc-ink-2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.report-attr-dialog-tip p {
   margin: 0;
 }
 

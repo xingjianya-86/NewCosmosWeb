@@ -84,5 +84,12 @@ export interface ApplicationDetail {
   submitAt: string | null
   createdAt: string
   updatedAt: string
+  /** 实际停保日期（原业务日期，补报时不改）。 */
+  stopDate?: string | null
+  stopReason?: string
+  /** 月报补报归属日期（仅调整月报归集周期；null = 按实际业务日期）。 */
+  reportDate?: string | null
+  /** 户主实际死亡日期（不变，用于补报对照展示）。 */
+  deathDate?: string | null
   members: ApplicationMember[]
 }

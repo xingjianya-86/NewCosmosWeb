@@ -3,6 +3,7 @@ using NewCosmos.Constants;
 using NewCosmos.Server.Contracts;
 using NewCosmos.Server.Infrastructure;
 using NewCosmos.Server.Services;
+using NewCosmos.Services.Core;
 using NewCosmos.Services.Domain.Reporting;
 using NewCosmos.Services.UserManagement;
 
@@ -149,6 +150,9 @@ public static class MonthlyReportEndpoints
         var generated = await reports.GetAsync(safeYear, safeMonth, ct);
         if (generated.IsFailure) return ApiErrors.FromResult(context, generated);
 
+        var lateReports = await reports.GetLateReportRowsAsync(safeYear, safeMonth, townFilter, ct);
+        if (lateReports.IsFailure) return ApiErrors.FromResult(context, lateReports);
+
         return Results.Json(new MonthlyReportSummaryResponse(
             safeYear,
             safeMonth,
@@ -161,7 +165,17 @@ public static class MonthlyReportEndpoints
             death.Value?.Count ?? 0,
             stats.Value.TotalArchives,
             stats.Value.TotalAmount,
-            generated.Value is null ? null : ToHistoryDto(generated.Value)));
+            generated.Value is null ? null : ToHistoryDto(generated.Value),
+            (lateReports.Value ?? new List<MonthlyLateReportRow>()).Select(r => new MonthlyLateReportDto(
+                r.ApplicationId,
+                r.ApplicantName,
+                DataMasker.MaskIdCard(r.ApplicantIdCard),
+                r.ClassificationResult,
+                r.Category,
+                r.StopReason,
+                r.StopDate?.ToString("yyyy-MM-dd") ?? string.Empty,
+                r.DeathDate?.ToString("yyyy-MM-dd") ?? string.Empty,
+                r.ReportDate?.ToString("yyyy-MM-dd") ?? string.Empty)).ToList()));
     }
 
     private static async Task<IResult> GetHistoryAsync(

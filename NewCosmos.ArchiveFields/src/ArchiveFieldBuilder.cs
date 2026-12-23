@@ -3205,7 +3205,7 @@ if (membersResult.HasValue)
     /// <summary>
     /// 构建户主及家庭成员状况文本（模板10：最低生活保障申请书）。
     /// 只拼接户主 + 共同生活成员（不含赡养人 Support）；每人固定输出
-    /// 姓名、性别、年龄、身体状况、工作单位、婚姻状况、文化程度。
+    /// 姓名、性别、年龄、身体状况、婚姻状况、文化程度（不写工作单位）。
     /// </summary>
     private string BuildFamilyMemberInfoText(ApplicationEntity app, List<FamilyMember> members)
     {
@@ -3217,7 +3217,6 @@ if (membersResult.HasValue)
         parts.Add(
             $"户主{app.ApplicantName}，{headGender}，{headAge}岁" +
             $"，身体状况{DisplayOrFallback(GetDictDisplay(DictionaryTypeCodes.HealthStatuses, app.HealthStatus))}" +
-            $"，{WorkUnitText(app.WorkUnit)}" +
             $"，婚姻状况{DisplayOrFallback(GetDictDisplay(DictionaryTypeCodes.MaritalStatuses, app.MaritalStatus))}" +
             $"，文化程度{DisplayOrFallback(GetDictDisplay(DictionaryTypeCodes.EducationLevels, app.EducationLevel))}");
 
@@ -3241,7 +3240,6 @@ if (membersResult.HasValue)
             parts.Add(
                 $"{rel}{m.Name}，{gender}，{age}岁" +
                 $"，身体状况{DisplayOrFallback(GetDictDisplay(DictionaryTypeCodes.HealthStatuses, m.HealthStatus))}" +
-                $"，{WorkUnitText(m.WorkUnit)}" +
                 $"，婚姻状况{DisplayOrFallback(GetDictDisplay(DictionaryTypeCodes.MaritalStatuses, m.MaritalStatus))}" +
                 $"，文化程度{DisplayOrFallback(GetDictDisplay(DictionaryTypeCodes.EducationLevels, m.EducationLevel))}");
         }
@@ -3274,13 +3272,7 @@ if (membersResult.HasValue)
         };
     }
 
-    /// <summary>工作单位文案：空值显示“无工作单位”，非空显示“在X工作”。</summary>
-    private static string WorkUnitText(string? workUnit)
-        => string.IsNullOrWhiteSpace(workUnit)
-            ? "无工作单位"
-            : $"在{workUnit.Trim()}工作";
-
-    /// <summary>空字段统一显示“未填写”，保证七项内容完整。</summary>
+    /// <summary>空字段统一显示“未填写”，保证六项内容完整。</summary>
     private static string DisplayOrFallback(string? value)
         => string.IsNullOrWhiteSpace(value) ? "未填写" : value.Trim();
 

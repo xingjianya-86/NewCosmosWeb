@@ -49,6 +49,20 @@ export interface MonthlyReportSummary {
   totalArchives: number
   totalAmount: number
   generated: MonthlyReportHistoryItem | null
+  /** 本月含补报归属（report_date 非空）的人员名单。 */
+  lateReports?: MonthlyLateReport[]
+}
+
+export interface MonthlyLateReport {
+  applicationId: number
+  applicantName: string
+  idCardMasked: string
+  classificationResult: string
+  category: string
+  stopReason: string
+  stopDate: string
+  deathDate: string
+  reportDate: string
 }
 
 export interface MonthlyAddedRow {
