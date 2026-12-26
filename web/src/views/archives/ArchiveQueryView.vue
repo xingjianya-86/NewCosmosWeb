@@ -178,7 +178,30 @@ const currentSummary = computed(() => {
       classification?.totalGuaranteeAmount ||
       selected.value?.totalAmount ||
       0,
+    status: summary?.status || selected.value?.status || '',
+    statusDisplay:
+      summary?.statusDisplay || selected.value?.statusDisplay || '',
+    stopReason: summary?.stopReason || selected.value?.stopReason || '',
+    stopDate: summary?.stopDate ?? selected.value?.stopDate ?? null,
+    deathDate: summary?.deathDate ?? null,
   }
+})
+
+/** 当前库档案是否已停保（停保后仍在页面显式提示，避免被误认为在保）。 */
+const isCurrentStopped = computed(
+  () => isCurrentLibrary.value && currentSummary.value.status === 'Stopped',
+)
+
+/** 停保/死亡提示条文案。 */
+const currentStopBanner = computed(() => {
+  if (!isCurrentStopped.value) return ''
+  const parts = ['已停保']
+  if (currentSummary.value.stopReason) parts.push(currentSummary.value.stopReason)
+  const stopDate = currentSummary.value.stopDate
+  if (stopDate) parts.push(`停保日期 ${String(stopDate).slice(0, 10)}`)
+  const deathDate = currentSummary.value.deathDate
+  if (deathDate) parts.push(`死亡日期 ${String(deathDate).slice(0, 10)}`)
+  return parts.join(' · ')
 })
 
 const displayName = computed(() =>
@@ -205,14 +228,26 @@ const displayClassification = computed(() => {
   )
 })
 
-const currentRows = computed(() => [
-  { label: '姓名', value: currentSummary.value.name },
-  { label: '身份证', value: currentSummary.value.idCard },
-  { label: '分类', value: currentSummary.value.classification },
-  { label: '地址', value: currentSummary.value.address },
-  { label: '家庭人口', value: `${currentSummary.value.familySize} 人` },
-  { label: '保障金额', value: formatAmount(currentSummary.value.totalAmount, '元/月') },
-])
+const currentRows = computed(() => {
+  const summary = currentSummary.value
+  const rows = [
+    { label: '姓名', value: summary.name },
+    { label: '身份证', value: summary.idCard },
+    { label: '分类', value: summary.classification },
+    { label: '状态', value: summary.statusDisplay || '—' },
+    { label: '地址', value: summary.address },
+    { label: '家庭人口', value: `${summary.familySize} 人` },
+    { label: '保障金额', value: formatAmount(summary.totalAmount, '元/月') },
+  ]
+  if (summary.stopReason) rows.push({ label: '停保原因', value: summary.stopReason })
+  if (summary.stopDate) {
+    rows.push({ label: '停保日期', value: String(summary.stopDate).slice(0, 10) })
+  }
+  if (summary.deathDate) {
+    rows.push({ label: '死亡日期', value: String(summary.deathDate).slice(0, 10) })
+  }
+  return rows
+})
 
 const importedRows = computed(() => {
   const detail = importedDetail.value
@@ -816,6 +851,9 @@ onBeforeUnmount(stopPolling)
                 <strong class="result-name">{{ item.applicantName || '—' }}</strong>
               </span>
               <span class="result-id">{{ item.applicantIdCard || '—' }}</span>
+              <span v-if="item.status === 'Stopped'" class="result-stopped">
+                已停保{{ item.stopReason ? ` · ${item.stopReason}` : '' }}
+              </span>
               <span class="result-address">{{ item.address || '—' }}</span>
               <span v-if="item.matchedPersonInfo" class="result-matched">
                 {{ item.matchedPersonInfo }}
@@ -850,8 +888,20 @@ onBeforeUnmount(stopPolling)
                 <p>{{ displayIdCard }}</p>
                 <p class="selected-source">{{ selected.sourceDisplay || '—' }}</p>
               </div>
-              <span class="classification-chip">{{ displayClassification }}</span>
+              <div class="selected-chips">
+                <span v-if="isCurrentStopped" class="stopped-chip">已停保</span>
+                <span class="classification-chip">{{ displayClassification }}</span>
+              </div>
             </div>
+
+            <el-alert
+              v-if="isCurrentStopped"
+              class="inline-alert"
+              type="warning"
+              :title="currentStopBanner"
+              :closable="false"
+              show-icon
+            />
 
             <el-alert
               v-if="detailError"
@@ -1388,6 +1438,18 @@ onBeforeUnmount(stopPolling)
 }
 
 .result-id,
+.result-stopped {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 1px 7px;
+  border: 1px solid rgba(180, 83, 9, 0.35);
+  border-radius: var(--nc-radius-xs);
+  background-color: rgba(245, 158, 11, 0.15);
+  color: #92400e;
+  font-size: var(--nc-text-xs);
+  font-weight: 700;
+}
+
 .result-address {
   display: block;
   margin-top: 2px;
@@ -1469,6 +1531,25 @@ onBeforeUnmount(stopPolling)
 
 .selected-main .selected-source {
   color: var(--nc-muted);
+}
+
+.selected-chips {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.stopped-chip {
+  padding: 2px 8px;
+  border: 1px solid rgba(180, 83, 9, 0.35);
+  border-radius: var(--nc-radius-xs);
+  background-color: rgba(245, 158, 11, 0.15);
+  color: #92400e;
+  font-size: var(--nc-text-xs);
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .classification-chip {

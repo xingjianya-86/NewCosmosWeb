@@ -144,7 +144,11 @@ public static class ArchiveEndpoints
                 FamilySize: app.FamilySize,
                 TotalAmount: app.TotalGuaranteeAmount,
                 MatchedPersonInfo: string.Empty,
-                IsFromCurrentLibrary: true));
+                IsFromCurrentLibrary: true,
+                Status: app.Status ?? string.Empty,
+                StatusDisplay: ApplicationQueryService.ToStatusText(app.Status),
+                StopReason: app.StopReason ?? string.Empty,
+                StopDate: app.StopDate));
         }
 
         foreach (var item in (importedTask.Result.Value ?? []).Take(20))
@@ -176,6 +180,7 @@ public static class ArchiveEndpoints
         INewPermissionService permissions,
         IApplicationService applications,
         ApplicationFormService forms,
+        IMonthlyReportService monthlyReports,
         CancellationToken ct)
     {
         var denied = await EndpointSecurity.RequirePermissionAsync(
@@ -213,6 +218,16 @@ public static class ArchiveEndpoints
             return MapResult(context, formResult);
         }
 
+        // 停保/死亡日期与原因：状态/原因主表已有；死亡日期与月报归属同源（nc_biz_death_records）。
+        // 读取失败不阻断详情，降级用主表停保信息。
+        var attributionResult = await monthlyReports.GetReportAttributionAsync(applicationId, ct);
+        var attribution = attributionResult.IsSuccess ? attributionResult.Value : null;
+        var stopReason = !string.IsNullOrWhiteSpace(app.StopReason)
+            ? app.StopReason!
+            : (attribution?.StopReason ?? string.Empty);
+        var stopDate = attribution?.StopDate ?? app.StopDate;
+        var deathDate = attribution?.DeathDate;
+
         var summary = new ArchiveCurrentSummary(
             ApplicantName: app.ApplicantName ?? string.Empty,
             ApplicantIdCard: app.ApplicantIdCard ?? string.Empty,
@@ -221,7 +236,12 @@ public static class ArchiveEndpoints
                 app.District, app.Town, app.Community, app.Address),
             FamilySize: app.FamilySize,
             TotalGuaranteeAmount: app.TotalGuaranteeAmount,
-            FirstApprovedAt: app.FirstApprovedAt);
+            FirstApprovedAt: app.FirstApprovedAt,
+            Status: app.Status ?? string.Empty,
+            StatusDisplay: ApplicationQueryService.ToStatusText(app.Status),
+            StopReason: stopReason,
+            StopDate: stopDate,
+            DeathDate: deathDate);
 
         return Results.Json(new
         {
@@ -776,7 +796,11 @@ public sealed record ArchiveSearchItemResponse(
     int FamilySize,
     decimal TotalAmount,
     string MatchedPersonInfo,
-    bool IsFromCurrentLibrary);
+    bool IsFromCurrentLibrary,
+    string Status = "",
+    string StatusDisplay = "",
+    string StopReason = "",
+    DateTime? StopDate = null);
 
 /// <summary>当前库档案摘要。</summary>
 public sealed record ArchiveCurrentSummary(
@@ -786,7 +810,12 @@ public sealed record ArchiveCurrentSummary(
     string Address,
     int FamilySize,
     decimal TotalGuaranteeAmount,
-    DateTime? FirstApprovedAt);
+    DateTime? FirstApprovedAt,
+    string Status = "",
+    string StatusDisplay = "",
+    string StopReason = "",
+    DateTime? StopDate = null,
+    DateTime? DeathDate = null);
 
 /// <summary>POST /api/archives/proof/jobs 请求体。</summary>
 public sealed record ArchiveProofJobRequest(

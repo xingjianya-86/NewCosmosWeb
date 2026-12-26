@@ -32,6 +32,14 @@ export interface ArchiveSearchItem {
   /** 命中家庭成员提示（按姓名/身份证命中非户主时展示）。 */
   matchedPersonInfo: string
   isFromCurrentLibrary: boolean
+  /** 当前库档案状态代码；导入库为空。 */
+  status?: string
+  /** 当前库档案状态中文；导入库为空。 */
+  statusDisplay?: string
+  /** 当前库停保原因。 */
+  stopReason?: string
+  /** 当前库停保日期。 */
+  stopDate?: string | null
 }
 
 export interface ArchiveSearchResponse {
@@ -53,6 +61,11 @@ export interface ArchiveCurrentSummary {
   totalGuaranteeAmount?: number
   guaranteeAmount?: number
   phone?: string
+  status?: string
+  statusDisplay?: string
+  stopReason?: string
+  stopDate?: string | null
+  deathDate?: string | null
 }
 
 export interface ArchiveCurrentDetail {
